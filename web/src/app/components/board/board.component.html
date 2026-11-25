@@ -134,6 +134,7 @@
           (onClick)="onEdit($event, task)"
         ></p-button>
         <p-button
+          [ariaLabel]="'Удалить ' + task.id"
           icon="pi pi-trash"
           severity="danger"
           [text]="true"
@@ -395,3 +396,5 @@
     </section>
   }
 </div>
+
+<p-confirmdialog appendTo="body" />

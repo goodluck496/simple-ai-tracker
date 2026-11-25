@@ -13,9 +13,11 @@ import {
   output,
   signal,
 } from '@angular/core';
+import { ConfirmationService } from 'primeng/api';
 import { BadgeModule } from 'primeng/badge';
 import { ButtonModule } from 'primeng/button';
 import { ChipModule } from 'primeng/chip';
+import { ConfirmDialogModule } from 'primeng/confirmdialog';
 import { TagModule } from 'primeng/tag';
 import { TooltipModule } from 'primeng/tooltip';
 import { FormsModule } from '@angular/forms';
@@ -26,6 +28,7 @@ import type { StatusMeta, TaskStatus, TaskSummary, TaskType } from '../../models
 import { TrackerStore, type FeatureGroup } from '../../services/tracker-store.service';
 import { AUTOMATION_START_TASK_STATUSES } from '../../../../../shared/automation/contracts';
 import { TaskLinkService } from '../../services/task-link';
+import { createDeleteTaskConfirmation } from './delete-task-confirmation';
 
 /** Подписи, иконки и severity типов задач для PrimeNG-бейджа карточки. */
 const TYPE_LABELS: Readonly<Record<TaskType, string>> = {
@@ -120,13 +123,15 @@ function formatRelativeDate(isoDate: string, now: number = Date.now()): string {
 @Component({
   selector: 'sat-board',
   standalone: true,
-  imports: [CommonModule, FormsModule, SelectModule, BadgeModule, ButtonModule, ChipModule, TagModule, TooltipModule],
+  imports: [CommonModule, FormsModule, SelectModule, BadgeModule, ButtonModule, ChipModule, ConfirmDialogModule, TagModule, TooltipModule],
+  providers: [ConfirmationService],
   templateUrl: './board.component.html',
   styleUrl: './board.component.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class BoardComponent implements AfterViewInit, OnDestroy {
   private readonly store = inject(TrackerStore);
+  private readonly confirmation = inject(ConfirmationService);
   private readonly taskLink = inject(TaskLinkService);
   public readonly sorting = inject(BoardSortService);
   public readonly sortOptions = COLUMN_SORT_OPTIONS.map(option => ({ ...option }));
@@ -536,7 +541,9 @@ export class BoardComponent implements AfterViewInit, OnDestroy {
 
   public onDelete(event: Event, task: TaskSummary): void {
     event.stopPropagation();
-    this.deleteRequested.emit({ id: task.id });
+    this.confirmation.confirm(
+      createDeleteTaskConfirmation(task, () => this.deleteRequested.emit({ id: task.id })),
+    );
   }
 
   public onAddSubtask(event: Event, parentId: string, type: TaskType): void {
