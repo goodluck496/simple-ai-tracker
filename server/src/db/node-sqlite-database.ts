@@ -23,7 +23,20 @@ export class NodeSqliteDatabase implements SqlDatabase, SqlDatabaseFactory {
     });
     if (!options.readOnly) {
       this.db.exec('PRAGMA busy_timeout = 5000');
-      this.db.exec('PRAGMA journal_mode = WAL');
+      try {
+        this.db.exec('PRAGMA journal_mode = WAL');
+      } catch (error) {
+        const sqliteError = error as { errcode?: number };
+        if (sqliteError?.errcode === 4618) {
+          throw new Error(
+            `SQLite не смог открыть SHM-файл для "${options.file}" (SQLITE_IOERR_SHMOPEN / 4618). ` +
+            'Обычно это происходит в Docker на Windows, когда файл БД удерживает локальный хостовый процесс ' +
+            '(worker.mjs или mcp-launcher.mjs). Остановите локальные процессы (npm run worker:stop и локальные MCP) и перезапустите контейнер.',
+            { cause: error },
+          );
+        }
+        throw error;
+      }
       this.db.exec('PRAGMA synchronous = NORMAL');
       this.db.exec('PRAGMA journal_size_limit = 67108864');
     }
