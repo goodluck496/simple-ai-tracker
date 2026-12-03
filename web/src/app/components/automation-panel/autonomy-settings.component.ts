@@ -1,14 +1,16 @@
-import { Component, Input } from '@angular/core';
+import { Component, Input, OnInit, inject } from '@angular/core';
 import { FormsModule } from '@angular/forms';
+import { ButtonModule } from 'primeng/button';
 import { CheckboxModule } from 'primeng/checkbox';
 import { InputNumberModule } from 'primeng/inputnumber';
 import { InputTextModule } from 'primeng/inputtext';
-import type { AutomationSettings } from '../../../../../shared/automation/contracts';
+import type { AutomationSettings, AutonomySafetyStatus } from '../../../../../shared/automation/contracts';
+import { TrackerApiService } from '../../services/tracker-api.service';
 
 @Component({
   selector: 'sat-autonomy-settings',
   standalone: true,
-  imports: [FormsModule, CheckboxModule, InputNumberModule, InputTextModule],
+  imports: [FormsModule, ButtonModule, CheckboxModule, InputNumberModule, InputTextModule],
   template: `
     <div class="panel-card autonomy-card">
       <div class="panel-card-header">
@@ -84,13 +86,60 @@ import type { AutomationSettings } from '../../../../../shared/automation/contra
           }
         </div>
         <div class="sub-box">
-          <strong>Защита автономного режима (Circuit Breaker, суточный бюджет, Watchdog)</strong>
-          @if (settings.autonomySafety?.paused) {
-            <div class="cb-alert">
-              <span>⚠️ {{ settings.autonomySafety?.pauseReason || 'Авто-очередь приостановлена (Circuit Breaker)' }}</span>
-              <button type="button" class="cb-reset" (click)="resetPause()">Снять паузу</button>
+          <div class="safety-header">
+            <strong>Защита автономного режима (Circuit Breaker, суточный бюджет, Watchdog)</strong>
+            <div class="safety-actions">
+              <button pButton type="button" size="small" severity="secondary" [outlined]="true"
+                icon="pi pi-refresh" label="Статус" [loading]="loadingSafety" (click)="refreshSafetyStatus()"></button>
+              <button pButton type="button" size="small" severity="secondary" [outlined]="true"
+                icon="pi pi-shield" label="Проверить MCP" [loading]="loadingPreflight" (click)="runPreflight()"></button>
+              <button pButton type="button" size="small" severity="secondary" [outlined]="true"
+                icon="pi pi-clock" label="Watchdog" [loading]="loadingWatchdog" (click)="triggerWatchdog()"></button>
+            </div>
+          </div>
+
+          @if (safetyStatus) {
+            <div class="safety-metrics">
+              <span class="metric-pill" [class.is-bad]="!safetyStatus.allowed">
+                {{ safetyStatus.allowed ? '🟢 Авто-очередь активна' : '🔴 Заблокирована (' + (safetyStatus.tripped || 'pause') + ')' }}
+              </span>
+              <span class="metric-pill">Падений подряд: <b>{{ safetyStatus.consecutiveFailures }}</b></span>
+              <span class="metric-pill">Запусков за 24ч: <b>{{ safetyStatus.dailyRuns }}</b></span>
+              <span class="metric-pill">Токенов за 24ч: <b>{{ safetyStatus.dailyInputTokens.toLocaleString('ru-RU') }}</b></span>
+              <span class="metric-pill" [class.is-warn]="safetyStatus.staleRunIds.length > 0">
+                Зависших: <b>{{ safetyStatus.staleRunIds.length }}</b>
+              </span>
             </div>
           }
+
+          @if (settings.autonomySafety?.paused || safetyStatus?.paused) {
+            <div class="cb-alert">
+              <span>⚠️ {{ safetyStatus?.reason || settings.autonomySafety?.pauseReason || 'Авто-очередь приостановлена (Circuit Breaker)' }}</span>
+              <button pButton type="button" size="small" severity="danger" [outlined]="true"
+                label="Снять паузу" [loading]="resettingBreaker" (click)="resetPause()"></button>
+            </div>
+          }
+
+          @if (watchdogFeedback) {
+            <div class="info-banner">{{ watchdogFeedback }}</div>
+          }
+
+          @if (preflightReport) {
+            <div class="preflight-box" [class.is-ok]="preflightReport.ok" [class.is-err]="!preflightReport.ok">
+              <div>
+                <strong>{{ preflightReport.ok ? '✅ MCP Preflight: всё готово' : '❌ MCP Preflight: найдены проблемы' }}</strong>
+                <span class="preflight-meta"> (проверено серверов: {{ preflightReport.checkedServers }})</span>
+              </div>
+              @if (preflightReport.issues.length) {
+                <ul class="preflight-list">
+                  @for (issue of preflightReport.issues; track issue.target + issue.code) {
+                    <li>[{{ issue.severity === 'error' ? 'Ошибка' : 'Предупреждение' }}] {{ issue.message }}</li>
+                  }
+                </ul>
+              }
+            </div>
+          }
+
           <div class="safety-grid">
             <label class="field-row">
               <span>Circuit Breaker: пауза после N падений подряд (0 — выкл)</span>
@@ -128,13 +177,68 @@ import type { AutomationSettings } from '../../../../../shared/automation/contra
     .field-row { display: grid; gap: 4px; max-width: 420px; font-size: 12px; }
     .sub-box { display: grid; gap: 8px; padding: 10px 12px; border: 1px solid var(--p-content-border-color, #334155); border-radius: 10px; }
     .sub-fields { display: grid; gap: 8px; padding-left: 24px; }
+    .safety-header { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+    .safety-actions { display: flex; gap: 6px; flex-wrap: wrap; }
+    .safety-metrics { display: flex; gap: 6px; flex-wrap: wrap; }
+    .metric-pill { padding: 3px 8px; border-radius: 999px; font-size: 11px; background: rgba(148, 163, 184, 0.14); border: 1px solid rgba(148, 163, 184, 0.28); }
+    .metric-pill.is-bad { background: rgba(239, 68, 68, 0.16); border-color: rgba(239, 68, 68, 0.45); }
+    .metric-pill.is-warn { background: rgba(245, 158, 11, 0.16); border-color: rgba(245, 158, 11, 0.45); }
     .safety-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px; }
     .cb-alert { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 10px; border-radius: 8px; background: rgba(239, 68, 68, 0.14); border: 1px solid rgba(239, 68, 68, 0.45); font-size: 12px; }
-    .cb-reset { padding: 4px 10px; border-radius: 6px; border: 1px solid rgba(248, 113, 113, 0.6); background: transparent; color: inherit; cursor: pointer; font-size: 12px; font-weight: 600; }
+    .info-banner { padding: 6px 10px; border-radius: 8px; font-size: 12px; background: rgba(56, 189, 248, 0.12); border: 1px solid rgba(56, 189, 248, 0.35); }
+    .preflight-box { padding: 8px 10px; border-radius: 8px; font-size: 12px; }
+    .preflight-box.is-ok { background: rgba(16, 185, 129, 0.12); border: 1px solid rgba(16, 185, 129, 0.4); }
+    .preflight-box.is-err { background: rgba(239, 68, 68, 0.14); border: 1px solid rgba(239, 68, 68, 0.45); }
+    .preflight-meta { opacity: 0.78; }
+    .preflight-list { margin: 6px 0 0 18px; padding: 0; display: grid; gap: 3px; }
   `],
 })
-export class AutonomySettingsComponent {
+export class AutonomySettingsComponent implements OnInit {
+  private readonly api = inject(TrackerApiService);
+
   @Input({ required: true }) public settings!: AutomationSettings;
+
+  public safetyStatus: AutonomySafetyStatus | null = null;
+  public loadingSafety = false;
+  public resettingBreaker = false;
+  public loadingWatchdog = false;
+  public loadingPreflight = false;
+  public watchdogFeedback = '';
+  public preflightReport: { ok: boolean; checkedAt: string; checkedServers: number; issues: { severity: 'error' | 'warning'; code: string; target: string; message: string }[] } | null = null;
+
+  public ngOnInit(): void {
+    this.refreshSafetyStatus();
+  }
+
+  public refreshSafetyStatus(): void {
+    this.loadingSafety = true;
+    this.api.safe(this.api.getAutonomySafetyStatus()).subscribe(status => {
+      this.loadingSafety = false;
+      if (status) this.safetyStatus = status;
+    });
+  }
+
+  public runPreflight(): void {
+    this.loadingPreflight = true;
+    this.api.safe(this.api.checkAutomationPreflight()).subscribe(report => {
+      this.loadingPreflight = false;
+      if (report) this.preflightReport = report;
+    });
+  }
+
+  public triggerWatchdog(): void {
+    this.loadingWatchdog = true;
+    this.watchdogFeedback = '';
+    this.api.safe(this.api.runAutonomyWatchdog()).subscribe(res => {
+      this.loadingWatchdog = false;
+      if (res) {
+        this.watchdogFeedback = res.requeued.length || res.failed.length
+          ? `Watchdog: перезапущено ${res.requeued.length}, остановлено ${res.failed.length}.`
+          : 'Watchdog: зависших запусков не обнаружено.';
+        this.refreshSafetyStatus();
+      }
+    });
+  }
 
   public toggleAutoEnqueue(enabled: boolean): void {
     this.settings.autoEnqueue = { ...(this.settings.autoEnqueue ?? { enabled }), enabled };
@@ -157,6 +261,11 @@ export class AutonomySettingsComponent {
   }
 
   public resetPause(): void {
+    this.resettingBreaker = true;
     this.patchSafety({ paused: false, pauseReason: undefined });
+    this.api.safe(this.api.resetCircuitBreaker()).subscribe(status => {
+      this.resettingBreaker = false;
+      if (status) this.safetyStatus = status;
+    });
   }
 }

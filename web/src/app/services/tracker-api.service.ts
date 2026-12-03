@@ -231,6 +231,23 @@ export class TrackerApiService {
     return publicUrl(`${API_BASE}/admin/backups/${encodeURIComponent(name)}/download`);
   }
 
+  public getAutonomySafetyStatus(): Observable<import('../../../../shared/automation/contracts').AutonomySafetyStatus> {
+    return this.http.get<import('../../../../shared/automation/contracts').AutonomySafetyStatus>(`${API_BASE}/automation/safety/status`);
+  }
+
+  public resetCircuitBreaker(): Observable<import('../../../../shared/automation/contracts').AutonomySafetyStatus> {
+    return this.http.post<import('../../../../shared/automation/contracts').AutonomySafetyStatus>(`${API_BASE}/automation/safety/reset`, {});
+  }
+
+  public runAutonomyWatchdog(): Observable<{ requeued: string[]; failed: string[] }> {
+    return this.http.post<{ requeued: string[]; failed: string[] }>(`${API_BASE}/automation/safety/watchdog`, {});
+  }
+
+  public checkAutomationPreflight(runId?: string): Observable<{ ok: boolean; checkedAt: string; checkedServers: number; issues: { severity: 'error' | 'warning'; code: string; target: string; message: string }[] }> {
+    const query = runId ? `?runId=${encodeURIComponent(runId)}` : '';
+    return this.http.get<{ ok: boolean; checkedAt: string; checkedServers: number; issues: { severity: 'error' | 'warning'; code: string; target: string; message: string }[] }>(`${API_BASE}/automation/preflight${query}`);
+  }
+
   /** Извлекает сообщение об ошибке API для показа пользователю. */
   public static describeError(error: unknown): string {
     const maybeHttp = error as { error?: { error?: { message?: string } }; message?: string };
