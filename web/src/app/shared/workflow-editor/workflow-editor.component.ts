@@ -1,4 +1,4 @@
-import { Component, Input, OnDestroy } from '@angular/core';
+import { Component, HostListener, Input, OnChanges, OnDestroy, OnInit } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { ButtonModule } from 'primeng/button';
 import { SelectModule } from 'primeng/select';
@@ -36,6 +36,7 @@ import type {
 
 /**
  * High-level reusable workflow graph editor & live impulse monitor.
+ * Maintains stable view-model arrays so drag-and-drop never resets mid-gesture.
  * Decoupled from @foblex/flow via CanvasNodeView / CanvasEdgeView adapter contract.
  */
 @Component({
@@ -45,7 +46,7 @@ import type {
   templateUrl: './workflow-editor.component.html',
   styleUrl: './workflow-editor.component.scss',
 })
-export class WorkflowEditorComponent implements OnDestroy {
+export class WorkflowEditorComponent implements OnInit, OnChanges, OnDestroy {
   @Input({ required: true }) public settings!: AutomationSettings;
   @Input() public run?: AgentRun;
   @Input() public editable = false;
@@ -54,6 +55,12 @@ export class WorkflowEditorComponent implements OnDestroy {
   public selectedEdgeId: string | null = null;
   public presetChoice = '';
   public addKindChoice: WorkflowNodeKind = WorkflowNodeKind.Agent;
+  public fullscreen = false;
+
+  public currentGraph!: WorkflowGraph;
+  public issues: WorkflowValidationIssue[] = [];
+  public canvasNodes: CanvasNodeView[] = [];
+  public canvasEdges: CanvasEdgeView[] = [];
 
   public simulating = false;
   private simTimer?: ReturnType<typeof setInterval>;
@@ -71,104 +78,50 @@ export class WorkflowEditorComponent implements OnDestroy {
     { label: 'Слияние (Join)', value: WorkflowNodeKind.Join },
   ];
 
+  public ngOnInit(): void {
+    this.rebuildView();
+  }
+
+  public ngOnChanges(): void {
+    this.rebuildView();
+  }
+
   public ngOnDestroy(): void {
     this.stopSimulation();
   }
 
-  public get graph(): WorkflowGraph {
-    return WorkflowEngine.resolveGraph(this.settings);
+  @HostListener('document:keydown.escape')
+  public onEscape(): void {
+    if (this.fullscreen) this.fullscreen = false;
+  }
+
+  public toggleFullscreen(): void {
+    this.fullscreen = !this.fullscreen;
   }
 
   public get activeRunState(): WorkflowRunState | undefined {
     return this.simulating ? this.simState : this.run?.workflowState;
   }
 
-  public get issues(): WorkflowValidationIssue[] {
-    return WorkflowGraphValidator.validate(this.graph, this.settings);
-  }
-
-  public get canvasNodes(): CanvasNodeView[] {
-    const graph = this.graph;
-    const state = this.activeRunState;
-    const issues = this.issues;
-    const passedNodes = new Set(
-      (state?.trace ?? []).filter(t => t.status === WorkflowNodeStatus.Passed).map(t => t.nodeId),
-    );
-
-    return graph.nodes.map((node, index) => {
-      const nodeIssues = issues.filter(i => i.nodeId === node.id);
-      const isActive = state?.activeNodeId === node.id;
-      const status: WorkflowNodeStatus = isActive
-        ? (state?.nodeStatus ?? WorkflowNodeStatus.Pulsing)
-        : passedNodes.has(node.id)
-          ? WorkflowNodeStatus.Passed
-          : WorkflowNodeStatus.Idle;
-      const progressPercent = isActive
-        ? Math.max(0, Math.min(100, state?.nodeProgressPercent ?? 0))
-        : status === WorkflowNodeStatus.Passed
-          ? 100
-          : 0;
-
-      return {
-        id: node.id,
-        kind: node.kind,
-        label: node.label,
-        subtitle: this.subtitleFor(node),
-        badge: this.badgeFor(node),
-        position: node.position ?? { x: 80 + index * 250, y: 140 },
-        status,
-        progressPercent,
-        isEntry: graph.entryNodeId === node.id,
-        hasError: nodeIssues.length > 0,
-        errorMessages: nodeIssues.map(i => i.message),
-        node,
-        schematic: this.schematicFor(node),
-      };
-    });
-  }
-
-  public get canvasEdges(): CanvasEdgeView[] {
-    const graph = this.graph;
-    const state = this.activeRunState;
-    const issues = this.issues;
-    const passedEdges = new Set((state?.trace ?? []).map(t => t.edgeId).filter((id): id is string => !!id));
-
-    return graph.edges.map(edge => {
-      const isRetry = edge.on === WorkflowEdgeTrigger.ChangesRequested || edge.on === WorkflowEdgeTrigger.CheckFailed;
-      const isActive = state?.activeEdgeId === edge.id
-        || (!!state?.activeNodeId && edge.to === state.activeNodeId && (state.nodeStatus === WorkflowNodeStatus.Pulsing || state.nodeStatus === WorkflowNodeStatus.Retrying) && !state.activeEdgeId);
-      const traversals = state?.edgeTraversals?.[edge.id] ?? 0;
-
-      return {
-        id: edge.id,
-        from: edge.from,
-        to: edge.to,
-        label: edge.label || edge.on,
-        trigger: edge.on,
-        isActive,
-        isPassed: passedEdges.has(edge.id) || traversals > 0,
-        isRetry,
-        hasError: issues.some(i => i.edgeId === edge.id),
-        traversals,
-        maxTraversals: edge.maxTraversals,
-        impulsePercent: isActive ? (state?.nodeProgressPercent ?? 0) : 0,
-        edge,
-      };
-    });
-  }
-
   public onGraphChange(next: WorkflowGraph): void {
     if (!this.editable) return;
     this.settings.workflowGraph = next;
+    this.rebuildView();
   }
 
   public onNodeMoved(event: CanvasNodeMoveEvent): void {
     if (!this.editable) return;
     const graph = this.ensureExplicitGraph();
-    this.settings.workflowGraph = {
-      ...graph,
-      nodes: graph.nodes.map(n => n.id === event.nodeId ? { ...n, position: event.position } : n),
-    };
+    const target = graph.nodes.find(n => n.id === event.nodeId);
+    if (target) {
+      target.position = { x: event.position.x, y: event.position.y };
+    }
+    // Mutate existing view position in place so @foblex/flow keeps drag continuity.
+    const view = this.canvasNodes.find(n => n.id === event.nodeId);
+    if (view) {
+      view.position.x = event.position.x;
+      view.position.y = event.position.y;
+    }
   }
 
   public onEdgeCreated(event: CanvasEdgeCreateEvent): void {
@@ -185,6 +138,7 @@ export class WorkflowEditorComponent implements OnDestroy {
     this.settings.workflowGraph = { ...graph, edges: [...graph.edges, newEdge] };
     this.selectedNodeId = null;
     this.selectedEdgeId = id;
+    this.rebuildView();
   }
 
   public onSelectionChange(event: CanvasSelectionEvent): void {
@@ -199,18 +153,40 @@ export class WorkflowEditorComponent implements OnDestroy {
     this.settings.workflowGraph = preset.build(this.settings);
     this.selectedNodeId = this.settings.workflowGraph.entryNodeId;
     this.selectedEdgeId = null;
+    this.rebuildView();
+  }
+
+  public autoLayout(): void {
+    if (!this.editable) return;
+    const graph = this.ensureExplicitGraph();
+    const perRow = 3;
+    const stepX = 340;
+    const rowY = 230;
+    this.settings.workflowGraph = {
+      ...graph,
+      nodes: graph.nodes.map((node, index) => {
+        const row = Math.floor(index / perRow);
+        const col = index % perRow;
+        const visualCol = row % 2 === 0 ? col : (perRow - 1 - col);
+        return { ...node, position: { x: 70 + visualCol * stepX, y: 90 + row * rowY } };
+      }),
+    };
+    this.rebuildView();
   }
 
   public addNode(): void {
     if (!this.editable) return;
     const graph = this.ensureExplicitGraph();
     const id = `${this.addKindChoice}-${Date.now().toString(36).slice(-4)}`;
-    const maxX = graph.nodes.reduce((acc, n) => Math.max(acc, n.position?.x ?? 80), 80);
-    const pos = { x: maxX + 240, y: 140 };
+    const idx = graph.nodes.length;
+    const row = Math.floor(idx / 3);
+    const col = idx % 3;
+    const pos = { x: 70 + col * 340, y: 90 + row * 230 };
     const created = this.createDefaultNode(id, this.addKindChoice, pos);
     this.settings.workflowGraph = { ...graph, nodes: [...graph.nodes, created] };
     this.selectedNodeId = id;
     this.selectedEdgeId = null;
+    this.rebuildView();
   }
 
   public deleteNode(nodeId: string): void {
@@ -223,6 +199,7 @@ export class WorkflowEditorComponent implements OnDestroy {
       edges: graph.edges.filter(e => e.from !== nodeId && e.to !== nodeId),
     };
     if (this.selectedNodeId === nodeId) this.selectedNodeId = null;
+    this.rebuildView();
   }
 
   public deleteEdge(edgeId: string): void {
@@ -233,20 +210,23 @@ export class WorkflowEditorComponent implements OnDestroy {
       edges: graph.edges.filter(e => e.id !== edgeId),
     };
     if (this.selectedEdgeId === edgeId) this.selectedEdgeId = null;
+    this.rebuildView();
   }
 
   public setEntry(nodeId: string): void {
     if (!this.editable) return;
     const graph = this.ensureExplicitGraph();
     this.settings.workflowGraph = { ...graph, entryNodeId: nodeId };
+    this.rebuildView();
   }
 
   public toggleSimulation(): void {
     if (this.simulating) {
       this.stopSimulation();
+      this.rebuildView();
       return;
     }
-    const graph = this.graph;
+    const graph = this.currentGraph;
     this.simulating = true;
     this.simTick = 0;
     this.simState = {
@@ -254,17 +234,18 @@ export class WorkflowEditorComponent implements OnDestroy {
       nodeStatus: WorkflowNodeStatus.Pulsing,
       nodeProgressPercent: 18,
     };
+    this.rebuildView();
 
-    const progressSteps = [22, 46, 72, 92, 100];
+    const progressSteps = [24, 48, 74, 92, 100];
     this.simTimer = setInterval(() => {
       if (!this.simState) return;
-      const g = this.graph;
-      const stepIdx = this.simTick % progressSteps.length;
-      const pct = progressSteps[stepIdx];
+      const g = this.currentGraph;
+      const pct = progressSteps[this.simTick % progressSteps.length];
       this.simTick++;
 
       if (pct < 100) {
         this.simState = { ...this.simState, nodeStatus: WorkflowNodeStatus.Pulsing, nodeProgressPercent: pct };
+        this.rebuildView();
         return;
       }
 
@@ -283,6 +264,7 @@ export class WorkflowEditorComponent implements OnDestroy {
       } else {
         this.simState = { ...next.state, nodeStatus: WorkflowNodeStatus.Pulsing, nodeProgressPercent: 20 };
       }
+      this.rebuildView();
     }, 650);
   }
 
@@ -295,9 +277,80 @@ export class WorkflowEditorComponent implements OnDestroy {
     }
   }
 
+  private rebuildView(): void {
+    if (!this.settings) return;
+    this.currentGraph = WorkflowEngine.resolveGraph(this.settings);
+    this.issues = WorkflowGraphValidator.validate(this.currentGraph, this.settings);
+    const state = this.activeRunState;
+    const passedNodes = new Set(
+      (state?.trace ?? []).filter(t => t.status === WorkflowNodeStatus.Passed).map(t => t.nodeId),
+    );
+    const passedEdges = new Set((state?.trace ?? []).map(t => t.edgeId).filter((id): id is string => !!id));
+
+    this.canvasNodes = this.currentGraph.nodes.map((node, index) => {
+      const nodeIssues = this.issues.filter(i => i.nodeId === node.id);
+      const isActive = state?.activeNodeId === node.id;
+      const status: WorkflowNodeStatus = isActive
+        ? (state?.nodeStatus ?? WorkflowNodeStatus.Pulsing)
+        : passedNodes.has(node.id)
+          ? WorkflowNodeStatus.Passed
+          : WorkflowNodeStatus.Idle;
+      const progressPercent = isActive
+        ? Math.max(0, Math.min(100, state?.nodeProgressPercent ?? 0))
+        : status === WorkflowNodeStatus.Passed
+          ? 100
+          : 0;
+
+      const row = Math.floor(index / 3);
+      const col = index % 3;
+      const fallbackPos = { x: 70 + col * 340, y: 90 + row * 230 };
+
+      return {
+        id: node.id,
+        kind: node.kind,
+        label: node.label,
+        subtitle: this.subtitleFor(node),
+        badge: this.badgeFor(node),
+        position: node.position ? { x: node.position.x, y: node.position.y } : fallbackPos,
+        status,
+        progressPercent,
+        isEntry: this.currentGraph.entryNodeId === node.id,
+        hasError: nodeIssues.length > 0,
+        errorMessages: nodeIssues.map(i => i.message),
+        node,
+        schematic: this.schematicFor(node),
+      };
+    });
+
+    this.canvasEdges = this.currentGraph.edges.map(edge => {
+      const isRetry = edge.on === WorkflowEdgeTrigger.ChangesRequested || edge.on === WorkflowEdgeTrigger.CheckFailed;
+      const isActive = state?.activeEdgeId === edge.id
+        || (!!state?.activeNodeId && edge.to === state.activeNodeId
+          && (state.nodeStatus === WorkflowNodeStatus.Pulsing || state.nodeStatus === WorkflowNodeStatus.Retrying)
+          && !state.activeEdgeId);
+      const traversals = state?.edgeTraversals?.[edge.id] ?? 0;
+
+      return {
+        id: edge.id,
+        from: edge.from,
+        to: edge.to,
+        label: edge.label || edge.on,
+        trigger: edge.on,
+        isActive,
+        isPassed: passedEdges.has(edge.id) || traversals > 0,
+        isRetry,
+        hasError: this.issues.some(i => i.edgeId === edge.id),
+        traversals,
+        maxTraversals: edge.maxTraversals,
+        impulsePercent: isActive ? (state?.nodeProgressPercent ?? 0) : 0,
+        edge,
+      };
+    });
+  }
+
   private ensureExplicitGraph(): WorkflowGraph {
     if (!this.settings.workflowGraph) {
-      this.settings.workflowGraph = structuredClone(this.graph);
+      this.settings.workflowGraph = structuredClone(this.currentGraph);
     }
     return this.settings.workflowGraph;
   }

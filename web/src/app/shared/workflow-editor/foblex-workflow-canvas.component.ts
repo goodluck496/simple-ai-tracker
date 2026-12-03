@@ -2,6 +2,7 @@ import { Component, EventEmitter, Input, Output, ViewChild } from '@angular/core
 import {
   FCanvasComponent,
   FFlowModule,
+  type FCanvasChangeEvent,
   type FCreateConnectionEvent,
   type FSelectionChangeEvent,
 } from '@foblex/flow';
@@ -34,24 +35,48 @@ export class FoblexWorkflowCanvasComponent {
   @Input({ required: true }) public nodes: CanvasNodeView[] = [];
   @Input({ required: true }) public edges: CanvasEdgeView[] = [];
   @Input() public editable = false;
+  @Input() public fullscreen = false;
   @Input() public selectedNodeId: string | null = null;
   @Input() public selectedEdgeId: string | null = null;
 
   @Output() public readonly nodeMoved = new EventEmitter<CanvasNodeMoveEvent>();
   @Output() public readonly edgeCreated = new EventEmitter<CanvasEdgeCreateEvent>();
   @Output() public readonly selectionChange = new EventEmitter<CanvasSelectionEvent>();
+  @Output() public readonly toggleFullscreen = new EventEmitter<void>();
 
   public hoveredNodeId: string | null = null;
+  public currentScale = 1;
 
   public onLoaded(): void {
-    this.fitToScreen();
+    // Start at crisp 100% scale centered on the graph rather than shrinking into a microscopic view.
+    this.canvas?.resetScaleAndCenter(false);
+    this.currentScale = 1;
+  }
+
+  public onCanvasChange(event: FCanvasChangeEvent): void {
+    if (Number.isFinite(event.scale) && event.scale > 0) {
+      this.currentScale = event.scale;
+    }
+  }
+
+  public zoomIn(): void {
+    const next = Math.min(2.2, Number((this.currentScale + 0.2).toFixed(2)));
+    this.currentScale = next;
+    this.canvas?.setScale(next);
+  }
+
+  public zoomOut(): void {
+    const next = Math.max(0.35, Number((this.currentScale - 0.2).toFixed(2)));
+    this.currentScale = next;
+    this.canvas?.setScale(next);
   }
 
   public fitToScreen(): void {
-    this.canvas?.fitToScreen({ x: 48, y: 48 }, false);
+    this.canvas?.fitToScreen({ x: 48, y: 48 }, true);
   }
 
   public resetZoom(): void {
+    this.currentScale = 1;
     this.canvas?.resetScaleAndCenter(true);
   }
 
@@ -74,14 +99,17 @@ export class FoblexWorkflowCanvasComponent {
     this.selectionChange.emit({ nodeId, edgeId });
   }
 
-  public selectNode(nodeId: string, event: MouseEvent): void {
-    event.stopPropagation();
+  public selectNode(nodeId: string): void {
     this.selectionChange.emit({ nodeId, edgeId: null });
   }
 
   public selectEdge(edgeId: string, event: MouseEvent): void {
     event.stopPropagation();
     this.selectionChange.emit({ nodeId: null, edgeId });
+  }
+
+  public get zoomPercent(): number {
+    return Math.round(this.currentScale * 100);
   }
 
   public iconForKind(kind: CanvasNodeView['kind']): string {

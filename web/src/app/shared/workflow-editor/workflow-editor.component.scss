@@ -1,18 +1,49 @@
+:host {
+  display: block;
+  width: 100%;
+  max-width: 100%;
+}
+
+.fullscreen-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 1190;
+  background: rgba(2, 6, 23, 0.78);
+  backdrop-filter: blur(4px);
+}
+
 .workflow-editor {
   display: grid;
   gap: 12px;
+  width: 100%;
+  max-width: 100%;
+  box-sizing: border-box;
+
+  &.is-fullscreen {
+    position: fixed;
+    inset: 16px;
+    z-index: 1200;
+    background: #0f172a;
+    border: 3px solid #334155;
+    border-radius: 20px;
+    padding: 14px;
+    overflow: auto;
+    align-content: start;
+    box-shadow: 0 24px 60px rgba(0, 0, 0, 0.55);
+  }
 }
 
 .editor-toolbar {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 10px;
+  gap: 8px 10px;
   padding: 10px 12px;
-  border: 3px solid #1e293b;
+  border: 2px solid #334155;
   border-radius: 16px;
-  background: #fffdf7;
-  box-shadow: 4px 4px 0 #1e293b;
+  background: rgba(15, 23, 42, 0.72);
+  width: 100%;
+  box-sizing: border-box;
 }
 
 .toolbar-group {
@@ -42,13 +73,19 @@
 
 .editor-workspace {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 290px;
+  grid-template-columns: minmax(0, 1fr) 280px;
   gap: 14px;
   align-items: start;
+  width: 100%;
+  box-sizing: border-box;
+
+  &.fullscreen-grid {
+    grid-template-columns: minmax(0, 1fr) 320px;
+  }
 }
 
-@media (max-width: 1080px) {
-  .editor-workspace {
-    grid-template-columns: 1fr;
+@media (max-width: 1320px) {
+  .editor-workspace:not(.fullscreen-grid) {
+    grid-template-columns: minmax(0, 1fr);
   }
 }

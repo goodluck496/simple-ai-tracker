@@ -20,8 +20,17 @@ import {
   type WorkflowNode,
 } from './workflow-graph.js';
 
-const STEP_X = 240;
-const BASE_Y = 140;
+const STEP_X = 340;
+const ROW_Y = 230;
+const BASE_Y = 90;
+const MAX_PER_ROW = 3;
+
+function gridPos(slot: number): { x: number; y: number } {
+  const row = Math.floor(slot / MAX_PER_ROW);
+  const col = slot % MAX_PER_ROW;
+  const visualCol = row % 2 === 0 ? col : (MAX_PER_ROW - 1 - col);
+  return { x: 70 + visualCol * STEP_X, y: BASE_Y + row * ROW_Y };
+}
 
 function stageNodeId(index: number): string {
   return `stage-${index + 1}`;
@@ -43,12 +52,8 @@ export class WorkflowMigration {
     const hasChecks = settings.checks.length > 0;
     const writes = PipelinePolicy.writes(settings);
 
-    let x = 80;
-    const stepX = () => {
-      const current = x;
-      x += STEP_X;
-      return current;
-    };
+    let slot = 0;
+    const nextPos = () => gridPos(slot++);
 
     const stageIds = settings.pipeline.map((_, index) => stageNodeId(index));
     const reviewId = 'human-review';
@@ -68,7 +73,7 @@ export class WorkflowMigration {
         profileId,
         role,
         accessMode,
-        position: { x: stepX(), y: BASE_Y },
+        position: nextPos(),
       });
 
       if (hasChecks && PipelinePolicy.checkAt(settings, index)) {
@@ -79,7 +84,7 @@ export class WorkflowMigration {
           kind: WorkflowNodeKind.Check,
           label: 'Проверки проекта',
           requireCleanTree: true,
-          position: { x: stepX(), y: BASE_Y },
+          position: nextPos(),
         });
       }
     }
@@ -90,7 +95,7 @@ export class WorkflowMigration {
       kind: WorkflowNodeKind.Human,
       label: 'Ручная приёмка',
       humanKind: WorkflowHumanKind.Review,
-      position: { x: stepX(), y: BASE_Y },
+      position: nextPos(),
     });
 
     if (terminalId === mergeId) {
@@ -99,7 +104,7 @@ export class WorkflowMigration {
         kind: WorkflowNodeKind.Action,
         label: 'Squash-слияние',
         action: WorkflowActionKind.SquashMerge,
-        position: { x: stepX(), y: BASE_Y },
+        position: nextPos(),
       });
       edges.push({
         id: 'edge-review-merge',

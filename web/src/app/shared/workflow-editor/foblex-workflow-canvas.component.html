@@ -1,9 +1,21 @@
-<div class="cartoon-stage" [class.readonly]="!editable">
+<div class="cartoon-stage" [class.readonly]="!editable" [class.fullscreen]="fullscreen">
   <div class="canvas-controls">
-    <button pButton type="button" size="small" severity="secondary" [rounded]="true" icon="pi pi-expand"
-      title="Вписать граф в экран" (click)="fitToScreen()"></button>
+    <span class="zoom-readout">{{ zoomPercent }}%</span>
+    <button pButton type="button" size="small" severity="secondary" [rounded]="true" icon="pi pi-minus"
+      title="Уменьшить" (click)="zoomOut()"></button>
+    <button pButton type="button" size="small" severity="secondary" [rounded]="true" icon="pi pi-plus"
+      title="Увеличить" (click)="zoomIn()"></button>
     <button pButton type="button" size="small" severity="secondary" [rounded]="true" icon="pi pi-refresh"
-      title="Сбросить масштаб" (click)="resetZoom()"></button>
+      title="Масштаб 100% и центр" (click)="resetZoom()"></button>
+    <button pButton type="button" size="small" severity="secondary" [rounded]="true" icon="pi pi-arrows-alt"
+      title="Вписать весь граф" (click)="fitToScreen()"></button>
+    <button pButton type="button" size="small" [severity]="fullscreen ? 'warn' : 'contrast'" [rounded]="true"
+      [icon]="fullscreen ? 'pi pi-window-minimize' : 'pi pi-window-maximize'"
+      [title]="fullscreen ? 'Свернуть' : 'Развернуть на весь экран'" (click)="toggleFullscreen.emit()"></button>
+  </div>
+
+  <div class="canvas-hint">
+    Колесо мыши — масштаб · Зажать фон — сдвиг · Тащить блок — перемещение · Жёлтый порт → связь
   </div>
 
   <f-flow fDraggable (fLoaded)="onLoaded()" (fCreateConnection)="onCreateConnection($event)"
@@ -12,7 +24,7 @@
       <f-circle-pattern />
     </f-background>
 
-    <f-canvas fZoom>
+    <f-canvas fZoom (fCanvasChange)="onCanvasChange($event)">
       @if (editable) {
         <f-connection-for-create fType="bezier" fBehavior="fixed" />
       }
@@ -57,20 +69,21 @@
           [class.has-error]="node.hasError"
           [class.is-entry]="node.isEntry"
           fNode
+          fDragHandle
           [fNodeId]="node.id"
           [fNodePosition]="node.position"
           [fNodeDraggingDisabled]="!editable"
           (fNodePositionChange)="onNodePositionChange(node.id, $event)"
           (mouseenter)="hoveredNodeId = node.id"
           (mouseleave)="hoveredNodeId === node.id && (hoveredNodeId = null)"
-          (click)="selectNode(node.id, $event)">
+          (click)="selectNode(node.id)">
 
           <div class="port port-in" fNodeInput [fInputId]="'in:' + node.id" fInputConnectableSide="left"
             title="Входной канал"></div>
           <div class="port port-out" fNodeOutput [fOutputId]="'out:' + node.id" fOutputConnectableSide="right"
-            [fOutputMultiple]="true" title="Выходной канал (потяните для создания связи)"></div>
+            [fOutputMultiple]="true" title="Выходной канал (потяните к другому блоку)"></div>
 
-          <div class="node-header" fDragHandle>
+          <div class="node-header">
             <span class="node-icon"><i [class]="iconForKind(node.kind)"></i></span>
             <div class="node-titles">
               <strong class="node-label">{{ node.label }}</strong>
@@ -79,7 +92,6 @@
             <span class="node-badge">{{ node.badge }}</span>
           </div>
 
-          <!-- Nerve-impulse progress tube inside the node -->
           <div class="impulse-tube" [class.pulsing]="node.status === 'pulsing' || node.status === 'retrying'">
             <div class="impulse-fill" [style.width.%]="node.progressPercent"></div>
             @if (node.status === 'pulsing' || node.status === 'retrying') {
