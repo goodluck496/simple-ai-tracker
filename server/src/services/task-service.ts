@@ -151,6 +151,7 @@ export interface TaskServiceDependencies {
  */
 export class TaskService {
   public onQuestionsAnswered?: (taskId: string) => void;
+  public onTaskChanged?: (taskId: string, reason: 'status' | 'update') => void;
   private readonly config: TrackerConfig;
   private readonly repos: Repositories;
   private readonly clock: Clock;
@@ -375,6 +376,7 @@ export class TaskService {
       fields: Object.keys(request).filter((key) => key !== 'id' && key !== 'actor'),
     });
     this.reindex(task.id);
+    this.onTaskChanged?.(task.id, 'update');
     return this.getTaskCard(task.id);
   }
 
@@ -403,6 +405,7 @@ export class TaskService {
       comment: request.comment ?? null,
     });
     this.reindex(task.id);
+    this.onTaskChanged?.(task.id, 'status');
     return this.getTaskCard(task.id);
   }
 

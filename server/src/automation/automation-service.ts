@@ -67,6 +67,53 @@ export class AutomationService {
   public recordStageAudit(record: import('../../../shared/automation/improvement-metrics.js').StageAuditRecord): void {
     this.runs.recordStageAudit(record);
   }
+
+  /** Event-driven auto-enqueue scheduler (respects blocked_by, openQuestions, active runs). */
+  public handleTaskChanged(taskId: string, reason: 'status' | 'update'): AgentRun[] {
+    const settings = this.settings();
+    const policy = settings.autoEnqueue;
+    if (!policy?.enabled) return [];
+
+    const candidates = new Set<string>();
+    const card = this.tasks.getTaskCard(taskId);
+    if (reason === 'status' && policy.onReady && card.status === TaskStatus.Ready) {
+      candidates.add(taskId);
+    }
+    if (policy.triggerTag && card.tags.some(t => (typeof t === 'string' ? t : t.name).toLowerCase() === policy.triggerTag!.toLowerCase())) {
+      candidates.add(taskId);
+    }
+    if (reason === 'status' && policy.onUnblocked && card.status === TaskStatus.Done) {
+      for (const link of card.links) {
+        if (link.relation === 'blocks') candidates.add(link.linkedTaskId);
+      }
+      // Also check tasks whose links table explicitly records blocked_by -> taskId
+      const dependents = this.runs.db.prepare(`SELECT task_id FROM task_links WHERE linked_task_id = ? AND relation = 'blocked_by'`)
+        .all<{ task_id: string }>([taskId]);
+      for (const row of dependents) candidates.add(row.task_id);
+    }
+
+    const enqueued: AgentRun[] = [];
+    for (const candidateId of candidates) {
+      const target = this.tasks.getTaskCard(candidateId);
+      if (!AUTOMATION_START_TASK_STATUSES.includes(target.status)) continue;
+      if (target.openQuestionsCount > 0) continue;
+      if (this.hasOpenBlockers(candidateId)) continue;
+      if (this.activeTaskIds().includes(candidateId)) continue;
+      try {
+        enqueued.push(this.enqueue(candidateId, undefined, false));
+      } catch {
+        // Skip silently when task/pipeline is not ready for auto-enqueue.
+      }
+    }
+    return enqueued;
+  }
+
+  private hasOpenBlockers(taskId: string): boolean {
+    const blockers = this.runs.db.prepare(`SELECT l.linked_task_id AS id, t.status FROM task_links l
+      JOIN tasks t ON t.id = l.linked_task_id WHERE l.task_id = ? AND l.relation = 'blocked_by'`)
+      .all<{ id: string; status: string }>([taskId]);
+    return blockers.some(b => b.status !== TaskStatus.Done);
+  }
   public requestProjectScript(path: unknown, script: unknown) {
     const repositoryPath = this.settings().repositoryPath;
     if (!repositoryPath.trim() || path !== repositoryPath) {
@@ -752,7 +799,22 @@ export class AutomationService {
             if (this.tasks.getTaskCard(run.taskId).status === TaskStatus.InProgress) this.tasks.setStatus({ id: run.taskId, status: TaskStatus.Testing, actor: 'agent' });
             this.tasks.setStatus({ id: run.taskId, status: TaskStatus.Review, actor: 'agent' });
           }
-          updated = { ...updated, status: RunStatus.Review, leaseToken: null };
+          const finalTask = this.tasks.getTaskCard(run.taskId);
+          const hasManualCriterion = updated.acceptance?.results.some(r => r.status === 'manual') ?? false;
+          const canAutoMerge = writes
+            && run.settings.autoMergeTrusted === true
+            && run.settings.mergePolicy === MergePolicy.Local
+            && run.trustedExecution === true
+            && !finalTask.requiresManualTest
+            && !hasManualCriterion
+            && !checkFailed
+            && PipelinePolicy.roles(run.settings).includes(AgentRole.Reviewer);
+          if (canAutoMerge) {
+            updated = { ...updated, status: RunStatus.Integrating, acceptedSha: commitSha };
+            this.runs.event(id, 'auto_merge', 'Доверенный запуск без ручных критериев: автоматическая передача на локальное squash-слияние.', now);
+          } else {
+            updated = { ...updated, status: RunStatus.Review, leaseToken: null };
+          }
         }
       }
       if (run.retryCurrentStage === run.stage) updated.retryCurrentStage = undefined;

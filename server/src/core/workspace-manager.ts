@@ -302,6 +302,7 @@ export class WorkspaceManager {
     const improvements = new ImprovementService(runs, taskService, workspaceName, () => projectTeam.read().settings.improvementFeatureId);
     const automationService = new AutomationService(runs, repos, taskService, clock, workspaceName, imageService, improvements, library, projectTeam);
     taskService.onQuestionsAnswered = (taskId) => automationService.handleQuestionsAnswered(taskId);
+    taskService.onTaskChanged = (taskId, reason) => automationService.handleTaskChanged(taskId, reason);
 
     return {
       config: finalConfig,

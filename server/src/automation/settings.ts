@@ -166,6 +166,16 @@ export class AutomationSettingsValidator {
       ...(typeof settings.autoResumeOnAnswer === 'boolean' ? { autoResumeOnAnswer: settings.autoResumeOnAnswer } : {}),
       ...(typeof settings.improvementFeatureId === 'string' && /^[A-Za-z][A-Za-z0-9_-]{0,30}$/.test(settings.improvementFeatureId.trim())
         ? { improvementFeatureId: settings.improvementFeatureId.trim() } : {}),
+      ...(settings.autoEnqueue && typeof settings.autoEnqueue === 'object' && typeof settings.autoEnqueue.enabled === 'boolean' ? {
+        autoEnqueue: {
+          enabled: settings.autoEnqueue.enabled,
+          ...(typeof settings.autoEnqueue.onReady === 'boolean' ? { onReady: settings.autoEnqueue.onReady } : {}),
+          ...(typeof settings.autoEnqueue.onUnblocked === 'boolean' ? { onUnblocked: settings.autoEnqueue.onUnblocked } : {}),
+          ...(typeof settings.autoEnqueue.triggerTag === 'string' && settings.autoEnqueue.triggerTag.trim()
+            ? { triggerTag: settings.autoEnqueue.triggerTag.trim().slice(0, 60) } : {}),
+        },
+      } : {}),
+      ...(typeof settings.autoMergeTrusted === 'boolean' ? { autoMergeTrusted: settings.autoMergeTrusted } : {}),
       ...execution,
     };
   }

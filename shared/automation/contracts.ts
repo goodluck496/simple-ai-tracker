@@ -112,6 +112,15 @@ export interface AutomationSettings {
   autoResumeOnAnswer?: boolean;
   /** Target feature ID for automatic improvement cards in this workspace. */
   improvementFeatureId?: string;
+  /** Event-driven auto-enqueue triggers (disabled by default). */
+  autoEnqueue?: {
+    enabled: boolean;
+    onReady?: boolean;
+    onUnblocked?: boolean;
+    triggerTag?: string;
+  };
+  /** Allow automatic local squash merge for trustedExecution tasks with 0 manual criteria. */
+  autoMergeTrusted?: boolean;
 }
 
 export const DEFAULT_AUTOMATION_SETTINGS: AutomationSettings = {
