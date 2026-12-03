@@ -67,5 +67,63 @@
         <ng-template #emptymessage><tr><td colspan="3">В выбранной когорте нет зарегистрированных сбоев.</td></tr></ng-template>
       </p-table>
     </section>
+
+    @if (data.byWorkflowVersion; as versions) {
+      @if (versions.length) {
+      <section class="metrics-section" style="margin-top: 16px;">
+        <h3>Сравнение версий графа (До / После)</h3>
+        <p-table [value]="versions" [tableStyle]="{ 'min-width': '40rem' }">
+          <ng-template #header>
+            <tr>
+              <th>Версия графа</th>
+              <th>Запусков</th>
+              <th>Техническая доля</th>
+              <th>Принято</th>
+              <th>С 1-й попытки</th>
+              <th>Сбоев</th>
+            </tr>
+          </ng-template>
+          <ng-template #body let-row>
+            <tr>
+              <td><code>{{ row.version }}</code></td>
+              <td>{{ row.runs }}</td>
+              <td>{{ row.technical.denominator ? (row.technical.numerator + ' / ' + row.technical.denominator) : 'Нет данных' }}</td>
+              <td>{{ row.acceptedTasks }}</td>
+              <td>{{ row.acceptedFirstAttempt }}</td>
+              <td>{{ row.failures }}</td>
+            </tr>
+          </ng-template>
+        </p-table>
+      </section>
+      }
+    }
+
+    @if (data.stageAudit; as audit) {
+      <section class="metrics-section" style="margin-top: 16px;">
+        <h3>Аудит этапов (StageAudit)</h3>
+        <p>Аудитов: <strong>{{ audit.totalAudits }}</strong> · Повторных чтений: <strong>{{ audit.repeatedReads }}</strong> · Повторных проверок: <strong>{{ audit.repeatedChecks }}</strong> · Средний рост входа: <strong>{{ audit.avgInputGrowth }}</strong> токенов</p>
+        @if (audit.topFindings.length) {
+          <ul>
+            @for (finding of audit.topFindings; track $index) {
+              <li><code>{{ finding.signal }}</code> ({{ finding.count }}×): {{ finding.suggestion }}</li>
+            }
+          </ul>
+        }
+      </section>
+    }
+
+    @if (data.proposals?.length) {
+      <section class="metrics-section" style="margin-top: 16px;">
+        <h3>Предложения самоулучшения</h3>
+        <ul>
+          @for (prop of data.proposals; track prop.causeKey) {
+            <li>
+              <strong>[{{ prop.kind === 'workflow_tweak' ? 'Правка графа' : prop.kind === 'skill_update' ? 'Обновление скила' : 'Правка кода' }}]</strong>
+              {{ prop.title }} — {{ prop.rationale }}
+            </li>
+          }
+        </ul>
+      </section>
+    }
   }
 </section>

@@ -556,4 +556,70 @@ export const WORKFLOW_PRESETS: readonly WorkflowPresetDescriptor[] = [
       };
     },
   },
+  {
+    id: 'self-improvement',
+    name: 'Мета-граф: Самоулучшение',
+    description: 'Анализ кластеров сбоев и StageAudit → Правка кода/скила/графа → Регрессионные проверки → Ревью → Приёмка.',
+    build(settings) {
+      const analyst = findProfile(settings.agents, AgentRole.Analyst);
+      const dev = findProfile(settings.agents, AgentRole.Developer);
+      const reviewer = findProfile(settings.agents, AgentRole.Reviewer);
+      const nodes: WorkflowNode[] = [
+        agentNode('meta-analyst', analyst, AgentRole.Analyst, 'Мета-аналитик сбоев', 70, BASE_Y),
+        agentNode('meta-dev', dev, AgentRole.Developer, 'Улучшение кода / скила', 410, BASE_Y),
+        {
+          id: 'meta-check',
+          kind: WorkflowNodeKind.Check,
+          label: 'Регрессионные проверки',
+          requireCleanTree: true,
+          position: { x: 750, y: BASE_Y },
+        },
+        ...(reviewer ? [agentNode('meta-reviewer', reviewer, AgentRole.Reviewer, 'Ревью улучшения', 750, BASE_Y + ROW_Y)] : []),
+        {
+          id: 'meta-review',
+          kind: WorkflowNodeKind.Human,
+          label: 'Приёмка улучшения',
+          humanKind: WorkflowHumanKind.Review,
+          position: { x: 410, y: BASE_Y + ROW_Y },
+        },
+      ];
+      const edges: WorkflowEdge[] = [
+        { id: 'me-1', from: 'meta-analyst', to: 'meta-dev', on: WorkflowEdgeTrigger.Pass, label: 'План улучшения' },
+        { id: 'me-2', from: 'meta-dev', to: 'meta-check', on: WorkflowEdgeTrigger.Pass, label: 'Проверить эффект' },
+        {
+          id: 'me-check-retry',
+          from: 'meta-check',
+          to: 'meta-dev',
+          on: WorkflowEdgeTrigger.CheckFailed,
+          label: 'Исправить регрессию',
+          maxTraversals: Math.max(1, settings.maxRevisions),
+          onExhausted: WorkflowExhaustedAction.Stop,
+        },
+        ...(reviewer ? [
+          { id: 'me-3', from: 'meta-check', to: 'meta-reviewer', on: WorkflowEdgeTrigger.Pass, label: 'На ревью' },
+          { id: 'me-4', from: 'meta-reviewer', to: 'meta-review', on: WorkflowEdgeTrigger.Pass, label: 'Одобрено' },
+          {
+            id: 'me-rev-retry',
+            from: 'meta-reviewer',
+            to: 'meta-dev',
+            on: WorkflowEdgeTrigger.ChangesRequested,
+            label: 'Доработать',
+            maxTraversals: Math.max(1, settings.maxRevisions),
+            onExhausted: WorkflowExhaustedAction.Ask,
+          },
+        ] : [
+          { id: 'me-3', from: 'meta-check', to: 'meta-review', on: WorkflowEdgeTrigger.Pass, label: 'На приёмку' },
+        ]),
+      ];
+      return {
+        version: 1,
+        id: 'preset-self-improvement',
+        name: 'Мета-граф: Самоулучшение',
+        entryNodeId: 'meta-analyst',
+        nodes,
+        edges,
+        policies: { requireCheckAfterWrite: true, requireCycleLimits: true },
+      };
+    },
+  },
 ];

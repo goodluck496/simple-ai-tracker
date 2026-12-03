@@ -172,7 +172,7 @@ test('WorkflowMigration converts legacy pipeline, routes, PlanReviewer and Local
 
 test('all WORKFLOW_PRESETS produce valid graphs passing WorkflowGraphValidator', () => {
   const settings = fixtureSettings();
-  assert.equal(WORKFLOW_PRESETS.length, 3);
+  assert.ok(WORKFLOW_PRESETS.length >= 4);
   for (const preset of WORKFLOW_PRESETS) {
     const graph = preset.build(settings);
     const issues = WorkflowGraphValidator.validate(graph, settings);

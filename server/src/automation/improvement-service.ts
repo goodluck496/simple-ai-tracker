@@ -38,6 +38,65 @@ export class ImprovementService {
     return `cluster:${input.phase}:${input.role ?? 'any'}:${digest}`;
   }
 
+  /**
+   * Analyzes recurring failure clusters and StageAudit signals to emit actionable proposals
+   * across 3 improvement classes: code_fix, skill_update, and workflow_tweak.
+   */
+  public static generateProposals(
+    occurrences: ImprovementOccurrence[],
+    audits: import('../../../shared/automation/improvement-metrics.js').StageAuditRecord[] = [],
+    minRepeats = 2,
+  ): import('../../../shared/automation/improvement-metrics.js').ImprovementProposal[] {
+    const proposals: import('../../../shared/automation/improvement-metrics.js').ImprovementProposal[] = [];
+    const clusters = new Map<string, ImprovementOccurrence[]>();
+    for (const item of occurrences) {
+      const key = this.clusterKey({ phase: item.phase, role: item.role, fact: item.fact });
+      const list = clusters.get(key) ?? [];
+      list.push(item);
+      clusters.set(key, list);
+    }
+
+    for (const [causeKey, list] of clusters.entries()) {
+      if (list.length < minRepeats) continue;
+      const sample = list[0];
+      const isCheckOrReview = sample.technicalRejection || sample.phase === 'checks' || sample.role === 'reviewer' || sample.role === 'tester';
+      if (isCheckOrReview) {
+        proposals.push({
+          kind: 'workflow_tweak',
+          causeKey,
+          occurrences: list.length,
+          title: `Усилить маршрут для этапа «${sample.role ?? sample.phase}» (${list.length} повторов)`,
+          rationale: `Повторяющийся отказ: ${sample.fact.slice(0, 220)}. Рекомендуется добавить ранний check-узел или fallback-модель на ребро onExhausted.`,
+          targetId: sample.improvementTaskId,
+        });
+      } else {
+        proposals.push({
+          kind: 'code_fix',
+          causeKey,
+          occurrences: list.length,
+          title: `Устранить системный сбой в фазе «${sample.phase}» (${list.length} повторов)`,
+          rationale: `Повторяющееся падение: ${sample.fact.slice(0, 220)}. Создать/прогнать задачу правки кода трекера или проекта.`,
+          targetId: sample.improvementTaskId,
+        });
+      }
+    }
+
+    const totalRepeatedReads = audits.reduce((sum, a) => sum + a.repeatedReads, 0);
+    const totalRepeatedChecks = audits.reduce((sum, a) => sum + a.repeatedChecks, 0);
+    if (totalRepeatedReads >= minRepeats || totalRepeatedChecks >= minRepeats) {
+      const topSuggestion = audits.flatMap(a => a.findings ?? [])[0]?.suggestion;
+      proposals.push({
+        kind: 'skill_update',
+        causeKey: 'stage-audit:efficiency',
+        occurrences: audits.length,
+        title: `Обновить скил/инструкции агентов (повторных чтений: ${totalRepeatedReads}, проверок: ${totalRepeatedChecks})`,
+        rationale: topSuggestion || 'Закрепить в SkillLibrary использование CodeGraph и точечного чтения файлов без повторного сканирования.',
+      });
+    }
+
+    return proposals.sort((a, b) => b.occurrences - a.occurrences);
+  }
+
   public recordOccurrence(input: OccurrenceInput): ImprovementOccurrence {
     return this.runs.db.transaction(() => {
       const existing = this.runs.occurrence(input.runId, input.eventId);

@@ -90,6 +90,31 @@ export interface StageAuditSummary {
   topFindings: { signal: string; suggestion: string; count: number }[];
 }
 
+export interface WorkflowVersionMetrics {
+  version: string;
+  runs: number;
+  technical: ImprovementRatio;
+  acceptedTasks: number;
+  acceptedFirstAttempt: number;
+  failures: number;
+}
+
+export interface SkillVersionMetrics {
+  skillId: string;
+  version: string;
+  runs: number;
+  technical: ImprovementRatio;
+}
+
+export interface ImprovementProposal {
+  kind: 'code_fix' | 'skill_update' | 'workflow_tweak';
+  causeKey: string;
+  occurrences: number;
+  title: string;
+  rationale: string;
+  targetId?: string;
+}
+
 export interface ImprovementMetrics {
   period: ImprovementPeriod;
   asOf: string;
@@ -105,4 +130,7 @@ export interface ImprovementMetrics {
   unknown: number;
   occurrences: ImprovementOccurrence[];
   stageAudit?: StageAuditSummary;
+  byWorkflowVersion?: WorkflowVersionMetrics[];
+  bySkillVersion?: SkillVersionMetrics[];
+  proposals?: ImprovementProposal[];
 }
