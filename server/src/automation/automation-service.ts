@@ -24,7 +24,7 @@ import { PipelinePolicy } from '../../../shared/automation/pipeline-policy.js';
 import { WorkflowEngine } from '../../../shared/automation/workflow-engine.js';
 import { WORKFLOW_PRESETS } from '../../../shared/automation/workflow-migration.js';
 import { WorkflowNodeContext } from '../../../shared/automation/workflow-prompt.js';
-import { WorkflowEdgeTrigger, WorkflowNodeStatus } from '../../../shared/automation/workflow-graph.js';
+import { WorkflowActionKind, WorkflowEdgeTrigger, WorkflowNodeKind, WorkflowNodeStatus } from '../../../shared/automation/workflow-graph.js';
 import { BATCH_TASK_LIMIT } from '../../../shared/automation/batch.js';
 import { StageNotes, type StageMemory } from '../../../shared/automation/stage-note.js';
 import { ProjectAction, isProjectScript, type PreviewPatchState, type ProjectResult, type TaskReviewState } from '../../../shared/automation/project.js';
@@ -458,10 +458,29 @@ export class AutomationService {
       const hasLocal = pipelineConnections.some((c) => c?.isLocal || c?.kind === ProviderKind.Ollama);
       const trustedExecution = task.trustedExecution === true || hasLocal;
       const graph = WorkflowEngine.resolveGraph(settings);
-      const run: AgentRun = { id: randomUUID(), taskId, status: RunStatus.Queued, stage: 0, revision: 0,
-        workerId: null, leaseToken: null, leaseUntil: null, settings, createdAt: now, updatedAt: now,
-        workflowVersion: WorkflowEngine.version(graph), workflowState: WorkflowEngine.initialState(graph, now),
-        trustedExecution, decompositionAllowed: PipelinePolicy.canDecompose(settings, true),
+      const initialWfState = WorkflowEngine.start(graph, now, {
+        taskType: task.type,
+        hasPlan: !!task.plan,
+        requiresManualTest: task.requiresManualTest,
+      });
+      let initialStage = 0;
+      let runSettings = settings;
+      if (settings.workflowGraph && initialWfState.activeNodeId) {
+        const mappedStage = WorkflowEngine.resolveStageIndex(graph, initialWfState.activeNodeId, settings);
+        if (mappedStage >= 0) {
+          initialStage = mappedStage;
+        } else {
+          const activeNode = graph.nodes.find(n => n.id === initialWfState.activeNodeId);
+          if (activeNode?.kind === WorkflowNodeKind.Agent && settings.agents.some(a => a.id === activeNode.profileId)) {
+            runSettings = { ...settings, pipeline: [...settings.pipeline, activeNode.profileId] };
+            initialStage = runSettings.pipeline.length - 1;
+          }
+        }
+      }
+      const run: AgentRun = { id: randomUUID(), taskId, status: RunStatus.Queued, stage: initialStage, revision: 0,
+        workerId: null, leaseToken: null, leaseUntil: null, settings: runSettings, createdAt: now, updatedAt: now,
+        workflowVersion: WorkflowEngine.version(graph), workflowState: initialWfState,
+        trustedExecution, decompositionAllowed: PipelinePolicy.canDecompose(runSettings, true),
         ...(settings.skillBindings?.length ? { skillVersions: this.skillLibrary.versions(settings.skillBindings) } : {}),
         branch: null, commitSha: null, summary: '', restartedFromId: previous?.id, usageAttempts: [] };
       if (integrationRestart) {
@@ -916,21 +935,131 @@ export class AutomationService {
               ? WorkflowEdgeTrigger.Questions
               : WorkflowEdgeTrigger.Blocked;
       const wfTask = this.tasks.getTaskCard(taskId);
-      const wfStepped = WorkflowEngine.step(wfGraph, wfBase, {
+      const wfConditionCtx = {
+        taskType: wfTask.type,
+        complexity: updated.routing?.decision.complexity,
+        risk: updated.routing?.decision.risk,
+        uncertainty: updated.routing?.decision.uncertainty,
+        hasPlan: !!wfTask.plan,
+        verdict: outcome.verdict,
+        requiresManualTest: wfTask.requiresManualTest,
+      };
+      let wfStepped = WorkflowEngine.step(wfGraph, wfBase, {
         trigger: wfTrigger,
         now,
         verdict: outcome.verdict,
         summary: outcome.summary,
-        conditionContext: {
-          taskType: wfTask.type,
-          complexity: updated.routing?.decision.complexity,
-          risk: updated.routing?.decision.risk,
-          uncertainty: updated.routing?.decision.uncertainty,
-          hasPlan: !!wfTask.plan,
-          verdict: outcome.verdict,
-          requiresManualTest: wfTask.requiresManualTest,
-        },
+        conditionContext: wfConditionCtx,
       });
+
+      // Graph-driven routing when an explicit custom WorkflowGraph is configured
+      if (run.settings.workflowGraph) {
+        let actionHops = 0;
+        while (wfStepped.outcome === 'continue' && wfStepped.nextNode && actionHops < 6) {
+          const nextNode = wfStepped.nextNode;
+          if (nextNode.kind === WorkflowNodeKind.Action) {
+            actionHops++;
+            this.runs.event(id, 'workflow_action', `Граф выполнил действие «${nextNode.label}» (${nextNode.action}).`, now);
+            if (nextNode.action === WorkflowActionKind.SquashMerge) {
+              const writes = PipelinePolicy.writes(run.settings);
+              const hasManualCriterion = updated.acceptance?.results.some(r => r.status === 'manual') ?? false;
+              const canMergeAction = writes
+                && run.settings.mergePolicy === MergePolicy.Local
+                && run.trustedExecution === true
+                && !wfTask.requiresManualTest
+                && !hasManualCriterion
+                && !checkFailed;
+              if (canMergeAction) {
+                updated = { ...updated, status: RunStatus.Integrating, acceptedSha: commitSha, finishedAt: undefined };
+                this.runs.event(id, 'auto_merge', `Узел графа «${nextNode.label}» запустил локальное squash-слияние.`, now);
+                break;
+              }
+            }
+            wfStepped = WorkflowEngine.step(wfGraph, wfStepped.state, {
+              trigger: WorkflowEdgeTrigger.Pass,
+              now,
+              summary: `Action ${nextNode.action} completed`,
+              conditionContext: wfConditionCtx,
+            });
+            continue;
+          }
+          if (nextNode.kind === WorkflowNodeKind.Check) {
+            actionHops++;
+            wfStepped = WorkflowEngine.step(wfGraph, wfStepped.state, {
+              trigger: checkFailed ? WorkflowEdgeTrigger.CheckFailed : WorkflowEdgeTrigger.Pass,
+              now,
+              summary: checkFailed ? 'Проверка графа не пройдена' : 'Проверка графа пройдена',
+              conditionContext: wfConditionCtx,
+            });
+            continue;
+          }
+          break;
+        }
+
+        if (wfStepped.outcome === 'stop_exhausted') {
+          updated = {
+            ...updated,
+            status: RunStatus.Failed,
+            leaseToken: null,
+            finishedAt: now,
+            summary: outcome.summary || 'Граф остановился: исчерпан лимит переходов по ребру.',
+          };
+        } else if (wfStepped.outcome === 'waiting_human') {
+          const isReviewNode = wfStepped.nextNode?.kind === WorkflowNodeKind.Human && wfStepped.nextNode.humanKind === 'review';
+          if (isReviewNode) {
+            const writes = PipelinePolicy.writes(run.settings);
+            const hasManualCriterion = updated.acceptance?.results.some(r => r.status === 'manual') ?? false;
+            const canAutoMergeGraph = writes
+              && run.settings.autoMergeTrusted === true
+              && run.settings.mergePolicy === MergePolicy.Local
+              && run.trustedExecution === true
+              && !wfTask.requiresManualTest
+              && !hasManualCriterion
+              && !checkFailed;
+            updated = canAutoMergeGraph
+              ? { ...updated, status: RunStatus.Integrating, acceptedSha: commitSha, finishedAt: undefined }
+              : { ...updated, status: RunStatus.Review, leaseToken: null, finishedAt: now };
+          } else {
+            updated = { ...updated, status: RunStatus.Waiting, leaseToken: null };
+          }
+        } else if (wfStepped.outcome === 'completed' && updated.status !== RunStatus.Integrating) {
+          const writes = PipelinePolicy.writes(run.settings);
+          const hasManualCriterion = updated.acceptance?.results.some(r => r.status === 'manual') ?? false;
+          const canAutoMergeGraph = writes
+            && run.settings.autoMergeTrusted === true
+            && run.settings.mergePolicy === MergePolicy.Local
+            && run.trustedExecution === true
+            && !wfTask.requiresManualTest
+            && !hasManualCriterion
+            && !checkFailed;
+          updated = canAutoMergeGraph
+            ? { ...updated, status: RunStatus.Integrating, acceptedSha: commitSha, finishedAt: undefined }
+            : { ...updated, status: RunStatus.Review, leaseToken: null, finishedAt: now };
+        } else if ((wfStepped.outcome === 'continue' || wfStepped.outcome === 'escalated') && wfStepped.nextNode?.kind === WorkflowNodeKind.Agent) {
+          const nextAgent = wfStepped.nextNode;
+          let targetStage = WorkflowEngine.resolveStageIndex(wfGraph, nextAgent.id, updated.settings);
+          if (targetStage < 0 && updated.settings.agents.some(a => a.id === nextAgent.profileId)) {
+            updated = {
+              ...updated,
+              settings: { ...updated.settings, pipeline: [...updated.settings.pipeline, nextAgent.profileId] },
+            };
+            targetStage = updated.settings.pipeline.length - 1;
+          }
+          if (targetStage >= 0) {
+            const isRetry = wfStepped.traversedEdge?.on === WorkflowEdgeTrigger.ChangesRequested
+              || wfStepped.traversedEdge?.on === WorkflowEdgeTrigger.CheckFailed;
+            updated = {
+              ...updated,
+              status: RunStatus.Running,
+              finishedAt: undefined,
+              stage: targetStage,
+              revision: isRetry ? run.revision + 1 : updated.revision,
+            };
+            this.runs.event(id, 'route', `Граф: ${wfBase.activeNodeId ?? `этап ${run.stage + 1}`} → ${nextAgent.label} (${nextAgent.id}).`, now);
+          }
+        }
+      }
+
       updated = {
         ...updated,
         workflowVersion: updated.workflowVersion ?? WorkflowEngine.version(wfGraph),

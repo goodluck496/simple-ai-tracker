@@ -1,0 +1,240 @@
+import { describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import { createContainer } from '../bootstrap/container.js';
+import { SilentLogger } from '../core/logger.js';
+import {
+  AgentRole,
+  AgentVerdict,
+  DEFAULT_AUTOMATION_SETTINGS,
+  MergePolicy,
+  ProviderKind,
+  RunStatus,
+  type AutomationSettings,
+} from '../../../shared/automation/contracts.js';
+import { WorkflowEngine } from '../../../shared/automation/workflow-engine.js';
+import {
+  WorkflowActionKind,
+  WorkflowConditionField,
+  WorkflowConditionOp,
+  WorkflowEdgeTrigger,
+  WorkflowExhaustedAction,
+  WorkflowHumanKind,
+  WorkflowNodeKind,
+  WorkflowNodeStatus,
+  type WorkflowGraph,
+} from '../../../shared/automation/workflow-graph.js';
+
+function createHarness() {
+  const app = createContainer({ config: { dbPath: ':memory:' }, logger: new SilentLogger() });
+  return { app, tasks: app.taskService, automation: app.automationService };
+}
+
+function baseSettings(workflowGraph?: WorkflowGraph): AutomationSettings {
+  return {
+    ...structuredClone(DEFAULT_AUTOMATION_SETTINGS),
+    repositoryPath: '/fixture',
+    baseBranch: 'main',
+    branchPrefix: 'sat/',
+    mergePolicy: MergePolicy.Local,
+    maxRevisions: 2,
+    maxConcurrentRuns: 2,
+    checks: [{ command: 'npm', args: ['test'] }],
+    artifactPaths: [],
+    connections: [
+      { id: 'conn-1', label: 'Local', kind: ProviderKind.Native, supportsImages: true, isLocal: true },
+    ],
+    agents: [
+      { id: 'analyst', role: AgentRole.Analyst, runner: 'codex' as const, connectionId: 'conn-1', model: 'm1', instructions: '' },
+      { id: 'dev', role: AgentRole.Developer, runner: 'codex' as const, connectionId: 'conn-1', model: 'm1', instructions: '' },
+      { id: 'rev', role: AgentRole.Reviewer, runner: 'codex' as const, connectionId: 'conn-1', model: 'm1', instructions: '' },
+      { id: 'tester', role: AgentRole.Tester, runner: 'codex' as const, connectionId: 'conn-1', model: 'm1', instructions: '' },
+    ],
+    pipeline: ['analyst', 'dev', 'rev'],
+    autoMergeTrusted: true,
+    ...(workflowGraph ? { workflowGraph } : {}),
+  };
+}
+
+describe('SAT-78: Graph-driven workflow execution (IF, Action, Parallel/Join, custom edges)', () => {
+  it('WorkflowEngine.start resolves leading Condition node and AutomationService starts directly on the chosen branch', () => {
+    const graph: WorkflowGraph = {
+      version: 1,
+      id: 'cond-entry',
+      name: 'Условный старт',
+      entryNodeId: 'if-plan',
+      nodes: [
+        {
+          id: 'if-plan',
+          kind: WorkflowNodeKind.Condition,
+          label: 'Есть план?',
+          condition: { field: WorkflowConditionField.HasPlan, op: WorkflowConditionOp.Truthy },
+        },
+        { id: 'stage-1', kind: WorkflowNodeKind.Agent, label: 'Аналитик', profileId: 'analyst', role: AgentRole.Analyst, accessMode: 'read-only' },
+        { id: 'stage-2', kind: WorkflowNodeKind.Agent, label: 'Разработчик', profileId: 'dev', role: AgentRole.Developer, accessMode: 'write' },
+        { id: 'check-2', kind: WorkflowNodeKind.Check, label: 'Проверки', commands: [{ command: 'npm', args: ['test'] }] },
+        { id: 'stage-3', kind: WorkflowNodeKind.Agent, label: 'Ревьюер', profileId: 'rev', role: AgentRole.Reviewer, accessMode: 'read-only' },
+      ],
+      edges: [
+        { id: 'e-true', from: 'if-plan', to: 'stage-2', on: WorkflowEdgeTrigger.True },
+        { id: 'e-false', from: 'if-plan', to: 'stage-1', on: WorkflowEdgeTrigger.False },
+        { id: 'e-12', from: 'stage-1', to: 'stage-2', on: WorkflowEdgeTrigger.Pass },
+        { id: 'e-2c', from: 'stage-2', to: 'check-2', on: WorkflowEdgeTrigger.Pass },
+        { id: 'e-c3', from: 'check-2', to: 'stage-3', on: WorkflowEdgeTrigger.Pass },
+      ],
+    };
+
+    const { tasks, automation } = createHarness();
+    const taskWithPlan = tasks.createTask({ title: 'Задача с планом' });
+    tasks.attachPlan({ id: taskWithPlan.id, planContent: '## План\n1. Сделать X', summary: 'План готов', actor: 'user' });
+    tasks.setStatus({ id: taskWithPlan.id, status: 'ready', actor: 'user' });
+
+    const run = automation.enqueue(taskWithPlan.id, baseSettings(graph), false);
+    assert.equal(run.workflowState?.activeNodeId, 'stage-2');
+    assert.equal(run.stage, 1, 'Should jump directly to developer stage (index 1), skipping analyst');
+
+    const taskNoPlan = tasks.createTask({ title: 'Задача без плана' });
+    tasks.setStatus({ id: taskNoPlan.id, status: 'ready', actor: 'user' });
+    const runNoPlan = automation.enqueue(taskNoPlan.id, baseSettings(graph), false);
+    assert.equal(runNoPlan.workflowState?.activeNodeId, 'stage-1');
+    assert.equal(runNoPlan.stage, 0);
+  });
+
+  it('WorkflowEngine.executeGraph runs Parallel branches concurrently and joins (all & any)', async () => {
+    const graph: WorkflowGraph = {
+      version: 1,
+      id: 'parallel-graph',
+      name: 'Параллельная проверка',
+      entryNodeId: 'fork',
+      nodes: [
+        { id: 'fork', kind: WorkflowNodeKind.Parallel, label: 'Параллель', branchNodeIds: ['branch-a', 'branch-b'], joinNodeId: 'join-1' },
+        { id: 'branch-a', kind: WorkflowNodeKind.Agent, label: 'Ревьюер', profileId: 'rev', role: AgentRole.Reviewer, accessMode: 'read-only' },
+        { id: 'branch-b', kind: WorkflowNodeKind.Agent, label: 'Тестировщик', profileId: 'tester', role: AgentRole.Tester, accessMode: 'read-only' },
+        { id: 'join-1', kind: WorkflowNodeKind.Join, label: 'Сборка веток', mode: 'all' },
+        { id: 'act-merge', kind: WorkflowNodeKind.Action, label: 'Squash Merge', action: WorkflowActionKind.SquashMerge },
+      ],
+      edges: [
+        { id: 'e-aj', from: 'branch-a', to: 'join-1', on: WorkflowEdgeTrigger.Pass },
+        { id: 'e-bj', from: 'branch-b', to: 'join-1', on: WorkflowEdgeTrigger.Pass },
+        { id: 'e-jm', from: 'join-1', to: 'act-merge', on: WorkflowEdgeTrigger.Pass },
+      ],
+    };
+
+    const executed: string[] = [];
+    const res = await WorkflowEngine.executeGraph(graph, {
+      runAgent: async node => {
+        executed.push(node.id);
+        return { trigger: WorkflowEdgeTrigger.Pass, verdict: AgentVerdict.Pass, summary: `${node.id} ok` };
+      },
+      runAction: async node => {
+        executed.push(`action:${node.action}`);
+        return { trigger: WorkflowEdgeTrigger.Pass, summary: 'merged' };
+      },
+    });
+
+    assert.equal(res.outcome, 'completed');
+    assert.ok(executed.includes('branch-a'));
+    assert.ok(executed.includes('branch-b'));
+    assert.equal(executed.at(-1), 'action:squash_merge');
+    assert.ok(res.state.trace.some(t => t.nodeId === 'join-1' && t.status === WorkflowNodeStatus.Passed));
+  });
+
+  it('AutomationService executes custom graph Action (squash_merge) and dynamic custom Agent profile routing', () => {
+    const graph: WorkflowGraph = {
+      version: 1,
+      id: 'custom-action-graph',
+      name: 'Граф с тестировщиком и автослиянием',
+      entryNodeId: 'node-dev',
+      nodes: [
+        { id: 'node-dev', kind: WorkflowNodeKind.Agent, label: 'Разработчик', profileId: 'dev', role: AgentRole.Developer, accessMode: 'write' },
+        { id: 'node-check', kind: WorkflowNodeKind.Check, label: 'Проверки', commands: [{ command: 'npm', args: ['test'] }] },
+        { id: 'node-tester', kind: WorkflowNodeKind.Agent, label: 'Тестировщик (не в pipeline)', profileId: 'tester', role: AgentRole.Tester, accessMode: 'read-only' },
+        { id: 'node-merge', kind: WorkflowNodeKind.Action, label: 'Авто-слияние', action: WorkflowActionKind.SquashMerge },
+        { id: 'node-review', kind: WorkflowNodeKind.Human, label: 'Ревью', humanKind: WorkflowHumanKind.Review },
+      ],
+      edges: [
+        { id: 'e-dc', from: 'node-dev', to: 'node-check', on: WorkflowEdgeTrigger.Pass },
+        { id: 'e-ct', from: 'node-check', to: 'node-tester', on: WorkflowEdgeTrigger.Pass },
+        { id: 'e-tm', from: 'node-tester', to: 'node-merge', on: WorkflowEdgeTrigger.Pass },
+        { id: 'e-mr', from: 'node-merge', to: 'node-review', on: WorkflowEdgeTrigger.Pass },
+      ],
+    };
+
+    const { tasks, automation } = createHarness();
+    const task = tasks.createTask({ title: 'Тест кастомного графа' });
+    tasks.attachPlan({ id: task.id, planContent: '## План\n1. Сделать фичу', summary: 'План', actor: 'user' });
+    tasks.setStatus({ id: task.id, status: 'ready', actor: 'user' });
+
+    const queued = automation.enqueue(task.id, baseSettings(graph), false);
+    assert.equal(queued.stage, 1); // dev
+    const claimed = automation.claim('w-1')!;
+    assert.ok(claimed.leaseToken);
+
+    // Step 1: dev passes -> custom graph routes to node-tester (dynamically appended to pipeline)
+    automation.beginStage(claimed.id, claimed.leaseToken);
+    const afterDev = automation.completeStage(
+      claimed.id,
+      claimed.leaseToken,
+      { verdict: AgentVerdict.Pass, summary: 'Реализовано' },
+      'sat/test',
+      '1111111111111111111111111111111111111111',
+    );
+    assert.equal(afterDev.status, RunStatus.Running);
+    assert.equal(afterDev.workflowState?.activeNodeId, 'node-tester');
+    assert.equal(afterDev.settings.pipeline[afterDev.stage], 'tester');
+
+    // Step 2: tester passes -> graph executes Action squash_merge -> transitions to Integrating
+    automation.beginStage(claimed.id, claimed.leaseToken);
+    const afterTester = automation.completeStage(
+      claimed.id,
+      claimed.leaseToken,
+      { verdict: AgentVerdict.Pass, summary: 'Тесты зелёные' },
+      'sat/test',
+      '1111111111111111111111111111111111111111',
+    );
+    assert.equal(afterTester.status, RunStatus.Integrating);
+    assert.equal(afterTester.acceptedSha, '1111111111111111111111111111111111111111');
+  });
+
+  it('WorkflowEngine escalates to fallback_node when retry edge maxTraversals is exhausted', async () => {
+    const graph: WorkflowGraph = {
+      version: 1,
+      id: 'escalate-graph',
+      name: 'Эскалация',
+      entryNodeId: 'dev',
+      nodes: [
+        { id: 'dev', kind: WorkflowNodeKind.Agent, label: 'Dev', profileId: 'dev', role: AgentRole.Developer, accessMode: 'write' },
+        { id: 'rev', kind: WorkflowNodeKind.Agent, label: 'Rev', profileId: 'rev', role: AgentRole.Reviewer, accessMode: 'read-only' },
+        { id: 'senior', kind: WorkflowNodeKind.Agent, label: 'Senior', profileId: 'analyst', role: AgentRole.Analyst, accessMode: 'read-only' },
+      ],
+      edges: [
+        { id: 'e-dr', from: 'dev', to: 'rev', on: WorkflowEdgeTrigger.Pass },
+        {
+          id: 'e-rd',
+          from: 'rev',
+          to: 'dev',
+          on: WorkflowEdgeTrigger.ChangesRequested,
+          maxTraversals: 1,
+          onExhausted: WorkflowExhaustedAction.FallbackNode,
+          fallbackNodeId: 'senior',
+        },
+      ],
+    };
+
+    let revCalls = 0;
+    const visited: string[] = [];
+    const res = await WorkflowEngine.executeGraph(graph, {
+      runAgent: node => {
+        visited.push(node.id);
+        if (node.id === 'rev') {
+          revCalls++;
+          return { trigger: WorkflowEdgeTrigger.ChangesRequested, verdict: AgentVerdict.ChangesRequested };
+        }
+        return { trigger: WorkflowEdgeTrigger.Pass, verdict: AgentVerdict.Pass };
+      },
+    });
+
+    assert.equal(revCalls, 2);
+    assert.deepEqual(visited, ['dev', 'rev', 'dev', 'rev', 'senior']);
+    assert.equal(res.outcome, 'completed');
+  });
+});

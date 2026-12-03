@@ -201,6 +201,14 @@ export interface WorkflowTraceEntry {
   summary?: string;
 }
 
+export interface WorkflowParallelBranchState {
+  branchNodeIds: string[];
+  completed: string[];
+  failed: string[];
+  joinNodeId?: string;
+  mode: 'all' | 'any';
+}
+
 /** Live execution state for SVG signal/impulse visualization and replay. */
 export interface WorkflowRunState {
   activeNodeId: string | null;
@@ -209,6 +217,13 @@ export interface WorkflowRunState {
   nodeStatus: WorkflowNodeStatus;
   edgeTraversals: Record<string, number>;
   trace: WorkflowTraceEntry[];
+  /** Active parallel fork tracking for Parallel/Join graph execution. */
+  parallelBranches?: Record<string, WorkflowParallelBranchState>;
+  /** Live micro-graph (subGraph / WorkOrder) active step inside the current Agent node. */
+  activeSubNodeId?: string | null;
+  subNodeStatus?: WorkflowNodeStatus;
+  subNodeProgressPercent?: number;
+  subTrace?: WorkflowTraceEntry[];
 }
 
 export const WORKFLOW_GRAPH_LIMITS = {
