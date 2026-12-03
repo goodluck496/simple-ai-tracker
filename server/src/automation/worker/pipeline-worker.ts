@@ -21,6 +21,7 @@ import { ProgressBuffer } from '../../../../shared/automation/progress-buffer.js
 import { RunBudget } from '../../../../shared/automation/budget.js';
 import { PipelinePolicy } from '../../../../shared/automation/pipeline-policy.js';
 import { WorkflowNodeContext } from '../../../../shared/automation/workflow-prompt.js';
+import { PreflightChecker } from '../preflight.js';
 import { TaskEnvironment } from '../runners/task-environment.js';
 import { CommitMessage } from '../../../../shared/automation/commit-message.js';
 import { PipelineHelper } from '../pipeline-helper.js';
@@ -337,6 +338,13 @@ export class PipelineWorker {
         const wfNode = WorkflowNodeContext.resolveForStage(run);
         const effectiveChecks = wfNode?.checkCommands ?? run.settings.checks;
         const effectiveMcp = WorkflowNodeContext.filterMcp(run.settings.mcpServers, wfNode?.mcpServers);
+        if (effectiveMcp?.length) {
+          const preflight = await PreflightChecker.check({ mcpServers: effectiveMcp, role: profile.role });
+          if (!preflight.ok) {
+            const detail = preflight.issues.filter(i => i.severity === 'error').map(i => i.message).join(' ');
+            throw new Error(`Preflight MCP failed before stage ${profile.role}: ${detail}`);
+          }
+        }
         const stageSettings = {
           ...run.settings,
           ...(effectiveMcp !== undefined ? { mcpServers: effectiveMcp } : {}),

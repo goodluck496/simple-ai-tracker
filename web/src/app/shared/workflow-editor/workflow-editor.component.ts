@@ -356,7 +356,17 @@ export class WorkflowEditorComponent implements OnInit, OnChanges, OnDestroy {
           && (this.run.workflowState.nodeStatus === WorkflowNodeStatus.Pulsing || this.run.workflowState.nodeStatus === WorkflowNodeStatus.Retrying);
         const expanded = AgentPlaybooks.expandPlanSteps(baseSub, planText, completed, isRunningThisAgent);
         this.currentGraph = expanded.graph;
-        this.subGraphRunState = expanded.state;
+        const wf = this.run?.workflowState;
+        this.subGraphRunState = (isRunningThisAgent && wf?.activeSubNodeId)
+          ? {
+              activeNodeId: wf.activeSubNodeId,
+              activeEdgeId: expanded.state?.activeEdgeId ?? null,
+              nodeStatus: wf.subNodeStatus ?? WorkflowNodeStatus.Pulsing,
+              nodeProgressPercent: wf.subNodeProgressPercent ?? expanded.state?.nodeProgressPercent ?? 35,
+              edgeTraversals: expanded.state?.edgeTraversals ?? {},
+              trace: wf.subTrace?.length ? wf.subTrace : (expanded.state?.trace ?? []),
+            }
+          : expanded.state;
         if (expanded.planStepCount > 0) {
           this.planProgressSummary = `Шаги плана: ${expanded.completedStepCount} / ${expanded.planStepCount}`;
         }

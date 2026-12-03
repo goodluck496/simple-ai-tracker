@@ -22,9 +22,11 @@ import { Decomposition } from '../../../shared/automation/decomposition.js';
 import { FeaturePlanning } from './feature-planning.js';
 import { PipelinePolicy } from '../../../shared/automation/pipeline-policy.js';
 import { WorkflowEngine } from '../../../shared/automation/workflow-engine.js';
+import { AgentPlaybooks } from '../../../shared/automation/agent-playbooks.js';
 import { WORKFLOW_PRESETS } from '../../../shared/automation/workflow-migration.js';
 import { WorkflowNodeContext } from '../../../shared/automation/workflow-prompt.js';
 import { WorkflowActionKind, WorkflowEdgeTrigger, WorkflowNodeKind, WorkflowNodeStatus } from '../../../shared/automation/workflow-graph.js';
+import { PreflightChecker, type PreflightReport } from './preflight.js';
 import { BATCH_TASK_LIMIT } from '../../../shared/automation/batch.js';
 import { StageNotes, type StageMemory } from '../../../shared/automation/stage-note.js';
 import { ProjectAction, isProjectScript, type PreviewPatchState, type ProjectResult, type TaskReviewState } from '../../../shared/automation/project.js';
@@ -68,6 +70,18 @@ export class AutomationService {
 
   public recordStageAudit(record: import('../../../shared/automation/improvement-metrics.js').StageAuditRecord): void {
     this.runs.recordStageAudit(record);
+  }
+
+  public async preflight(runId?: string): Promise<PreflightReport> {
+    if (runId) {
+      const run = this.requireRun(runId);
+      const wfNode = WorkflowNodeContext.resolveForStage(run);
+      const mcpServers = WorkflowNodeContext.filterMcp(run.settings.mcpServers, wfNode?.mcpServers) ?? run.settings.mcpServers;
+      const role = run.settings.agents.find(a => a.id === run.settings.pipeline[run.stage])?.role;
+      return PreflightChecker.check({ mcpServers, role, repositoryPath: run.settings.repositoryPath });
+    }
+    const settings = this.settings();
+    return PreflightChecker.check({ mcpServers: settings.mcpServers, repositoryPath: settings.repositoryPath });
   }
 
   /** Event-driven auto-enqueue scheduler (respects blocked_by, openQuestions, active runs). */
@@ -626,11 +640,25 @@ export class AutomationService {
     const activeNodeId = run.settings.workflowGraph
       ? prevWf.activeNodeId
       : WorkflowEngine.resolveStageNodeId(graph, run.stage, RunPhase.Agent);
+    const activeNodeObj = activeNodeId ? graph.nodes.find(n => n.id === activeNodeId) : undefined;
+    const baseSubGraph = activeNodeObj?.kind === WorkflowNodeKind.Agent && activeNodeObj.subGraph
+      ? activeNodeObj.subGraph
+      : AgentPlaybooks.defaultForRole(agent.role, agent.id);
+    const initialSubExpanded = AgentPlaybooks.expandPlanSteps(
+      baseSubGraph,
+      task.plan?.content,
+      run.stageMemory?.note?.completedSteps ?? [],
+      true,
+    );
     const workflowState = {
       ...prevWf,
       activeNodeId,
       nodeStatus: WorkflowNodeStatus.Pulsing,
       nodeProgressPercent: 45,
+      activeSubNodeId: initialSubExpanded.state?.activeNodeId ?? baseSubGraph.entryNodeId,
+      subNodeStatus: initialSubExpanded.state?.nodeStatus ?? WorkflowNodeStatus.Pulsing,
+      subNodeProgressPercent: initialSubExpanded.state?.nodeProgressPercent ?? 15,
+      subTrace: initialSubExpanded.state?.trace ?? [],
     };
     this.runs.save({ ...run, ...(agent.role === AgentRole.Router ? {routingInputDescription: task.description ?? ''} : {}), phase: RunPhase.Agent, phaseStartedAt: now, updatedAt: now, lastMessage: '',
       workflowVersion: run.workflowVersion ?? WorkflowEngine.version(graph), workflowState,
@@ -666,6 +694,17 @@ export class AutomationService {
         workPlan = { taskId, version: saved.version, contentHash: createHash('sha256').update(JSON.stringify(saved.content)).digest('hex'), stage: run.stage, revision: run.revision };
         this.tasks.setStatus({ id: taskId, status: TaskStatus.InProgress, actor: 'agent' });
       }
+      const wfGraphForSub = run.workflowState ? WorkflowEngine.resolveGraph(run.settings) : undefined;
+      const activeAgentNode = wfGraphForSub && run.workflowState?.activeNodeId
+        ? wfGraphForSub.nodes.find(n => n.id === run.workflowState!.activeNodeId)
+        : undefined;
+      const subGraphBase = activeAgentNode?.kind === WorkflowNodeKind.Agent && activeAgentNode.subGraph
+        ? activeAgentNode.subGraph
+        : AgentPlaybooks.defaultForRole(attempt.role, attempt.agentId);
+      const currentTaskPlan = this.tasks.getTaskCard(taskId).plan?.content;
+      const expandedSub = run.workflowState
+        ? AgentPlaybooks.expandPlanSteps(subGraphBase, currentTaskPlan, note?.completedSteps ?? [], true)
+        : undefined;
       const wfCheckpoint = run.workflowState ? {
         ...run.workflowState,
         nodeStatus: WorkflowNodeStatus.Pulsing,
@@ -673,9 +712,13 @@ export class AutomationService {
           run.phase,
           run.status,
           note?.completedSteps?.length,
-          note?.completedSteps?.length ? Math.max(note.completedSteps.length + 1, 4) : undefined,
+          expandedSub?.planStepCount ? expandedSub.planStepCount : (note?.completedSteps?.length ? Math.max(note.completedSteps.length + 1, 4) : undefined),
           run.workflowState.nodeProgressPercent,
         ),
+        activeSubNodeId: expandedSub?.state?.activeNodeId ?? run.workflowState.activeSubNodeId ?? subGraphBase.entryNodeId,
+        subNodeStatus: expandedSub?.state?.nodeStatus ?? WorkflowNodeStatus.Pulsing,
+        subNodeProgressPercent: expandedSub?.state?.nodeProgressPercent ?? run.workflowState.subNodeProgressPercent ?? 25,
+        subTrace: expandedSub?.state?.trace ?? run.workflowState.subTrace ?? [],
       } : undefined;
       this.runs.save({ ...run, stageMemory: memory, workPlan, updatedAt: now, ...(wfCheckpoint ? { workflowState: wfCheckpoint } : {}),
         usageAttempts: run.usageAttempts?.map(value => value.id === attemptId ? { ...value, nativeSessionId: conversationId } : value) });
