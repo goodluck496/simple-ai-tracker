@@ -51,6 +51,10 @@ import {
               [ngModel]="node.profileId" (ngModelChange)="onProfileChange($event)" appendTo="body" [fluid]="true" />
           </label>
           <p class="hint">Режим доступа: <strong>{{ node.accessMode === 'write' ? 'Запись (write)' : 'Только чтение (read-only)' }}</strong></p>
+          @if (allowDrillDown) {
+            <button pButton type="button" size="small" severity="info" [outlined]="true"
+              icon="pi pi-sitemap" label="Открыть микро-граф агента" (click)="openSubGraph.emit(node.id)"></button>
+          }
         }
 
         @if (node.kind === 'condition') {
@@ -168,6 +172,7 @@ export class WorkflowInspectorComponent {
   @Input({ required: true }) public graph!: WorkflowGraph;
   @Input({ required: true }) public settings!: AutomationSettings;
   @Input() public editable = false;
+  @Input() public allowDrillDown = true;
   @Input() public selectedNodeId: string | null = null;
   @Input() public selectedEdgeId: string | null = null;
 
@@ -175,6 +180,7 @@ export class WorkflowInspectorComponent {
   @Output() public readonly deleteNode = new EventEmitter<string>();
   @Output() public readonly deleteEdge = new EventEmitter<string>();
   @Output() public readonly setEntry = new EventEmitter<string>();
+  @Output() public readonly openSubGraph = new EventEmitter<string>();
 
   public readonly triggerOptions = WORKFLOW_EDGE_TRIGGERS.map(v => ({ label: v, value: v }));
   public readonly exhaustedOptions = WORKFLOW_EXHAUSTED_ACTIONS.map(v => ({

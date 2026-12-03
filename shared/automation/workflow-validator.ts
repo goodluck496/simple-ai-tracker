@@ -230,6 +230,7 @@ export class WorkflowGraphValidator {
           ...(node.skillIds?.length ? { skillIds: [...node.skillIds] } : {}),
           ...(node.mcpServers?.length ? { mcpServers: [...node.mcpServers] } : {}),
           ...(node.maxToolCalls !== undefined ? { maxToolCalls: node.maxToolCalls } : {}),
+          ...(node.subGraph ? { subGraph: this.sanitize(node.subGraph) } : {}),
         };
       case WorkflowNodeKind.Check:
         return {

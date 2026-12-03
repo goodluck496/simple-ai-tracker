@@ -43,6 +43,7 @@ export class FoblexWorkflowCanvasComponent {
   @Output() public readonly edgeCreated = new EventEmitter<CanvasEdgeCreateEvent>();
   @Output() public readonly selectionChange = new EventEmitter<CanvasSelectionEvent>();
   @Output() public readonly toggleFullscreen = new EventEmitter<void>();
+  @Output() public readonly nodeDrillDown = new EventEmitter<string>();
 
   public hoveredNodeId: string | null = null;
   public currentScale = 1;

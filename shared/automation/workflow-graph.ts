@@ -104,6 +104,8 @@ export interface AgentWorkflowNode extends WorkflowNodeBase {
   skillIds?: string[];
   mcpServers?: string[];
   maxToolCalls?: number;
+  /** Optional nested step-by-step micro-graph (playbook) executed inside this agent. */
+  subGraph?: WorkflowGraph;
 }
 
 export interface CheckWorkflowNode extends WorkflowNodeBase {

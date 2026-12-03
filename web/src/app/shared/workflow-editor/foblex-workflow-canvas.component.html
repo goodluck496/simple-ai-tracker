@@ -76,7 +76,8 @@
           (fNodePositionChange)="onNodePositionChange(node.id, $event)"
           (mouseenter)="hoveredNodeId = node.id"
           (mouseleave)="hoveredNodeId === node.id && (hoveredNodeId = null)"
-          (click)="selectNode(node.id)">
+          (click)="selectNode(node.id)"
+          (dblclick)="node.kind === 'agent' && nodeDrillDown.emit(node.id)">
 
           <div class="port port-in" fNodeInput [fInputId]="'in:' + node.id" fInputConnectableSide="left"
             title="Входной канал"></div>

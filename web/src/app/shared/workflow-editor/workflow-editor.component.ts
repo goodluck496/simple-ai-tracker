@@ -22,6 +22,7 @@ import {
   type WorkflowRunState,
 } from '../../../../../shared/automation/workflow-graph';
 import { WorkflowEngine } from '../../../../../shared/automation/workflow-engine';
+import { AgentPlaybooks } from '../../../../../shared/automation/agent-playbooks';
 import { WORKFLOW_PRESETS } from '../../../../../shared/automation/workflow-migration';
 import { WorkflowGraphValidator, type WorkflowValidationIssue } from '../../../../../shared/automation/workflow-validator';
 import { FoblexWorkflowCanvasComponent } from './foblex-workflow-canvas.component';
@@ -53,6 +54,9 @@ export class WorkflowEditorComponent implements OnInit, OnChanges, OnDestroy {
 
   public selectedNodeId: string | null = null;
   public selectedEdgeId: string | null = null;
+  public drillAgentNodeId: string | null = null;
+  public drillAgentLabel = '';
+  public planProgressSummary = '';
   public presetChoice = '';
   public addKindChoice: WorkflowNodeKind = WorkflowNodeKind.Agent;
   public fullscreen = false;
@@ -99,23 +103,50 @@ export class WorkflowEditorComponent implements OnInit, OnChanges, OnDestroy {
     this.fullscreen = !this.fullscreen;
   }
 
-  public get activeRunState(): WorkflowRunState | undefined {
-    return this.simulating ? this.simState : this.run?.workflowState;
+  public openSubGraph(nodeId: string): void {
+    const macro = WorkflowEngine.resolveGraph(this.settings);
+    const node = macro.nodes.find(n => n.id === nodeId);
+    if (!node || node.kind !== WorkflowNodeKind.Agent) return;
+    this.stopSimulation();
+    this.drillAgentNodeId = node.id;
+    this.drillAgentLabel = node.label;
+    this.selectedNodeId = null;
+    this.selectedEdgeId = null;
+    this.rebuildView();
   }
+
+  public exitSubGraph(): void {
+    this.stopSimulation();
+    this.drillAgentNodeId = null;
+    this.drillAgentLabel = '';
+    this.planProgressSummary = '';
+    this.selectedNodeId = null;
+    this.selectedEdgeId = null;
+    this.rebuildView();
+  }
+
+  public get activeRunState(): WorkflowRunState | undefined {
+    if (this.simulating) return this.simState;
+    if (this.drillAgentNodeId) return this.subGraphRunState;
+    return this.run?.workflowState;
+  }
+
+  private subGraphRunState?: WorkflowRunState;
 
   public onGraphChange(next: WorkflowGraph): void {
     if (!this.editable) return;
-    this.settings.workflowGraph = next;
+    this.saveActiveGraph(next);
     this.rebuildView();
   }
 
   public onNodeMoved(event: CanvasNodeMoveEvent): void {
     if (!this.editable) return;
-    const graph = this.ensureExplicitGraph();
+    const graph = this.ensureActiveGraph();
     const target = graph.nodes.find(n => n.id === event.nodeId);
     if (target) {
       target.position = { x: event.position.x, y: event.position.y };
     }
+    this.saveActiveGraph(graph);
     // Mutate existing view position in place so @foblex/flow keeps drag continuity.
     const view = this.canvasNodes.find(n => n.id === event.nodeId);
     if (view) {
@@ -126,7 +157,7 @@ export class WorkflowEditorComponent implements OnInit, OnChanges, OnDestroy {
 
   public onEdgeCreated(event: CanvasEdgeCreateEvent): void {
     if (!this.editable) return;
-    const graph = this.ensureExplicitGraph();
+    const graph = this.ensureActiveGraph();
     const id = `edge-${Date.now().toString(36)}-${Math.floor(Math.random() * 1000)}`;
     const newEdge: WorkflowEdge = {
       id,
@@ -135,7 +166,7 @@ export class WorkflowEditorComponent implements OnInit, OnChanges, OnDestroy {
       on: WorkflowEdgeTrigger.Pass,
       label: 'Далее',
     };
-    this.settings.workflowGraph = { ...graph, edges: [...graph.edges, newEdge] };
+    this.saveActiveGraph({ ...graph, edges: [...graph.edges, newEdge] });
     this.selectedNodeId = null;
     this.selectedEdgeId = id;
     this.rebuildView();
@@ -150,6 +181,8 @@ export class WorkflowEditorComponent implements OnInit, OnChanges, OnDestroy {
     if (!this.editable || !this.presetChoice) return;
     const preset = WORKFLOW_PRESETS.find(p => p.id === this.presetChoice);
     if (!preset) return;
+    this.drillAgentNodeId = null;
+    this.drillAgentLabel = '';
     this.settings.workflowGraph = preset.build(this.settings);
     this.selectedNodeId = this.settings.workflowGraph.entryNodeId;
     this.selectedEdgeId = null;
@@ -158,11 +191,11 @@ export class WorkflowEditorComponent implements OnInit, OnChanges, OnDestroy {
 
   public autoLayout(): void {
     if (!this.editable) return;
-    const graph = this.ensureExplicitGraph();
+    const graph = this.ensureActiveGraph();
     const perRow = 3;
     const stepX = 340;
     const rowY = 230;
-    this.settings.workflowGraph = {
+    this.saveActiveGraph({
       ...graph,
       nodes: graph.nodes.map((node, index) => {
         const row = Math.floor(index / perRow);
@@ -170,20 +203,20 @@ export class WorkflowEditorComponent implements OnInit, OnChanges, OnDestroy {
         const visualCol = row % 2 === 0 ? col : (perRow - 1 - col);
         return { ...node, position: { x: 70 + visualCol * stepX, y: 90 + row * rowY } };
       }),
-    };
+    });
     this.rebuildView();
   }
 
   public addNode(): void {
     if (!this.editable) return;
-    const graph = this.ensureExplicitGraph();
+    const graph = this.ensureActiveGraph();
     const id = `${this.addKindChoice}-${Date.now().toString(36).slice(-4)}`;
     const idx = graph.nodes.length;
     const row = Math.floor(idx / 3);
     const col = idx % 3;
     const pos = { x: 70 + col * 340, y: 90 + row * 230 };
     const created = this.createDefaultNode(id, this.addKindChoice, pos);
-    this.settings.workflowGraph = { ...graph, nodes: [...graph.nodes, created] };
+    this.saveActiveGraph({ ...graph, nodes: [...graph.nodes, created] });
     this.selectedNodeId = id;
     this.selectedEdgeId = null;
     this.rebuildView();
@@ -191,32 +224,32 @@ export class WorkflowEditorComponent implements OnInit, OnChanges, OnDestroy {
 
   public deleteNode(nodeId: string): void {
     if (!this.editable) return;
-    const graph = this.ensureExplicitGraph();
+    const graph = this.ensureActiveGraph();
     if (graph.entryNodeId === nodeId) return;
-    this.settings.workflowGraph = {
+    this.saveActiveGraph({
       ...graph,
       nodes: graph.nodes.filter(n => n.id !== nodeId),
       edges: graph.edges.filter(e => e.from !== nodeId && e.to !== nodeId),
-    };
+    });
     if (this.selectedNodeId === nodeId) this.selectedNodeId = null;
     this.rebuildView();
   }
 
   public deleteEdge(edgeId: string): void {
     if (!this.editable) return;
-    const graph = this.ensureExplicitGraph();
-    this.settings.workflowGraph = {
+    const graph = this.ensureActiveGraph();
+    this.saveActiveGraph({
       ...graph,
       edges: graph.edges.filter(e => e.id !== edgeId),
-    };
+    });
     if (this.selectedEdgeId === edgeId) this.selectedEdgeId = null;
     this.rebuildView();
   }
 
   public setEntry(nodeId: string): void {
     if (!this.editable) return;
-    const graph = this.ensureExplicitGraph();
-    this.settings.workflowGraph = { ...graph, entryNodeId: nodeId };
+    const graph = this.ensureActiveGraph();
+    this.saveActiveGraph({ ...graph, entryNodeId: nodeId });
     this.rebuildView();
   }
 
@@ -279,8 +312,36 @@ export class WorkflowEditorComponent implements OnInit, OnChanges, OnDestroy {
 
   private rebuildView(): void {
     if (!this.settings) return;
-    this.currentGraph = WorkflowEngine.resolveGraph(this.settings);
-    this.issues = WorkflowGraphValidator.validate(this.currentGraph, this.settings);
+    const macro = WorkflowEngine.resolveGraph(this.settings);
+    this.subGraphRunState = undefined;
+    this.planProgressSummary = '';
+
+    if (this.drillAgentNodeId) {
+      const parentNode = macro.nodes.find(n => n.id === this.drillAgentNodeId);
+      if (parentNode && parentNode.kind === WorkflowNodeKind.Agent) {
+        const baseSub = parentNode.subGraph ?? AgentPlaybooks.defaultForRole(parentNode.role, parentNode.profileId);
+        const planText = this.run?.planProposal?.plan
+          ?? (this.run?.stageMemory?.note?.implementationPlan?.length
+            ? this.run.stageMemory.note.implementationPlan.map((step, i) => `${i + 1}. ${step}`).join('\n')
+            : undefined);
+        const completed = this.run?.stageMemory?.note?.completedSteps ?? [];
+        const isRunningThisAgent = this.run?.workflowState?.activeNodeId === parentNode.id
+          && (this.run.workflowState.nodeStatus === WorkflowNodeStatus.Pulsing || this.run.workflowState.nodeStatus === WorkflowNodeStatus.Retrying);
+        const expanded = AgentPlaybooks.expandPlanSteps(baseSub, planText, completed, isRunningThisAgent);
+        this.currentGraph = expanded.graph;
+        this.subGraphRunState = expanded.state;
+        if (expanded.planStepCount > 0) {
+          this.planProgressSummary = `Шаги плана: ${expanded.completedStepCount} / ${expanded.planStepCount}`;
+        }
+      } else {
+        this.drillAgentNodeId = null;
+        this.currentGraph = macro;
+      }
+    } else {
+      this.currentGraph = macro;
+    }
+
+    this.issues = this.drillAgentNodeId ? [] : WorkflowGraphValidator.validate(this.currentGraph, this.settings);
     const state = this.activeRunState;
     const passedNodes = new Set(
       (state?.trace ?? []).filter(t => t.status === WorkflowNodeStatus.Passed).map(t => t.nodeId),
@@ -350,9 +411,36 @@ export class WorkflowEditorComponent implements OnInit, OnChanges, OnDestroy {
 
   private ensureExplicitGraph(): WorkflowGraph {
     if (!this.settings.workflowGraph) {
-      this.settings.workflowGraph = structuredClone(this.currentGraph);
+      this.settings.workflowGraph = structuredClone(WorkflowEngine.resolveGraph(this.settings));
     }
     return this.settings.workflowGraph;
+  }
+
+  private ensureActiveGraph(): WorkflowGraph {
+    if (!this.drillAgentNodeId) return this.ensureExplicitGraph();
+    const macro = this.ensureExplicitGraph();
+    const node = macro.nodes.find(n => n.id === this.drillAgentNodeId);
+    if (node && node.kind === WorkflowNodeKind.Agent) {
+      if (!node.subGraph) {
+        node.subGraph = structuredClone(AgentPlaybooks.defaultForRole(node.role, node.profileId));
+      }
+      return node.subGraph;
+    }
+    return macro;
+  }
+
+  private saveActiveGraph(next: WorkflowGraph): void {
+    if (!this.drillAgentNodeId) {
+      this.settings.workflowGraph = next;
+      return;
+    }
+    const macro = this.ensureExplicitGraph();
+    this.settings.workflowGraph = {
+      ...macro,
+      nodes: macro.nodes.map(n =>
+        n.id === this.drillAgentNodeId && n.kind === WorkflowNodeKind.Agent ? { ...n, subGraph: next } : n,
+      ),
+    };
   }
 
   private createDefaultNode(id: string, kind: WorkflowNodeKind, position: { x: number; y: number }): WorkflowNode {

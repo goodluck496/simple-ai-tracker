@@ -2,8 +2,19 @@
   <div class="fullscreen-backdrop" (click)="toggleFullscreen()"></div>
 }
 <div class="workflow-editor" [class.is-fullscreen]="fullscreen">
+  @if (drillAgentNodeId) {
+    <div class="drill-breadcrumbs">
+      <button pButton type="button" size="small" severity="secondary" [outlined]="true"
+        icon="pi pi-arrow-left" label="Назад к графу команды" (click)="exitSubGraph()"></button>
+      <span class="crumb-sep">→</span>
+      <strong class="crumb-current">Микро-граф агента: {{ drillAgentLabel }}</strong>
+      @if (planProgressSummary) {
+        <span class="plan-pill">{{ planProgressSummary }}</span>
+      }
+    </div>
+  }
   <div class="editor-toolbar">
-    @if (editable) {
+    @if (editable && !drillAgentNodeId) {
       <div class="toolbar-group">
         <p-select [options]="presetOptions" optionLabel="label" optionValue="value"
           [(ngModel)]="presetChoice" placeholder="Выбрать пресет графа" appendTo="body" />
@@ -57,17 +68,20 @@
       (nodeMoved)="onNodeMoved($event)"
       (edgeCreated)="onEdgeCreated($event)"
       (selectionChange)="onSelectionChange($event)"
-      (toggleFullscreen)="toggleFullscreen()" />
+      (toggleFullscreen)="toggleFullscreen()"
+      (nodeDrillDown)="!drillAgentNodeId && openSubGraph($event)" />
 
     <sat-workflow-inspector
       [graph]="currentGraph"
       [settings]="settings"
       [editable]="editable"
+      [allowDrillDown]="!drillAgentNodeId"
       [selectedNodeId]="selectedNodeId"
       [selectedEdgeId]="selectedEdgeId"
       (graphChange)="onGraphChange($event)"
       (deleteNode)="deleteNode($event)"
       (deleteEdge)="deleteEdge($event)"
-      (setEntry)="setEntry($event)" />
+      (setEntry)="setEntry($event)"
+      (openSubGraph)="openSubGraph($event)" />
   </div>
 </div>
