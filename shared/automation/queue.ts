@@ -22,6 +22,8 @@ export const QUEUE_LANES = [
   { id: QueueLane.Attention, title: 'Требуют внимания' }, { id: QueueLane.Finished, title: 'Завершены' },
 ] as const;
 export interface QueueItem {
+  workflowVersion?: string;
+  workflowState?: import('./workflow-graph.js').WorkflowRunState;
   manualAcceptance?: import('./contracts.js').AgentRun['manualAcceptance'];
   proposedFix?: import('./contracts.js').ProposedFix | null;
   trustedExecution?: boolean;

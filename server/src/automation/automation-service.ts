@@ -21,6 +21,8 @@ import { RunBudget, RUN_BUDGET_FIELDS } from '../../../shared/automation/budget.
 import { Decomposition } from '../../../shared/automation/decomposition.js';
 import { FeaturePlanning } from './feature-planning.js';
 import { PipelinePolicy } from '../../../shared/automation/pipeline-policy.js';
+import { WorkflowEngine } from '../../../shared/automation/workflow-engine.js';
+import { WorkflowEdgeTrigger, WorkflowNodeStatus } from '../../../shared/automation/workflow-graph.js';
 import { BATCH_TASK_LIMIT } from '../../../shared/automation/batch.js';
 import { StageNotes, type StageMemory } from '../../../shared/automation/stage-note.js';
 import { ProjectAction, isProjectScript, type PreviewPatchState, type ProjectResult, type TaskReviewState } from '../../../shared/automation/project.js';
@@ -305,8 +307,10 @@ export class AutomationService {
       });
       const hasLocal = pipelineConnections.some((c) => c?.isLocal || c?.kind === ProviderKind.Ollama);
       const trustedExecution = task.trustedExecution === true || hasLocal;
+      const graph = WorkflowEngine.resolveGraph(settings);
       const run: AgentRun = { id: randomUUID(), taskId, status: RunStatus.Queued, stage: 0, revision: 0,
         workerId: null, leaseToken: null, leaseUntil: null, settings, createdAt: now, updatedAt: now,
+        workflowVersion: WorkflowEngine.version(graph), workflowState: WorkflowEngine.initialState(graph, now),
         trustedExecution, decompositionAllowed: PipelinePolicy.canDecompose(settings, true),
         ...(settings.skillBindings?.length ? { skillVersions: this.skillLibrary.versions(settings.skillBindings) } : {}),
         branch: null, commitSha: null, summary: '', restartedFromId: previous?.id, usageAttempts: [] };
@@ -355,7 +359,7 @@ export class AutomationService {
       : pendingQuestions ? `Ответьте на вопросы в карточке ${scope?.taskId ?? task.id}.` : otherActive ? 'У задачи есть другой активный запуск.'
       : task.status === TaskStatus.Done || (task.status === TaskStatus.Review && !(run.stage >= run.settings.pipeline.length && run.settings.mergePolicy === MergePolicy.Local)) ? 'Задача уже на проверке или завершена.' : '';
     const resumable = RESUMABLE_RUN_STATUSES.includes(run.status) && (run.stage < run.settings.pipeline.length || run.settings.mergePolicy === MergePolicy.Local);
-    return { id: run.id, manualAcceptance: run.manualAcceptance, proposedFix: run.proposedFix, trustedExecution: run.trustedExecution === true, taskId: run.taskId, title: task.title, cleanup: run.cleanup, taskStatus: task.status, status: run.status, stage: run.stage, revision: run.revision,
+    return { id: run.id, workflowVersion: run.workflowVersion, workflowState: run.workflowState, manualAcceptance: run.manualAcceptance, proposedFix: run.proposedFix, trustedExecution: run.trustedExecution === true, taskId: run.taskId, title: task.title, cleanup: run.cleanup, taskStatus: task.status, status: run.status, stage: run.stage, revision: run.revision,
       pipeline: run.settings.pipeline.map((id) => { const agent = run.settings.agents.find((a) => a.id === id)!; return { role: agent.role, runner: agent.runner, model: agent.model }; }),
       phase: run.phase, phaseStartedAt: run.phaseStartedAt, heartbeatAt: run.heartbeatAt ?? (run.leaseUntil ? new Date(Date.parse(run.leaseUntil) - LEASE_MS).toISOString() : undefined),
       progressAt: run.progressAt, lastMessage: run.lastMessage ?? '', createdAt: run.createdAt, startedAt: run.startedAt,
@@ -408,9 +412,21 @@ export class AutomationService {
     const now = this.clock.now();
     if (phase && !RUN_PHASES.includes(phase)) throw new TrackerError('VALIDATION_FAILED', 'Unknown execution phase.');
     const message = RunProgressText.format(text);
+    const nextPhase = phase ?? run.phase;
+    const graph = WorkflowEngine.resolveGraph(run.settings);
+    const prevWf = run.workflowState ?? WorkflowEngine.initialState(graph, now);
+    const activeNodeId = run.settings.workflowGraph
+      ? prevWf.activeNodeId
+      : WorkflowEngine.resolveStageNodeId(graph, run.stage, nextPhase);
+    const workflowState = {
+      ...prevWf,
+      activeNodeId,
+      nodeStatus: WorkflowNodeStatus.Pulsing,
+      nodeProgressPercent: WorkflowEngine.estimateProgress(nextPhase, run.status, undefined, undefined, prevWf.nodeProgressPercent),
+    };
     this.runs.save({ ...run, budgetElapsedMs: RunBudget.elapsed(run, Date.parse(now)), budgetUpdatedAt: now,
-      updatedAt: now, progressAt: now, lastMessage: message || run.lastMessage,
-      phase: phase ?? run.phase, phaseStartedAt: phase && phase !== run.phase ? now : run.phaseStartedAt });
+      updatedAt: now, progressAt: now, lastMessage: message || run.lastMessage, workflowState,
+      phase: nextPhase, phaseStartedAt: phase && phase !== run.phase ? now : run.phaseStartedAt });
     this.runs.event(id, phase ? 'phase' : 'progress', text, now);
     });
   }
@@ -436,7 +452,19 @@ export class AutomationService {
     const attempt: UsageAttempt = { id: randomUUID(), kind: resolver ? 'resolver' : 'pipeline', stage: run.stage, revision: run.revision, role: agent.role, runner: agent.runner, model: agent.model,
       startedAt: now, updatedAt: now, finished: false };
     const legacyUsageMissing = run.usageAttempts === undefined && (run.stage > 0 || run.revision > 0 || this.runs.events(id).some((event) => event.kind === 'stage'));
+    const graph = WorkflowEngine.resolveGraph(run.settings);
+    const prevWf = run.workflowState ?? WorkflowEngine.initialState(graph, now);
+    const activeNodeId = run.settings.workflowGraph
+      ? prevWf.activeNodeId
+      : WorkflowEngine.resolveStageNodeId(graph, run.stage, RunPhase.Agent);
+    const workflowState = {
+      ...prevWf,
+      activeNodeId,
+      nodeStatus: WorkflowNodeStatus.Pulsing,
+      nodeProgressPercent: 45,
+    };
     this.runs.save({ ...run, ...(agent.role === AgentRole.Router ? {routingInputDescription: task.description ?? ''} : {}), phase: RunPhase.Agent, phaseStartedAt: now, updatedAt: now, lastMessage: '',
+      workflowVersion: run.workflowVersion ?? WorkflowEngine.version(graph), workflowState,
       budgetElapsedMs: RunBudget.elapsed(run, Date.parse(now)), budgetUpdatedAt: now,
       usageIncomplete: run.usageIncomplete || legacyUsageMissing, usageAttempts: [...(run.usageAttempts ?? []), attempt] });
     this.runs.event(id, 'stage', `${agent.role}: ${agent.runner} / ${agent.model}`, this.clock.now());
@@ -469,7 +497,18 @@ export class AutomationService {
         workPlan = { taskId, version: saved.version, contentHash: createHash('sha256').update(JSON.stringify(saved.content)).digest('hex'), stage: run.stage, revision: run.revision };
         this.tasks.setStatus({ id: taskId, status: TaskStatus.InProgress, actor: 'agent' });
       }
-      this.runs.save({ ...run, stageMemory: memory, workPlan, updatedAt: now,
+      const wfCheckpoint = run.workflowState ? {
+        ...run.workflowState,
+        nodeStatus: WorkflowNodeStatus.Pulsing,
+        nodeProgressPercent: WorkflowEngine.estimateProgress(
+          run.phase,
+          run.status,
+          note?.completedSteps?.length,
+          note?.completedSteps?.length ? Math.max(note.completedSteps.length + 1, 4) : undefined,
+          run.workflowState.nodeProgressPercent,
+        ),
+      } : undefined;
+      this.runs.save({ ...run, stageMemory: memory, workPlan, updatedAt: now, ...(wfCheckpoint ? { workflowState: wfCheckpoint } : {}),
         usageAttempts: run.usageAttempts?.map(value => value.id === attemptId ? { ...value, nativeSessionId: conversationId } : value) });
       if (changed && note) {
         this.tasks.addComment({ id: taskId, text: `[CHECKPOINT ${attempt.role} · ${id.slice(0, 8)} · этап ${run.stage + 1}]\n${StageNotes.format(note)}`, kind: 'note', actor: 'agent' });
@@ -700,6 +739,44 @@ export class AutomationService {
       }
       if (run.retryCurrentStage === run.stage) updated.retryCurrentStage = undefined;
       if (updated.status === RunStatus.Failed || updated.status === RunStatus.Review) updated = { ...updated, finishedAt: now };
+      const wfGraph = WorkflowEngine.resolveGraph(run.settings);
+      const wfBase = run.workflowState ?? WorkflowEngine.initialState(wfGraph, now);
+      const wfTrigger = checkFailed
+        ? WorkflowEdgeTrigger.CheckFailed
+        : outcome.verdict === AgentVerdict.Pass
+          ? WorkflowEdgeTrigger.Pass
+          : outcome.verdict === AgentVerdict.ChangesRequested
+            ? WorkflowEdgeTrigger.ChangesRequested
+            : outcome.verdict === AgentVerdict.Questions
+              ? WorkflowEdgeTrigger.Questions
+              : WorkflowEdgeTrigger.Blocked;
+      const wfTask = this.tasks.getTaskCard(taskId);
+      const wfStepped = WorkflowEngine.step(wfGraph, wfBase, {
+        trigger: wfTrigger,
+        now,
+        verdict: outcome.verdict,
+        summary: outcome.summary,
+        conditionContext: {
+          taskType: wfTask.type,
+          complexity: updated.routing?.decision.complexity,
+          risk: updated.routing?.decision.risk,
+          uncertainty: updated.routing?.decision.uncertainty,
+          hasPlan: !!wfTask.plan,
+          verdict: outcome.verdict,
+          requiresManualTest: wfTask.requiresManualTest,
+        },
+      });
+      updated = {
+        ...updated,
+        workflowVersion: updated.workflowVersion ?? WorkflowEngine.version(wfGraph),
+        workflowState: updated.status === RunStatus.Failed
+          ? { ...wfStepped.state, nodeStatus: WorkflowNodeStatus.Failed }
+          : updated.status === RunStatus.Waiting
+            ? { ...wfStepped.state, nodeStatus: WorkflowNodeStatus.WaitingHuman }
+            : updated.status === RunStatus.Review
+              ? { ...wfStepped.state, nodeProgressPercent: 100, nodeStatus: WorkflowNodeStatus.WaitingHuman }
+              : wfStepped.state,
+      };
       this.runs.save(updated);
       if (updated.lastRoute && updated.lastRoute !== run.lastRoute) {
         const { from, to, kind } = updated.lastRoute;
@@ -743,6 +820,7 @@ export class AutomationService {
     if (!token || run.leaseToken !== token || !OWNED_RUN_STATUSES.includes(run.status)) throw new TrackerError('CONFLICT', 'Run is no longer owned by this worker.');
     const now = this.clock.now();
     this.runs.save({ ...run, budgetElapsedMs: RunBudget.elapsed(run, Date.parse(now)), budgetUpdatedAt: now,
+      ...(run.workflowState ? { workflowState: { ...run.workflowState, nodeStatus: WorkflowNodeStatus.Failed } } : {}),
       proposedFix: recoveryError ? {
         id: randomUUID(), title: 'Автоматическое восстановление этапа остановилось',
         explanation: 'Первый сбой: ' + recoveryError.slice(0, 2000) + '\n\nПричина остановки: ' + message.slice(0, 4000),
@@ -1253,6 +1331,7 @@ export class AutomationService {
     const now = this.clock.now();
     const evidence = `${run.branch}@${run.commitSha} -> ${run.integration.targetBranch}@${run.integration.candidateSha}`;
     this.runs.save({ ...run, budgetElapsedMs: RunBudget.elapsed(run, Date.parse(now)), budgetUpdatedAt: now,
+      ...(run.workflowState ? { workflowState: { ...run.workflowState, activeNodeId: null, activeEdgeId: null, nodeProgressPercent: 100, nodeStatus: WorkflowNodeStatus.Passed } } : {}),
       summary: `Squash merged: ${evidence}`,
       integration: { ...run.integration, state: 'merged' }, status: RunStatus.Merged, leaseToken: null, updatedAt: now, finishedAt: now });
     this.runs.event(id, 'merged', evidence, now);
