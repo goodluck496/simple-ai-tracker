@@ -80,6 +80,20 @@ export class StageAudit {
       repeatedChecks: evidence.tools.run_check?.repeated ?? 0,
       inputGrowth: this.firstInputTokens === undefined ? 0 : (this.peakInputTokens ?? 0) - this.firstInputTokens,
     };
+    const dbRecord: import('../../../../shared/automation/improvement-metrics.js').StageAuditRecord = {
+      id: attempt.id,
+      runId: this.job.runId,
+      taskId: attempt.taskId,
+      stage: attempt.stage,
+      role: this.job.profile.role,
+      model: this.job.profile.model,
+      at: record.at,
+      repeatedReads: signals.repeatedReads,
+      repeatedChecks: signals.repeatedChecks,
+      inputGrowth: signals.inputGrowth,
+      elapsedMs: evidence.elapsedMs,
+    };
+    void Promise.resolve(this.job.onAudit?.(dbRecord)).catch(() => {});
     void fs.mkdir(this.directory, { recursive: true, mode: 0o700 }).then(() => write()).then(() => {
       if (!config || config.enabled === false || !model || !connection ||
         !Object.values(signals).some(Boolean) || StageAudit.pending >= 8) return;
@@ -97,8 +111,13 @@ export class StageAudit {
           if (!Array.isArray(findings) || findings.length > 3 || findings.some(item => !item ||
             !Object.hasOwn(signals, item.signal) || !signals[item.signal as keyof typeof signals] ||
             typeof item.suggestion !== 'string' || !item.suggestion.trim() || item.suggestion.length > 500)) throw new Error('Invalid audit response');
-          await write({ model, elapsedMs: Math.round(performance.now() - started), usage,
-            findings: findings.map(({ signal, suggestion }) => ({ signal, observed: signals[signal as keyof typeof signals], suggestion })) });
+          const mappedFindings = findings.map(({ signal, suggestion }) => ({
+            signal: signal as 'repeatedReads' | 'repeatedChecks' | 'inputGrowth',
+            observed: signals[signal as keyof typeof signals],
+            suggestion: String(suggestion),
+          }));
+          await write({ model, elapsedMs: Math.round(performance.now() - started), usage, findings: mappedFindings });
+          void Promise.resolve(this.job.onAudit?.({ ...dbRecord, findings: mappedFindings })).catch(() => {});
         } catch {
           await write({ model, elapsedMs: Math.round(performance.now() - started), failed: true });
         }

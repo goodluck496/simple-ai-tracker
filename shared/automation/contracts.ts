@@ -233,6 +233,7 @@ export interface AgentJob {
   worktreeRoot?: string;
   librarySkills?: import('./skills.js').LibrarySkill[];
   auditAttempt?: { id: string; workspace: string; taskId: string; stage: number; revision: number; handoffBytes: number };
+  onAudit?: (record: import('./improvement-metrics.js').StageAuditRecord) => Promise<void> | void;
   reviewImageData?: string[];
   visualArtifactData?: string[];
   /** Worker barrier: source reads/planning may run while dependencies are prepared. */

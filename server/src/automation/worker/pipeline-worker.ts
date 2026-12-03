@@ -426,6 +426,7 @@ export class PipelineWorker {
           const result = await this.registry.get(profile.runner).run({ runId: run.id, cwd, worktreeRoot: worktree, prompt, profile, connection, settings: stageSettings, librarySkills, trustedExecution: run.trustedExecution, signal: controller.signal,
             auditAttempt: started.attemptId ? { id: started.attemptId, workspace: this.channel.workspace ?? process.env.SAT_WORKSPACE ?? 'default',
               taskId: stageTaskId, stage: run.stage, revision: run.revision, handoffBytes: Buffer.byteLength(packet) } : undefined,
+            onAudit: async record => { await this.channel.call(AutomationTool.StageAudit, { id: run.id, leaseToken: token, record }).catch(() => {}); },
             baseSha: baseline, onCheckpoint: note => journal.checkpoint(note), waitForPreparation, reviewImageData,
             visualArtifactData: visualArtifacts?.map(image => image.url),
             sessionId: profile.runner === 'antigravity' ? memory?.conversationId : undefined,

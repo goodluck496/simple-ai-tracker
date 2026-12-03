@@ -16,6 +16,7 @@ export const AutomationTool = {
   Checkout: `${AUTOMATION_TOOL_PREFIX}checkout`, Integration: `${AUTOMATION_TOOL_PREFIX}integration`,
   ReviewEvidence: `${AUTOMATION_TOOL_PREFIX}review_evidence`,
   StageSkills: `${AUTOMATION_TOOL_PREFIX}stage_skills`,
+  StageAudit: `${AUTOMATION_TOOL_PREFIX}stage_audit`,
   HostPoll: `${AUTOMATION_TOOL_PREFIX}host_poll`, HostComplete: `${AUTOMATION_TOOL_PREFIX}host_complete`,
   HostStatus: `${AUTOMATION_TOOL_PREFIX}host_status`, WorkerStart: `${AUTOMATION_TOOL_PREFIX}worker_start`, WorkerStop: `${AUTOMATION_TOOL_PREFIX}worker_stop`,
 } as const;
