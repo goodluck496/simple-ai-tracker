@@ -1,6 +1,7 @@
-import { Component, EventEmitter, Input, Output, ViewChild } from '@angular/core';
+import { Component, EventEmitter, Input, OnChanges, Output, SimpleChanges, ViewChild } from '@angular/core';
 import {
   FCanvasComponent,
+  FFlowComponent,
   FFlowModule,
   type FCanvasChangeEvent,
   type FCreateConnectionEvent,
@@ -29,13 +30,15 @@ import { WorkflowNodeSchematicComponent } from './workflow-node-schematic.compon
   templateUrl: './foblex-workflow-canvas.component.html',
   styleUrl: './foblex-workflow-canvas.component.scss',
 })
-export class FoblexWorkflowCanvasComponent {
+export class FoblexWorkflowCanvasComponent implements OnChanges {
+  @ViewChild(FFlowComponent) public flow?: FFlowComponent;
   @ViewChild(FCanvasComponent) public canvas?: FCanvasComponent;
 
   @Input({ required: true }) public nodes: CanvasNodeView[] = [];
   @Input({ required: true }) public edges: CanvasEdgeView[] = [];
   @Input() public editable = false;
   @Input() public fullscreen = false;
+  @Input() public layoutRevision = 0;
   @Input() public selectedNodeId: string | null = null;
   @Input() public selectedEdgeId: string | null = null;
 
@@ -47,6 +50,16 @@ export class FoblexWorkflowCanvasComponent {
 
   public hoveredNodeId: string | null = null;
   public currentScale = 1;
+
+  public ngOnChanges(changes: SimpleChanges): void {
+    if (changes['layoutRevision'] && !changes['layoutRevision'].firstChange) {
+      // Wait for Angular to apply updated fNodePosition bindings, then force @foblex/flow to recalculate all SVG pipes.
+      requestAnimationFrame(() => {
+        this.flow?.redraw();
+        requestAnimationFrame(() => this.flow?.redraw());
+      });
+    }
+  }
 
   public onLoaded(): void {
     // Start at crisp 100% scale centered on the graph rather than shrinking into a microscopic view.

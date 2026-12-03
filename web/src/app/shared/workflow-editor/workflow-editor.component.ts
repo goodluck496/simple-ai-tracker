@@ -60,6 +60,7 @@ export class WorkflowEditorComponent implements OnInit, OnChanges, OnDestroy {
   public presetChoice = '';
   public addKindChoice: WorkflowNodeKind = WorkflowNodeKind.Agent;
   public fullscreen = false;
+  public layoutRevision = 0;
 
   public currentGraph!: WorkflowGraph;
   public issues: WorkflowValidationIssue[] = [];
@@ -112,6 +113,7 @@ export class WorkflowEditorComponent implements OnInit, OnChanges, OnDestroy {
     this.drillAgentLabel = node.label;
     this.selectedNodeId = null;
     this.selectedEdgeId = null;
+    this.layoutRevision++;
     this.rebuildView();
   }
 
@@ -122,6 +124,7 @@ export class WorkflowEditorComponent implements OnInit, OnChanges, OnDestroy {
     this.planProgressSummary = '';
     this.selectedNodeId = null;
     this.selectedEdgeId = null;
+    this.layoutRevision++;
     this.rebuildView();
   }
 
@@ -169,12 +172,31 @@ export class WorkflowEditorComponent implements OnInit, OnChanges, OnDestroy {
     this.saveActiveGraph({ ...graph, edges: [...graph.edges, newEdge] });
     this.selectedNodeId = null;
     this.selectedEdgeId = id;
+    this.layoutRevision++;
     this.rebuildView();
   }
 
   public onSelectionChange(event: CanvasSelectionEvent): void {
     this.selectedNodeId = event.nodeId;
     this.selectedEdgeId = event.edgeId;
+  }
+
+  public createEdgeFromInspector(event: { fromNodeId: string; toNodeId: string; trigger: WorkflowEdgeTrigger }): void {
+    if (!this.editable || event.fromNodeId === event.toNodeId) return;
+    const graph = this.ensureActiveGraph();
+    const id = `edge-${Date.now().toString(36)}-${Math.floor(Math.random() * 1000)}`;
+    const newEdge: WorkflowEdge = {
+      id,
+      from: event.fromNodeId,
+      to: event.toNodeId,
+      on: event.trigger,
+      label: event.trigger === WorkflowEdgeTrigger.Pass ? 'Далее' : event.trigger,
+    };
+    this.saveActiveGraph({ ...graph, edges: [...graph.edges, newEdge] });
+    this.selectedNodeId = null;
+    this.selectedEdgeId = id;
+    this.layoutRevision++;
+    this.rebuildView();
   }
 
   public applyPreset(): void {
@@ -186,6 +208,7 @@ export class WorkflowEditorComponent implements OnInit, OnChanges, OnDestroy {
     this.settings.workflowGraph = preset.build(this.settings);
     this.selectedNodeId = this.settings.workflowGraph.entryNodeId;
     this.selectedEdgeId = null;
+    this.layoutRevision++;
     this.rebuildView();
   }
 
@@ -204,6 +227,7 @@ export class WorkflowEditorComponent implements OnInit, OnChanges, OnDestroy {
         return { ...node, position: { x: 70 + visualCol * stepX, y: 90 + row * rowY } };
       }),
     });
+    this.layoutRevision++;
     this.rebuildView();
   }
 
@@ -219,6 +243,7 @@ export class WorkflowEditorComponent implements OnInit, OnChanges, OnDestroy {
     this.saveActiveGraph({ ...graph, nodes: [...graph.nodes, created] });
     this.selectedNodeId = id;
     this.selectedEdgeId = null;
+    this.layoutRevision++;
     this.rebuildView();
   }
 
@@ -232,6 +257,7 @@ export class WorkflowEditorComponent implements OnInit, OnChanges, OnDestroy {
       edges: graph.edges.filter(e => e.from !== nodeId && e.to !== nodeId),
     });
     if (this.selectedNodeId === nodeId) this.selectedNodeId = null;
+    this.layoutRevision++;
     this.rebuildView();
   }
 
@@ -243,6 +269,7 @@ export class WorkflowEditorComponent implements OnInit, OnChanges, OnDestroy {
       edges: graph.edges.filter(e => e.id !== edgeId),
     });
     if (this.selectedEdgeId === edgeId) this.selectedEdgeId = null;
+    this.layoutRevision++;
     this.rebuildView();
   }
 

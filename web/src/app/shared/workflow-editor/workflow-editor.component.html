@@ -21,7 +21,9 @@
         <button pButton type="button" size="small" severity="secondary" label="Применить"
           [disabled]="!presetChoice" (click)="applyPreset()"></button>
       </div>
+    }
 
+    @if (editable) {
       <div class="toolbar-group">
         <p-select [options]="addNodeOptions" optionLabel="label" optionValue="value"
           [(ngModel)]="addKindChoice" appendTo="body" />
@@ -63,6 +65,7 @@
       [edges]="canvasEdges"
       [editable]="editable"
       [fullscreen]="fullscreen"
+      [layoutRevision]="layoutRevision"
       [selectedNodeId]="selectedNodeId"
       [selectedEdgeId]="selectedEdgeId"
       (nodeMoved)="onNodeMoved($event)"
@@ -82,6 +85,7 @@
       (deleteNode)="deleteNode($event)"
       (deleteEdge)="deleteEdge($event)"
       (setEntry)="setEntry($event)"
-      (openSubGraph)="openSubGraph($event)" />
+      (openSubGraph)="openSubGraph($event)"
+      (createEdge)="createEdgeFromInspector($event)" />
   </div>
 </div>
