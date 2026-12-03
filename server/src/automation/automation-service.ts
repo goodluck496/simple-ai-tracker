@@ -22,6 +22,7 @@ import { Decomposition } from '../../../shared/automation/decomposition.js';
 import { FeaturePlanning } from './feature-planning.js';
 import { PipelinePolicy } from '../../../shared/automation/pipeline-policy.js';
 import { WorkflowEngine } from '../../../shared/automation/workflow-engine.js';
+import { WorkflowNodeContext } from '../../../shared/automation/workflow-prompt.js';
 import { WorkflowEdgeTrigger, WorkflowNodeStatus } from '../../../shared/automation/workflow-graph.js';
 import { BATCH_TASK_LIMIT } from '../../../shared/automation/batch.js';
 import { StageNotes, type StageMemory } from '../../../shared/automation/stage-note.js';
@@ -1222,6 +1223,11 @@ export class AutomationService {
     const run = this.owned(id, token);
     if (!run.settings.pipeline[run.stage]) return [];
     const role = TaskRouting.profile(run.settings, run.stage, run.routing).role;
+    const wfNode = WorkflowNodeContext.resolveForStage(run);
+    if (wfNode?.skillIds?.length) {
+      const allowed = new Set(wfNode.skillIds);
+      return (run.skillVersions ?? []).filter(ref => allowed.has(ref.id)).map(ref => this.skillLibrary.read(ref));
+    }
     const bindings = run.settings.skillBindings ?? [];
     return (run.skillVersions ?? []).filter(ref => bindings.some(b => b.skillId === ref.id && b.roles.includes(role)))
       .map(ref => this.skillLibrary.read(ref));

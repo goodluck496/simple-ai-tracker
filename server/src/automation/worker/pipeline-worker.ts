@@ -20,6 +20,7 @@ import { AgentHandoff, HANDOFF_LIMITS } from '../../../../shared/automation/hand
 import { ProgressBuffer } from '../../../../shared/automation/progress-buffer.js';
 import { RunBudget } from '../../../../shared/automation/budget.js';
 import { PipelinePolicy } from '../../../../shared/automation/pipeline-policy.js';
+import { WorkflowNodeContext } from '../../../../shared/automation/workflow-prompt.js';
 import { TaskEnvironment } from '../runners/task-environment.js';
 import { CommitMessage } from '../../../../shared/automation/commit-message.js';
 import { PipelineHelper } from '../pipeline-helper.js';
@@ -333,8 +334,16 @@ export class PipelineWorker {
         const previousScreenshots = previous?.current && previous.revision === run.revision ? previous.screenshotPaths ?? [] : [];
         const visualArtifacts = profile.role === AgentRole.VisualValidator
           ? await readVisualArtifacts(cwd, [...previousScreenshots, ...run.settings.artifactPaths]) : undefined;
-        const stageSettings = project.packageManager === 'pnpm'
-          ? { ...run.settings, checks: run.settings.checks.map(check => projectCommand(check, project)) } : run.settings;
+        const wfNode = WorkflowNodeContext.resolveForStage(run);
+        const effectiveChecks = wfNode?.checkCommands ?? run.settings.checks;
+        const effectiveMcp = WorkflowNodeContext.filterMcp(run.settings.mcpServers, wfNode?.mcpServers);
+        const stageSettings = {
+          ...run.settings,
+          ...(effectiveMcp !== undefined ? { mcpServers: effectiveMcp } : {}),
+          checks: project.packageManager === 'pnpm'
+            ? effectiveChecks.map(check => projectCommand(check, project))
+            : effectiveChecks,
+        };
         let browserUrl: string | undefined;
         if (run.settings.browser && [AgentRole.Tester, AgentRole.VisualValidator].includes(profile.role as 'tester' | 'visual-validator')) {
           await prepareStage();
@@ -355,7 +364,8 @@ export class PipelineWorker {
             : `\nObserved tool budget for this stage: ${run.settings.maxStageToolCalls ?? 60}. Use tools for the current implementation/check, then finish with the requested outcome.\n`)
           + `\nSelected execution stages: ${PipelinePolicy.roles(run.settings).join(' → ')}. No missing roles may be added. `
           + (profile.role === AgentRole.Analyst && planProposal?.feedback ? '\nRevise your previous planProposal using its review feedback and the latest task requirements. Return a complete replacement plan for another review.\n' : '')
-          + (profile.role === AgentRole.Analyst && !(run.decompositionAllowed ?? PipelinePolicy.canDecompose(run.settings)) ? 'Return decomposition: []; describe proposed subtasks in plan text if useful, without dispatching other roles.\n' : '');
+          + (profile.role === AgentRole.Analyst && !(run.decompositionAllowed ?? PipelinePolicy.canDecompose(run.settings)) ? 'Return decomposition: []; describe proposed subtasks in plan text if useful, without dispatching other roles.\n' : '')
+          + WorkflowNodeContext.formatPromptSection(wfNode);
         let outcome: AgentOutcome;
         const checksEvidence: StageEvidence['checks'] = saved?.checks ? [...saved.checks]
           : previous?.current && [AgentRole.Reviewer, AgentRole.VisualValidator].includes(profile.role as 'reviewer' | 'visual-validator') ? [...previous.checks] : [];
@@ -423,7 +433,7 @@ export class PipelineWorker {
               .filter(attempt => attempt.nativeSessionId === memory.conversationId && attempt.usage?.source === 'antigravity-json')
               .reduce<TokenUsage | undefined>((total, attempt) => attempt.usage ? TokenMeter.add(total, attempt.usage) : total, undefined) : undefined,
             onSession: id => journal.session(id),
-            maxToolCalls: run.settings.maxStageToolCalls ?? 60,
+            maxToolCalls: wfNode?.maxToolCalls ?? run.settings.maxStageToolCalls ?? 60,
             onUsage: (usage, state) => {
               if (metering) {
                 metering = { ...metering, usage, terminal: state?.terminal };
