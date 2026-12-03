@@ -34,10 +34,8 @@ function baseSettings(workflowGraph?: WorkflowGraph): AutomationSettings {
     ...structuredClone(DEFAULT_AUTOMATION_SETTINGS),
     repositoryPath: '/fixture',
     baseBranch: 'main',
-    branchPrefix: 'sat/',
     mergePolicy: MergePolicy.Local,
     maxRevisions: 2,
-    maxConcurrentRuns: 2,
     checks: [{ command: 'npm', args: ['test'] }],
     artifactPaths: [],
     connections: [

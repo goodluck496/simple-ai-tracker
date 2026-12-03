@@ -88,4 +88,8 @@ export function registerAutomationRoutes(router: Router, app: AppContainer): voi
   router.post('/api/automation/runs/:id/fix/diagnose', async ({ params, res }) => sendJson(res, 200, { fix: await app.automationService.diagnoseFix(params.id) }));
   router.post('/api/automation/runs/:id/fix/apply', async ({ params, res }) => sendJson(res, 200, { run: await app.automationService.applyFix(params.id) }));
   router.post('/api/automation/runs/:id/fix/discard', async ({ params, res }) => sendJson(res, 200, { run: await app.automationService.discardFix(params.id) }));
+  router.get('/api/automation/safety/status', ({ res }) => sendJson(res, 200, app.automationService.autonomySafetyStatus()));
+  router.post('/api/automation/safety/reset', ({ res }) => sendJson(res, 200, app.automationService.resetCircuitBreaker()));
+  router.post('/api/automation/safety/watchdog', ({ res }) => sendJson(res, 200, app.automationService.runWatchdog()));
+  router.get('/api/automation/preflight', async ({ query, res }) => sendJson(res, 200, await app.automationService.preflight(query.get('runId') ?? undefined)));
 }

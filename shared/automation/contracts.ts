@@ -127,6 +127,35 @@ export interface AutomationSettings {
     minRepeats?: number;
     autoEnqueueMeta?: boolean;
   };
+  /** Autonomous night-run safety guardrails: Circuit Breaker, daily caps, and stale-run watchdog. */
+  autonomySafety?: AutonomySafetyPolicy;
+}
+
+export interface AutonomySafetyPolicy {
+  /** Auto-pause auto-enqueue after N consecutive failed runs (default 3; 0 disables). */
+  circuitBreakerMaxConsecutiveFailures?: number;
+  /** Cap on total runs created in the last 24h before pausing auto-enqueue (0 disables). */
+  maxDailyAutoRuns?: number;
+  /** Cap on input tokens consumed across runs in the last 24h (0 disables). */
+  maxDailyInputTokens?: number;
+  /** Minutes without heartbeat/progress before watchdog considers a running stage stalled (0 disables). */
+  watchdogStaleMinutes?: number;
+  /** Max automatic watchdog re-queues per run before failing (default 1). */
+  watchdogMaxRecoveries?: number;
+  /** Tripped/paused state blocking auto-enqueue until reset. */
+  paused?: boolean;
+  pauseReason?: string;
+}
+
+export interface AutonomySafetyStatus {
+  allowed: boolean;
+  paused: boolean;
+  tripped?: 'paused' | 'circuit_breaker' | 'daily_runs' | 'daily_tokens';
+  reason?: string;
+  consecutiveFailures: number;
+  dailyRuns: number;
+  dailyInputTokens: number;
+  staleRunIds: string[];
 }
 
 export const DEFAULT_AUTOMATION_SETTINGS: AutomationSettings = {
@@ -215,6 +244,8 @@ export interface AgentRun {
   branch: string | null;
   commitSha: string | null;
   summary: string;
+  /** Number of automatic watchdog recoveries applied to this run. */
+  watchdogRecoveries?: number;
 }
 export interface IntegrationInfo {
   state: 'preparing' | 'resolving' | 'checking' | 'ready' | 'publishing' | 'merged' | 'blocked';

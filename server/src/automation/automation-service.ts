@@ -27,6 +27,7 @@ import { WORKFLOW_PRESETS } from '../../../shared/automation/workflow-migration.
 import { WorkflowNodeContext } from '../../../shared/automation/workflow-prompt.js';
 import { WorkflowActionKind, WorkflowEdgeTrigger, WorkflowNodeKind, WorkflowNodeStatus } from '../../../shared/automation/workflow-graph.js';
 import { PreflightChecker, type PreflightReport } from './preflight.js';
+import { AutonomyGuard } from './autonomy-guard.js';
 import { BATCH_TASK_LIMIT } from '../../../shared/automation/batch.js';
 import { StageNotes, type StageMemory } from '../../../shared/automation/stage-note.js';
 import { ProjectAction, isProjectScript, type PreviewPatchState, type ProjectResult, type TaskReviewState } from '../../../shared/automation/project.js';
@@ -84,11 +85,95 @@ export class AutomationService {
     return PreflightChecker.check({ mcpServers: settings.mcpServers, repositoryPath: settings.repositoryPath });
   }
 
-  /** Event-driven auto-enqueue scheduler (respects blocked_by, openQuestions, active runs). */
+  public autonomySafetyStatus(): import('../../../shared/automation/contracts.js').AutonomySafetyStatus {
+    return AutonomyGuard.evaluate(this.settings(), this.runs.list(), this.clock.now());
+  }
+
+  public resetCircuitBreaker(): import('../../../shared/automation/contracts.js').AutonomySafetyStatus {
+    const current = this.settings();
+    if (current.autonomySafety?.paused || current.autonomySafety?.pauseReason) {
+      this.projectTeam.save({
+        ...current,
+        autonomySafety: {
+          ...current.autonomySafety,
+          paused: false,
+          pauseReason: undefined,
+        },
+      });
+    }
+    return this.autonomySafetyStatus();
+  }
+
+  /**
+   * Scans running/integrating runs without heartbeat/progress longer than watchdogStaleMinutes
+   * and either re-queues them for automatic retry or fails them if max recoveries are exceeded.
+   */
+  public runWatchdog(): { requeued: string[]; failed: string[] } {
+    const settings = this.settings();
+    const staleMinutes = settings.autonomySafety?.watchdogStaleMinutes ?? 0;
+    if (staleMinutes <= 0) return { requeued: [], failed: [] };
+    const maxRecoveries = settings.autonomySafety?.watchdogMaxRecoveries ?? 1;
+    const now = this.clock.now();
+    const stale = AutonomyGuard.findStaleRuns(this.runs.list(), staleMinutes, now);
+    const requeued: string[] = [];
+    const failed: string[] = [];
+
+    for (const run of stale) {
+      const recoveries = (run.watchdogRecoveries ?? 0) + 1;
+      if (recoveries <= maxRecoveries) {
+        this.runs.save({
+          ...run,
+          status: RunStatus.Queued,
+          workerId: null,
+          leaseToken: null,
+          leaseUntil: null,
+          updatedAt: now,
+          progressAt: now,
+          watchdogRecoveries: recoveries,
+          lastMessage: `Watchdog: запуск перезапущен в очередь после простоя > ${staleMinutes} мин (попытка ${recoveries}/${maxRecoveries}).`,
+        });
+        this.runs.event(run.id, 'watchdog_requeue', `Watchdog вернул зависший запуск в очередь (простой > ${staleMinutes} мин, попытка ${recoveries}/${maxRecoveries}).`, now);
+        requeued.push(run.id);
+      } else {
+        this.runs.save({
+          ...run,
+          status: RunStatus.Failed,
+          workerId: null,
+          leaseToken: null,
+          leaseUntil: null,
+          updatedAt: now,
+          finishedAt: now,
+          watchdogRecoveries: recoveries,
+          summary: `Watchdog: запуск остановлен из-за зависания без прогресса > ${staleMinutes} мин (исчерпаны повторы ${maxRecoveries}).`,
+          ...(run.workflowState ? { workflowState: { ...run.workflowState, nodeStatus: WorkflowNodeStatus.Failed } } : {}),
+        });
+        this.runs.event(run.id, 'watchdog_failed', `Watchdog остановил зависший запуск после ${maxRecoveries} перезапусков.`, now);
+        failed.push(run.id);
+      }
+    }
+    return { requeued, failed };
+  }
+
+  /** Event-driven auto-enqueue scheduler (respects blocked_by, openQuestions, active runs, and AutonomyGuard). */
   public handleTaskChanged(taskId: string, reason: 'status' | 'update'): AgentRun[] {
     const settings = this.settings();
     const policy = settings.autoEnqueue;
     if (!policy?.enabled) return [];
+
+    const safety = AutonomyGuard.evaluate(settings, this.runs.list(), this.clock.now());
+    if (!safety.allowed) {
+      if (safety.tripped === 'circuit_breaker' && !settings.autonomySafety?.paused) {
+        this.projectTeam.save({
+          ...settings,
+          autonomySafety: {
+            ...settings.autonomySafety,
+            paused: true,
+            pauseReason: safety.reason,
+          },
+        });
+      }
+      return [];
+    }
 
     const candidates = new Set<string>();
     const card = this.tasks.getTaskCard(taskId);
@@ -700,7 +785,7 @@ export class AutomationService {
         : undefined;
       const subGraphBase = activeAgentNode?.kind === WorkflowNodeKind.Agent && activeAgentNode.subGraph
         ? activeAgentNode.subGraph
-        : AgentPlaybooks.defaultForRole(attempt.role, attempt.agentId);
+        : AgentPlaybooks.defaultForRole(attempt.role, run.settings.pipeline[run.stage] ?? attempt.role);
       const currentTaskPlan = this.tasks.getTaskCard(taskId).plan?.content;
       const expandedSub = run.workflowState
         ? AgentPlaybooks.expandPlanSteps(subGraphBase, currentTaskPlan, note?.completedSteps ?? [], true)

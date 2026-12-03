@@ -181,7 +181,6 @@ describe('SAT-79: Live micro-graph progress, MCP preflight, and full autonomous 
         repeatedChecks: 0,
         inputGrowth: 1.1,
         elapsedMs: 1200,
-        toolCalls: 4,
       });
 
       // 6. Complete Developer -> Reviewer -> AutoMergeTrusted -> Merged

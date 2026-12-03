@@ -185,6 +185,38 @@ export class AutomationSettingsValidator {
           ...(typeof settings.selfImprovement.autoEnqueueMeta === 'boolean' ? { autoEnqueueMeta: settings.selfImprovement.autoEnqueueMeta } : {}),
         },
       } : {}),
+      ...(settings.autonomySafety && typeof settings.autonomySafety === 'object' ? {
+        autonomySafety: {
+          ...(typeof settings.autonomySafety.circuitBreakerMaxConsecutiveFailures === 'number'
+            && Number.isSafeInteger(settings.autonomySafety.circuitBreakerMaxConsecutiveFailures)
+            && settings.autonomySafety.circuitBreakerMaxConsecutiveFailures >= 0
+            && settings.autonomySafety.circuitBreakerMaxConsecutiveFailures <= 50
+            ? { circuitBreakerMaxConsecutiveFailures: settings.autonomySafety.circuitBreakerMaxConsecutiveFailures } : {}),
+          ...(typeof settings.autonomySafety.maxDailyAutoRuns === 'number'
+            && Number.isSafeInteger(settings.autonomySafety.maxDailyAutoRuns)
+            && settings.autonomySafety.maxDailyAutoRuns >= 0
+            && settings.autonomySafety.maxDailyAutoRuns <= 500
+            ? { maxDailyAutoRuns: settings.autonomySafety.maxDailyAutoRuns } : {}),
+          ...(typeof settings.autonomySafety.maxDailyInputTokens === 'number'
+            && Number.isSafeInteger(settings.autonomySafety.maxDailyInputTokens)
+            && settings.autonomySafety.maxDailyInputTokens >= 0
+            && settings.autonomySafety.maxDailyInputTokens <= 500_000_000
+            ? { maxDailyInputTokens: settings.autonomySafety.maxDailyInputTokens } : {}),
+          ...(typeof settings.autonomySafety.watchdogStaleMinutes === 'number'
+            && Number.isSafeInteger(settings.autonomySafety.watchdogStaleMinutes)
+            && settings.autonomySafety.watchdogStaleMinutes >= 0
+            && settings.autonomySafety.watchdogStaleMinutes <= 240
+            ? { watchdogStaleMinutes: settings.autonomySafety.watchdogStaleMinutes } : {}),
+          ...(typeof settings.autonomySafety.watchdogMaxRecoveries === 'number'
+            && Number.isSafeInteger(settings.autonomySafety.watchdogMaxRecoveries)
+            && settings.autonomySafety.watchdogMaxRecoveries >= 0
+            && settings.autonomySafety.watchdogMaxRecoveries <= 5
+            ? { watchdogMaxRecoveries: settings.autonomySafety.watchdogMaxRecoveries } : {}),
+          ...(typeof settings.autonomySafety.paused === 'boolean' ? { paused: settings.autonomySafety.paused } : {}),
+          ...(typeof settings.autonomySafety.pauseReason === 'string' && settings.autonomySafety.pauseReason.trim()
+            ? { pauseReason: settings.autonomySafety.pauseReason.trim().slice(0, 300) } : {}),
+        },
+      } : {}),
       ...execution,
     };
   }
