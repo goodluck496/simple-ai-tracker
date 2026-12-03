@@ -125,4 +125,19 @@ export class AgentRunRepository {
     return this.db.prepare('SELECT id, run_id AS runId, at, kind, text FROM agent_run_events WHERE run_id = ? ORDER BY id DESC LIMIT 200')
       .all<RunEvent>([runId]).reverse();
   }
+  public recordStageAudit(record: import('../../../shared/automation/improvement-metrics.js').StageAuditRecord): void {
+    this.db.prepare(`INSERT INTO automation_stage_audits(id, run_id, task_id, stage, role, model, at, repeated_reads, repeated_checks, input_growth, elapsed_ms, payload)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(id) DO UPDATE SET payload = excluded.payload, repeated_reads = excluded.repeated_reads,
+      repeated_checks = excluded.repeated_checks, input_growth = excluded.input_growth, elapsed_ms = excluded.elapsed_ms`)
+      .run([
+        record.id, record.runId, record.taskId, record.stage, record.role, record.model, record.at,
+        record.repeatedReads, record.repeatedChecks, record.inputGrowth, record.elapsedMs, JSON.stringify(record),
+      ]);
+  }
+  public stageAudits(period: import('../../../shared/automation/improvement-metrics.js').ImprovementPeriod): import('../../../shared/automation/improvement-metrics.js').StageAuditRecord[] {
+    return this.db.prepare('SELECT payload FROM automation_stage_audits WHERE at >= ? AND at < ? ORDER BY at DESC LIMIT 500')
+      .all<{ payload: string }>([period.from, period.to])
+      .map(({ payload }) => JSON.parse(payload) as import('../../../shared/automation/improvement-metrics.js').StageAuditRecord);
+  }
 }

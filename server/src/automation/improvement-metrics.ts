@@ -54,6 +54,31 @@ export function collectMetrics(runs: AgentRunRepository, period: ImprovementPeri
     } else if (task?.status === TaskStatus.Review && history.some(readyForUser)) metrics.awaitingAcceptance++;
   }
   metrics.occurrences.sort((a, b) => b.at.localeCompare(a.at) || b.eventId - a.eventId);
+  const audits = runs.stageAudits(period);
+  if (audits.length) {
+    const findingCounts = new Map<string, { signal: string; suggestion: string; count: number }>();
+    let repeatedReads = 0;
+    let repeatedChecks = 0;
+    let totalGrowth = 0;
+    for (const audit of audits) {
+      repeatedReads += audit.repeatedReads;
+      repeatedChecks += audit.repeatedChecks;
+      totalGrowth += audit.inputGrowth;
+      for (const finding of audit.findings ?? []) {
+        const k = `${finding.signal}:${finding.suggestion}`;
+        const prev = findingCounts.get(k);
+        if (prev) prev.count++;
+        else findingCounts.set(k, { signal: finding.signal, suggestion: finding.suggestion, count: 1 });
+      }
+    }
+    metrics.stageAudit = {
+      totalAudits: audits.length,
+      repeatedReads,
+      repeatedChecks,
+      avgInputGrowth: Math.round(totalGrowth / audits.length),
+      topFindings: [...findingCounts.values()].sort((a, b) => b.count - a.count).slice(0, 8),
+    };
+  }
   return metrics;
 }
 

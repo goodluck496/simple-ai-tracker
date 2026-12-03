@@ -296,10 +296,12 @@ export class WorkspaceManager {
     const backupService = new BackupService(finalConfig, db, clock, this.logger);
     const imageService = new ImageService(finalConfig, this.logger);
     const runs = new AgentRunRepository(db);
-    const improvements = new ImprovementService(runs, taskService, workspaceName);
     const shared = () => this.within('default', () => this.active);
     const library = new SkillLibrary(shared);
-    const automationService = new AutomationService(runs, repos, taskService, clock, workspaceName, imageService, improvements, library, new ProjectTeamSettings(repos.meta, shared));
+    const projectTeam = new ProjectTeamSettings(repos.meta, shared);
+    const improvements = new ImprovementService(runs, taskService, workspaceName, () => projectTeam.read().settings.improvementFeatureId);
+    const automationService = new AutomationService(runs, repos, taskService, clock, workspaceName, imageService, improvements, library, projectTeam);
+    taskService.onQuestionsAnswered = (taskId) => automationService.handleQuestionsAnswered(taskId);
 
     return {
       config: finalConfig,

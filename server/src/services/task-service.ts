@@ -150,6 +150,7 @@ export interface TaskServiceDependencies {
  * живут здесь, а не в транспортах.
  */
 export class TaskService {
+  public onQuestionsAnswered?: (taskId: string) => void;
   private readonly config: TrackerConfig;
   private readonly repos: Repositories;
   private readonly clock: Clock;
@@ -543,6 +544,9 @@ export class TaskService {
       nextStatus,
     });
     this.reindex(task.id);
+    if (stillOpen === 0 && answered.length > 0) {
+      this.onQuestionsAnswered?.(task.id);
+    }
 
     return { task: this.getTaskCard(task.id), answered };
   }

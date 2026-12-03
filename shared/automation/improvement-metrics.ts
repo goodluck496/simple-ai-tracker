@@ -61,6 +61,35 @@ export interface ImprovementOccurrence {
   technicalRejection?: boolean;
 }
 
+export interface StageAuditFinding {
+  signal: 'repeatedReads' | 'repeatedChecks' | 'inputGrowth';
+  observed: number;
+  suggestion: string;
+}
+
+export interface StageAuditRecord {
+  id: string;
+  runId: string;
+  taskId: string;
+  stage: number;
+  role: string;
+  model: string;
+  at: string;
+  repeatedReads: number;
+  repeatedChecks: number;
+  inputGrowth: number;
+  elapsedMs: number;
+  findings?: StageAuditFinding[];
+}
+
+export interface StageAuditSummary {
+  totalAudits: number;
+  repeatedReads: number;
+  repeatedChecks: number;
+  avgInputGrowth: number;
+  topFindings: { signal: string; suggestion: string; count: number }[];
+}
+
 export interface ImprovementMetrics {
   period: ImprovementPeriod;
   asOf: string;
@@ -75,4 +104,5 @@ export interface ImprovementMetrics {
   noRequiredChecks: number;
   unknown: number;
   occurrences: ImprovementOccurrence[];
+  stageAudit?: StageAuditSummary;
 }

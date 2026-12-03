@@ -163,6 +163,9 @@ export class AutomationSettingsValidator {
         instructions: typeof audit.instructions === 'string' ? audit.instructions.trim().slice(0, 1500) : '' } } : {}),
       ...(typeof settings.doctorConnectionId === 'string' ? { doctorConnectionId: settings.doctorConnectionId } : {}),
       ...(typeof settings.doctorModel === 'string' ? { doctorModel: settings.doctorModel } : {}),
+      ...(typeof settings.autoResumeOnAnswer === 'boolean' ? { autoResumeOnAnswer: settings.autoResumeOnAnswer } : {}),
+      ...(typeof settings.improvementFeatureId === 'string' && /^[A-Za-z][A-Za-z0-9_-]{0,30}$/.test(settings.improvementFeatureId.trim())
+        ? { improvementFeatureId: settings.improvementFeatureId.trim() } : {}),
       ...execution,
     };
   }

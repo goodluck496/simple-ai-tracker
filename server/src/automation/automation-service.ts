@@ -49,6 +49,24 @@ export class AutomationService {
   public settings(): AutomationSettings {
     return this.projectTeam.read().settings;
   }
+
+  /** Automatically resumes a Waiting run once all open questions on its task are answered. */
+  public handleQuestionsAnswered(taskId: string): AgentRun | undefined {
+    if (!this.settings().autoResumeOnAnswer) return undefined;
+    const waiting = this.runs.list(taskId).find(r => r.status === RunStatus.Waiting && !r.cleanup);
+    if (!waiting) return undefined;
+    try {
+      const resumed = this.resume(waiting.id);
+      this.runs.event(waiting.id, 'resumed', 'Автоматическое возобновление после ответа на все открытые вопросы.', this.clock.now());
+      return resumed;
+    } catch {
+      return undefined;
+    }
+  }
+
+  public recordStageAudit(record: import('../../../shared/automation/improvement-metrics.js').StageAuditRecord): void {
+    this.runs.recordStageAudit(record);
+  }
   public requestProjectScript(path: unknown, script: unknown) {
     const repositoryPath = this.settings().repositoryPath;
     if (!repositoryPath.trim() || path !== repositoryPath) {
@@ -859,6 +877,7 @@ export class AutomationService {
     this.improvements.recordOccurrence({ runId: run.id, eventId, taskId: Decomposition.child(run)?.taskId ?? run.taskId, at, fact, sha,
       attempt: attempt ?? (attempts.length || undefined), revision: run.revision, phase: run.phase ?? run.status,
       role: profile?.role, executor: profile && `${profile.runner} / ${profile.model}`, technicalRejection, cause,
+      cluster: !cause,
       recommendation: cause && 'Согласовать имена обязательных команд в настройках с текущим package.json.' });
   }
   public cancel(id: string): void {

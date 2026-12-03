@@ -108,6 +108,10 @@ export interface AutomationSettings {
   doctorModel?: string;
   doctorAgent?: AgentProfile;
   auditAgent?: Pick<AgentProfile, 'id' | 'runner' | 'connectionId' | 'model' | 'instructions' | 'nativeProfile' | 'command' | 'args'> & { role: 'stage-audit'; enabled?: boolean };
+  /** Automatically resume a Waiting run when all open questions on its task are answered. */
+  autoResumeOnAnswer?: boolean;
+  /** Target feature ID for automatic improvement cards in this workspace. */
+  improvementFeatureId?: string;
 }
 
 export const DEFAULT_AUTOMATION_SETTINGS: AutomationSettings = {

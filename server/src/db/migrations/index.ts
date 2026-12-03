@@ -2,6 +2,8 @@ import { name as name001, sql as sql001, version as version001 } from './001-ini
 import { name as name002, sql as sql002, version as version002 } from './002-automation.js';
 import { name as name003, sql as sql003, version as version003 } from './003-run-archive.js';
 import { name as name004, sql as sql004, version as version004 } from './004-task-execution-trust.js';
+import { version as version005, name as name005, sql as sql005 } from './005-automation-improvements.js';
+import { version as version006, name as name006, sql as sql006 } from './006-stage-audit.js';
 
 export interface Migration {
   readonly version: number;
@@ -19,7 +21,7 @@ export const MIGRATIONS: readonly Migration[] = [
   { version: version003, name: name003, sql: sql003 },
   { version: version004, name: name004, sql: sql004 },
   { version: version005, name: name005, sql: sql005 },
+  { version: version006, name: name006, sql: sql006 },
 ];
 
 export const LATEST_SCHEMA_VERSION = MIGRATIONS.reduce((max, migration) => Math.max(max, migration.version), 0);
-import { version as version005, name as name005, sql as sql005 } from './005-automation-improvements.js';
