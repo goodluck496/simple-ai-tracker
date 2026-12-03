@@ -1,0 +1,218 @@
+import type { AgentRole, AgentVerdict, CheckCommand } from './contracts.js';
+
+export const WorkflowNodeKind = {
+  Agent: 'agent',
+  Check: 'check',
+  Condition: 'condition',
+  Action: 'action',
+  Human: 'human',
+  Parallel: 'parallel',
+  Join: 'join',
+} as const;
+export type WorkflowNodeKind = typeof WorkflowNodeKind[keyof typeof WorkflowNodeKind];
+export const WORKFLOW_NODE_KINDS = Object.values(WorkflowNodeKind);
+
+export const WorkflowEdgeTrigger = {
+  Pass: 'pass',
+  ChangesRequested: 'changes_requested',
+  Questions: 'questions',
+  Blocked: 'blocked',
+  CheckFailed: 'check_failed',
+  Error: 'error',
+  Expr: 'expr',
+  True: 'true',
+  False: 'false',
+  Default: 'default',
+} as const;
+export type WorkflowEdgeTrigger = typeof WorkflowEdgeTrigger[keyof typeof WorkflowEdgeTrigger];
+export const WORKFLOW_EDGE_TRIGGERS = Object.values(WorkflowEdgeTrigger);
+
+export const WorkflowExhaustedAction = {
+  Stop: 'stop',
+  Ask: 'ask',
+  FallbackNode: 'fallback_node',
+} as const;
+export type WorkflowExhaustedAction = typeof WorkflowExhaustedAction[keyof typeof WorkflowExhaustedAction];
+export const WORKFLOW_EXHAUSTED_ACTIONS = Object.values(WorkflowExhaustedAction);
+
+export const WorkflowActionKind = {
+  Commit: 'commit',
+  DecomposeDag: 'decompose_dag',
+  DoctorDiagnose: 'doctor_diagnose',
+  SquashMerge: 'squash_merge',
+  PostOp: 'post_op',
+} as const;
+export type WorkflowActionKind = typeof WorkflowActionKind[keyof typeof WorkflowActionKind];
+export const WORKFLOW_ACTION_KINDS = Object.values(WorkflowActionKind);
+
+export const WorkflowHumanKind = {
+  Questions: 'questions',
+  PlanApproval: 'plan_approval',
+  Review: 'review',
+} as const;
+export type WorkflowHumanKind = typeof WorkflowHumanKind[keyof typeof WorkflowHumanKind];
+export const WORKFLOW_HUMAN_KINDS = Object.values(WorkflowHumanKind);
+
+export const WorkflowConditionField = {
+  TaskType: 'taskType',
+  Complexity: 'complexity',
+  Risk: 'risk',
+  Uncertainty: 'uncertainty',
+  HasPlan: 'hasPlan',
+  ChangedFiles: 'changedFiles',
+  Verdict: 'verdict',
+  RequiresManualTest: 'requiresManualTest',
+} as const;
+export type WorkflowConditionField = typeof WorkflowConditionField[keyof typeof WorkflowConditionField];
+export const WORKFLOW_CONDITION_FIELDS = Object.values(WorkflowConditionField);
+
+export const WorkflowConditionOp = {
+  Eq: 'eq',
+  Neq: 'neq',
+  In: 'in',
+  Matches: 'matches',
+  Truthy: 'truthy',
+  Falsy: 'falsy',
+} as const;
+export type WorkflowConditionOp = typeof WorkflowConditionOp[keyof typeof WorkflowConditionOp];
+export const WORKFLOW_CONDITION_OPS = Object.values(WorkflowConditionOp);
+
+export interface WorkflowConditionSpec {
+  field: WorkflowConditionField;
+  op: WorkflowConditionOp;
+  value?: string | string[] | boolean;
+}
+
+export interface WorkflowNodePosition {
+  x: number;
+  y: number;
+}
+
+export interface WorkflowNodeBase {
+  id: string;
+  kind: WorkflowNodeKind;
+  label: string;
+  description?: string;
+  position?: WorkflowNodePosition;
+}
+
+export interface AgentWorkflowNode extends WorkflowNodeBase {
+  kind: typeof WorkflowNodeKind.Agent;
+  profileId: string;
+  role: AgentRole;
+  accessMode: 'read-only' | 'write';
+  skillIds?: string[];
+  mcpServers?: string[];
+  maxToolCalls?: number;
+}
+
+export interface CheckWorkflowNode extends WorkflowNodeBase {
+  kind: typeof WorkflowNodeKind.Check;
+  /** Zero-based indices into settings.checks; empty/undefined executes all configured checks. */
+  checkIndices?: number[];
+  /** Optional node-specific commands instead of referencing settings.checks. */
+  commands?: CheckCommand[];
+  requireCleanTree?: boolean;
+}
+
+export interface ConditionWorkflowNode extends WorkflowNodeBase {
+  kind: typeof WorkflowNodeKind.Condition;
+  condition: WorkflowConditionSpec;
+}
+
+export interface ActionWorkflowNode extends WorkflowNodeBase {
+  kind: typeof WorkflowNodeKind.Action;
+  action: WorkflowActionKind;
+}
+
+export interface HumanWorkflowNode extends WorkflowNodeBase {
+  kind: typeof WorkflowNodeKind.Human;
+  humanKind: WorkflowHumanKind;
+}
+
+export interface ParallelWorkflowNode extends WorkflowNodeBase {
+  kind: typeof WorkflowNodeKind.Parallel;
+  branchNodeIds: string[];
+  joinNodeId?: string;
+}
+
+export interface JoinWorkflowNode extends WorkflowNodeBase {
+  kind: typeof WorkflowNodeKind.Join;
+  mode: 'all' | 'any';
+}
+
+export type WorkflowNode =
+  | AgentWorkflowNode
+  | CheckWorkflowNode
+  | ConditionWorkflowNode
+  | ActionWorkflowNode
+  | HumanWorkflowNode
+  | ParallelWorkflowNode
+  | JoinWorkflowNode;
+
+export interface WorkflowEdge {
+  id: string;
+  from: string;
+  to: string;
+  on: WorkflowEdgeTrigger;
+  label?: string;
+  conditionExpr?: WorkflowConditionSpec;
+  maxTraversals?: number;
+  onExhausted?: WorkflowExhaustedAction;
+  fallbackNodeId?: string;
+}
+
+export interface WorkflowPolicies {
+  requireCheckAfterWrite?: boolean;
+  requireCycleLimits?: boolean;
+}
+
+export interface WorkflowGraph {
+  version: 1;
+  id: string;
+  name: string;
+  entryNodeId: string;
+  nodes: WorkflowNode[];
+  edges: WorkflowEdge[];
+  policies?: WorkflowPolicies;
+}
+
+export const WorkflowNodeStatus = {
+  Idle: 'idle',
+  Pulsing: 'pulsing',
+  Passed: 'passed',
+  Failed: 'failed',
+  WaitingHuman: 'waiting_human',
+  Retrying: 'retrying',
+  Skipped: 'skipped',
+} as const;
+export type WorkflowNodeStatus = typeof WorkflowNodeStatus[keyof typeof WorkflowNodeStatus];
+
+export interface WorkflowTraceEntry {
+  nodeId: string;
+  edgeId?: string;
+  status: WorkflowNodeStatus;
+  startedAt: string;
+  finishedAt?: string;
+  verdict?: AgentVerdict;
+  tokens?: number;
+  summary?: string;
+}
+
+/** Live execution state for SVG signal/impulse visualization and replay. */
+export interface WorkflowRunState {
+  activeNodeId: string | null;
+  activeEdgeId?: string | null;
+  nodeProgressPercent: number;
+  nodeStatus: WorkflowNodeStatus;
+  edgeTraversals: Record<string, number>;
+  trace: WorkflowTraceEntry[];
+}
+
+export const WORKFLOW_GRAPH_LIMITS = {
+  maxNodes: 40,
+  maxEdges: 120,
+  maxLabelLength: 120,
+  maxDescriptionLength: 500,
+  idPattern: /^[a-zA-Z0-9][\w-]{0,79}$/,
+} as const;

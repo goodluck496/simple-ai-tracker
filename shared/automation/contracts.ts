@@ -84,6 +84,7 @@ export interface AutomationSettings {
   browser?: CheckCommand & { readyPath: string };
   pipeline: string[];
   pipelineRoutes?: PipelineRoute[];
+  workflowGraph?: import('./workflow-graph.js').WorkflowGraph;
   checks: CheckCommand[];
   setup: CheckCommand[];
   postOperations?: PostOperation[];
@@ -135,6 +136,8 @@ export interface ProposedFix {
 }
 
 export interface AgentRun {
+  workflowVersion?: string;
+  workflowState?: import('./workflow-graph.js').WorkflowRunState;
   skillVersions?: import('./skills.js').SkillReference[];
   planProposal?: { plan: string; decomposition?: AgentOutcome['decomposition']; taskKey: string; feedback?: string };
   decompositionAllowed?: boolean;

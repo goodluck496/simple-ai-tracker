@@ -1,6 +1,7 @@
 import { AGENT_ROLES, RUNNER_IDS, RunnerId, ProviderKind, PROVIDER_KINDS, REASONING_EFFORTS, MERGE_POLICIES, AUTOMATION_LIMITS, type AutomationSettings } from '../../../shared/automation/contracts.js';
 import { TrackerError } from '../core/errors.js';
 import { PipelinePolicy } from '../../../shared/automation/pipeline-policy.js';
+import { WorkflowGraphValidator } from '../../../shared/automation/workflow-validator.js';
 import { validMcp } from '../../../shared/automation/project-mcp.js';
 import { AGENT_PROFILE_NAME_LIMIT } from '../../../shared/automation/team-profiles.js';
 import { stageAuditRunner } from '../../../shared/automation/stage-audit.js';
@@ -92,6 +93,12 @@ export class AutomationSettingsValidator {
     if (routerProblem) return fail(routerProblem);
     const routeProblem = PipelinePolicy.routeProblem(settings);
     if (routeProblem) return fail(routeProblem);
+    let workflowGraph = settings.workflowGraph;
+    if (workflowGraph !== undefined) {
+      const graphIssues = WorkflowGraphValidator.validate(workflowGraph, settings).filter(issue => issue.severity === 'error');
+      if (graphIssues.length) return fail(graphIssues[0].message);
+      workflowGraph = WorkflowGraphValidator.sanitize(workflowGraph);
+    }
     if (!settings.setup.every((check) => check && text(check.command) && check.command && Array.isArray(check.args) && check.args.every(text))) return fail('Invalid setup command.');
     const postOperations = Array.isArray(settings.postOperations) ? settings.postOperations : [];
     if (!postOperations.every((op) => op && text(op.command) && op.command && Array.isArray(op.args) && op.args.every(text) && (op.background === undefined || typeof op.background === 'boolean'))) return fail('Invalid post-operation command.');
@@ -144,6 +151,7 @@ export class AutomationSettingsValidator {
       ...(settings.pipelineRoutes?.length ? { pipelineRoutes: settings.pipelineRoutes.map(({ from, passTo, retry }) => ({
         from, passTo, ...(retry ? { retry: { to: retry.to, limit: retry.limit, exhausted: retry.exhausted } } : {}),
       })) } : {}),
+      ...(workflowGraph ? { workflowGraph } : {}),
       timeoutMinutes: settings.timeoutMinutes, maxRevisions: settings.maxRevisions, mergePolicy: settings.mergePolicy,
       maxAgentCalls, maxStageToolCalls, maxInputTokens, maxRunMinutes,
       ...(doctorAgent ? { doctorAgent } : {}),

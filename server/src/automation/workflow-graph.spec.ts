@@ -1,0 +1,203 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import {
+  AGENT_ROLES,
+  AgentRole,
+  DEFAULT_AUTOMATION_SETTINGS,
+  MergePolicy,
+  type AutomationSettings,
+} from '../../../shared/automation/contracts.js';
+import {
+  WorkflowEdgeTrigger,
+  WorkflowExhaustedAction,
+  WorkflowHumanKind,
+  WorkflowNodeKind,
+  type WorkflowGraph,
+} from '../../../shared/automation/workflow-graph.js';
+import { WorkflowGraphValidator } from '../../../shared/automation/workflow-validator.js';
+import { WORKFLOW_PRESETS, WorkflowMigration } from '../../../shared/automation/workflow-migration.js';
+import { AutomationSettingsValidator } from './settings.js';
+
+function fixtureSettings(overrides: Partial<AutomationSettings> = {}): AutomationSettings {
+  return {
+    ...structuredClone(DEFAULT_AUTOMATION_SETTINGS),
+    repositoryPath: '/fixture',
+    baseBranch: 'main',
+    connections: [{ id: 'n', label: 'Native', kind: 'native', supportsImages: true }],
+    agents: AGENT_ROLES.map(role => ({
+      id: role,
+      role,
+      runner: 'codex',
+      connectionId: 'n',
+      model: 'fixture',
+      instructions: '',
+    })),
+    pipeline: ['developer', 'reviewer'],
+    checks: [{ command: 'npm', args: ['test'] }],
+    ...overrides,
+  };
+}
+
+test('WorkflowGraphValidator accepts valid graph with bounded cycle and check barrier', () => {
+  const settings = fixtureSettings();
+  const graph: WorkflowGraph = {
+    version: 1,
+    id: 'valid-flow',
+    name: 'Валидный граф',
+    entryNodeId: 'dev',
+    nodes: [
+      { id: 'dev', kind: WorkflowNodeKind.Agent, label: 'Разработчик', profileId: 'developer', role: AgentRole.Developer, accessMode: 'write' },
+      { id: 'chk', kind: WorkflowNodeKind.Check, label: 'Тесты', requireCleanTree: true },
+      { id: 'rev', kind: WorkflowNodeKind.Human, label: 'Приёмка', humanKind: WorkflowHumanKind.Review },
+    ],
+    edges: [
+      { id: 'e1', from: 'dev', to: 'chk', on: WorkflowEdgeTrigger.Pass },
+      { id: 'e2', from: 'chk', to: 'rev', on: WorkflowEdgeTrigger.Pass },
+      { id: 'e3', from: 'chk', to: 'dev', on: WorkflowEdgeTrigger.CheckFailed, maxTraversals: 2, onExhausted: WorkflowExhaustedAction.Stop },
+    ],
+  };
+  assert.deepEqual(WorkflowGraphValidator.validate(graph, settings), []);
+});
+
+test('WorkflowGraphValidator flags unreachable nodes, unbounded cycles, write without check and invalid fallback', () => {
+  const settings = fixtureSettings();
+
+  // 1. Unreachable node
+  const unreachable: WorkflowGraph = {
+    version: 1,
+    id: 'unreachable',
+    name: 'Недостижимый узел',
+    entryNodeId: 'dev',
+    nodes: [
+      { id: 'dev', kind: WorkflowNodeKind.Agent, label: 'Разработчик', profileId: 'developer', role: AgentRole.Developer, accessMode: 'write' },
+      { id: 'chk', kind: WorkflowNodeKind.Check, label: 'Тесты' },
+      { id: 'rev', kind: WorkflowNodeKind.Human, label: 'Приёмка', humanKind: WorkflowHumanKind.Review },
+      { id: 'orphan', kind: WorkflowNodeKind.Agent, label: 'Лишний', profileId: 'analyst', role: AgentRole.Analyst, accessMode: 'read-only' },
+    ],
+    edges: [
+      { id: 'e1', from: 'dev', to: 'chk', on: WorkflowEdgeTrigger.Pass },
+      { id: 'e2', from: 'chk', to: 'rev', on: WorkflowEdgeTrigger.Pass },
+    ],
+  };
+  const unreachableIssues = WorkflowGraphValidator.validate(unreachable, settings);
+  assert.ok(unreachableIssues.some(i => i.code === 'UNREACHABLE_NODE' && i.nodeId === 'orphan'));
+
+  // 2. Unbounded cycle
+  const unboundedCycle: WorkflowGraph = {
+    version: 1,
+    id: 'cycle',
+    name: 'Бесконечный цикл',
+    entryNodeId: 'dev',
+    nodes: [
+      { id: 'dev', kind: WorkflowNodeKind.Agent, label: 'Разработчик', profileId: 'developer', role: AgentRole.Developer, accessMode: 'write' },
+      { id: 'chk', kind: WorkflowNodeKind.Check, label: 'Тесты' },
+      { id: 'rev', kind: WorkflowNodeKind.Human, label: 'Приёмка', humanKind: WorkflowHumanKind.Review },
+    ],
+    edges: [
+      { id: 'e1', from: 'dev', to: 'chk', on: WorkflowEdgeTrigger.Pass },
+      { id: 'e2', from: 'chk', to: 'rev', on: WorkflowEdgeTrigger.Pass },
+      { id: 'e-loop', from: 'chk', to: 'dev', on: WorkflowEdgeTrigger.CheckFailed },
+    ],
+  };
+  const cycleIssues = WorkflowGraphValidator.validate(unboundedCycle, settings);
+  assert.ok(cycleIssues.some(i => i.code === 'UNBOUNDED_CYCLE' && i.edgeId === 'e-loop'));
+
+  // 3. Write agent reaching review without a check node
+  const noCheck: WorkflowGraph = {
+    version: 1,
+    id: 'no-check',
+    name: 'Запись без проверки',
+    entryNodeId: 'dev',
+    nodes: [
+      { id: 'dev', kind: WorkflowNodeKind.Agent, label: 'Разработчик', profileId: 'developer', role: AgentRole.Developer, accessMode: 'write' },
+      { id: 'rev', kind: WorkflowNodeKind.Human, label: 'Приёмка', humanKind: WorkflowHumanKind.Review },
+    ],
+    edges: [
+      { id: 'e1', from: 'dev', to: 'rev', on: WorkflowEdgeTrigger.Pass },
+    ],
+  };
+  const noCheckIssues = WorkflowGraphValidator.validate(noCheck, settings);
+  assert.ok(noCheckIssues.some(i => i.code === 'WRITE_WITHOUT_CHECK' && i.nodeId === 'dev'));
+
+  // 4. Read-only role with write access & missing fallback_node
+  const badRoleAndFallback: WorkflowGraph = {
+    version: 1,
+    id: 'bad-role',
+    name: 'Ошибки роли и эскалации',
+    entryNodeId: 'an',
+    nodes: [
+      { id: 'an', kind: WorkflowNodeKind.Agent, label: 'Аналитик', profileId: 'analyst', role: AgentRole.Analyst, accessMode: 'write' },
+      { id: 'rev', kind: WorkflowNodeKind.Human, label: 'Приёмка', humanKind: WorkflowHumanKind.Review },
+    ],
+    edges: [
+      { id: 'e1', from: 'an', to: 'rev', on: WorkflowEdgeTrigger.Pass, maxTraversals: 1, onExhausted: WorkflowExhaustedAction.FallbackNode },
+    ],
+  };
+  const badIssues = WorkflowGraphValidator.validate(badRoleAndFallback, settings);
+  assert.ok(badIssues.some(i => i.code === 'READONLY_ROLE_WRITE_ACCESS' && i.nodeId === 'an'));
+  assert.ok(badIssues.some(i => i.code === 'MISSING_FALLBACK_NODE' && i.edgeId === 'e1'));
+});
+
+test('WorkflowMigration converts legacy pipeline, routes, PlanReviewer and Local merge into valid WorkflowGraph', () => {
+  const cases: AutomationSettings[] = [
+    fixtureSettings({ pipeline: ['developer', 'reviewer'] }),
+    fixtureSettings({ pipeline: ['analyst', 'plan-reviewer', 'developer', 'tester', 'reviewer'], mergePolicy: MergePolicy.Local }),
+    fixtureSettings({
+      pipeline: ['developer', 'tester', 'reviewer'],
+      pipelineRoutes: [
+        { from: 'tester', passTo: 'reviewer', retry: { to: 'developer', limit: 3, exhausted: 'ask' } },
+        { from: 'reviewer', passTo: null, retry: { to: 'developer', limit: 2, exhausted: 'stop' } },
+      ],
+    }),
+    fixtureSettings({ pipeline: ['analyst'], checks: [] }),
+  ];
+
+  for (const settings of cases) {
+    const graph = WorkflowMigration.fromSettings(settings);
+    const issues = WorkflowGraphValidator.validate(graph, settings);
+    assert.deepEqual(issues, [], `Migrated graph for [${settings.pipeline.join(',')}] should have 0 issues`);
+  }
+
+  // Verify local merge creates squash_merge action node
+  const localGraph = WorkflowMigration.fromSettings(fixtureSettings({ pipeline: ['developer', 'reviewer'], mergePolicy: MergePolicy.Local }));
+  assert.ok(localGraph.nodes.some(n => n.kind === WorkflowNodeKind.Action && n.action === 'squash_merge'));
+
+  // Verify custom retry limit & exhaustion are preserved
+  const routedGraph = WorkflowMigration.fromSettings(fixtureSettings({
+    pipeline: ['developer', 'tester', 'reviewer'],
+    pipelineRoutes: [{ from: 'reviewer', retry: { to: 'developer', limit: 4, exhausted: 'ask' } }],
+  }));
+  assert.ok(routedGraph.edges.some(e => e.on === WorkflowEdgeTrigger.ChangesRequested && e.maxTraversals === 4 && e.onExhausted === WorkflowExhaustedAction.Ask));
+});
+
+test('all WORKFLOW_PRESETS produce valid graphs passing WorkflowGraphValidator', () => {
+  const settings = fixtureSettings();
+  assert.equal(WORKFLOW_PRESETS.length, 3);
+  for (const preset of WORKFLOW_PRESETS) {
+    const graph = preset.build(settings);
+    const issues = WorkflowGraphValidator.validate(graph, settings);
+    assert.deepEqual(issues, [], `Preset ${preset.id} should pass validation`);
+  }
+});
+
+test('AutomationSettingsValidator validates and preserves workflowGraph', () => {
+  const validator = new AutomationSettingsValidator();
+  const base = fixtureSettings();
+  const validGraph = WORKFLOW_PRESETS[0].build(base);
+  const validated = validator.validate({ ...base, workflowGraph: validGraph });
+  assert.equal(validated.workflowGraph?.id, validGraph.id);
+  assert.equal(validated.workflowGraph?.nodes.length, validGraph.nodes.length);
+
+  const invalidGraph: WorkflowGraph = {
+    version: 1,
+    id: 'bad',
+    name: 'Bad',
+    entryNodeId: 'dev',
+    nodes: [
+      { id: 'dev', kind: WorkflowNodeKind.Agent, label: 'Dev', profileId: 'developer', role: AgentRole.Developer, accessMode: 'write' },
+      { id: 'rev', kind: WorkflowNodeKind.Human, label: 'Review', humanKind: WorkflowHumanKind.Review },
+    ],
+    edges: [{ id: 'e1', from: 'dev', to: 'rev', on: WorkflowEdgeTrigger.Pass }],
+  };
+  assert.throws(() => validator.validate({ ...base, workflowGraph: invalidGraph }), /без узла проверки/);
+});
