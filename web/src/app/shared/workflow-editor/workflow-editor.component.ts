@@ -1,0 +1,406 @@
+import { Component, Input, OnDestroy } from '@angular/core';
+import { FormsModule } from '@angular/forms';
+import { ButtonModule } from 'primeng/button';
+import { SelectModule } from 'primeng/select';
+import {
+  AgentRole,
+  WRITABLE_AGENT_ROLES,
+  type AgentRun,
+  type AutomationSettings,
+} from '../../../../../shared/automation/contracts';
+import {
+  WorkflowActionKind,
+  WorkflowConditionField,
+  WorkflowConditionOp,
+  WorkflowEdgeTrigger,
+  WorkflowHumanKind,
+  WorkflowNodeKind,
+  WorkflowNodeStatus,
+  type WorkflowEdge,
+  type WorkflowGraph,
+  type WorkflowNode,
+  type WorkflowRunState,
+} from '../../../../../shared/automation/workflow-graph';
+import { WorkflowEngine } from '../../../../../shared/automation/workflow-engine';
+import { WORKFLOW_PRESETS } from '../../../../../shared/automation/workflow-migration';
+import { WorkflowGraphValidator, type WorkflowValidationIssue } from '../../../../../shared/automation/workflow-validator';
+import { FoblexWorkflowCanvasComponent } from './foblex-workflow-canvas.component';
+import { WorkflowInspectorComponent } from './workflow-inspector.component';
+import type {
+  CanvasEdgeCreateEvent,
+  CanvasEdgeView,
+  CanvasNodeMoveEvent,
+  CanvasNodeView,
+  CanvasSelectionEvent,
+} from './workflow-canvas.model';
+
+/**
+ * High-level reusable workflow graph editor & live impulse monitor.
+ * Decoupled from @foblex/flow via CanvasNodeView / CanvasEdgeView adapter contract.
+ */
+@Component({
+  selector: 'sat-workflow-editor',
+  standalone: true,
+  imports: [FormsModule, ButtonModule, SelectModule, FoblexWorkflowCanvasComponent, WorkflowInspectorComponent],
+  templateUrl: './workflow-editor.component.html',
+  styleUrl: './workflow-editor.component.scss',
+})
+export class WorkflowEditorComponent implements OnDestroy {
+  @Input({ required: true }) public settings!: AutomationSettings;
+  @Input() public run?: AgentRun;
+  @Input() public editable = false;
+
+  public selectedNodeId: string | null = null;
+  public selectedEdgeId: string | null = null;
+  public presetChoice = '';
+  public addKindChoice: WorkflowNodeKind = WorkflowNodeKind.Agent;
+
+  public simulating = false;
+  private simTimer?: ReturnType<typeof setInterval>;
+  private simState?: WorkflowRunState;
+  private simTick = 0;
+
+  public readonly presetOptions = WORKFLOW_PRESETS.map(p => ({ label: p.name, value: p.id }));
+  public readonly addNodeOptions: { label: string; value: WorkflowNodeKind }[] = [
+    { label: 'ИИ-Агент', value: WorkflowNodeKind.Agent },
+    { label: 'Проверка (Check)', value: WorkflowNodeKind.Check },
+    { label: 'Условие (IF)', value: WorkflowNodeKind.Condition },
+    { label: 'Системное действие', value: WorkflowNodeKind.Action },
+    { label: 'Ручной этап', value: WorkflowNodeKind.Human },
+    { label: 'Параллель', value: WorkflowNodeKind.Parallel },
+    { label: 'Слияние (Join)', value: WorkflowNodeKind.Join },
+  ];
+
+  public ngOnDestroy(): void {
+    this.stopSimulation();
+  }
+
+  public get graph(): WorkflowGraph {
+    return WorkflowEngine.resolveGraph(this.settings);
+  }
+
+  public get activeRunState(): WorkflowRunState | undefined {
+    return this.simulating ? this.simState : this.run?.workflowState;
+  }
+
+  public get issues(): WorkflowValidationIssue[] {
+    return WorkflowGraphValidator.validate(this.graph, this.settings);
+  }
+
+  public get canvasNodes(): CanvasNodeView[] {
+    const graph = this.graph;
+    const state = this.activeRunState;
+    const issues = this.issues;
+    const passedNodes = new Set(
+      (state?.trace ?? []).filter(t => t.status === WorkflowNodeStatus.Passed).map(t => t.nodeId),
+    );
+
+    return graph.nodes.map((node, index) => {
+      const nodeIssues = issues.filter(i => i.nodeId === node.id);
+      const isActive = state?.activeNodeId === node.id;
+      const status: WorkflowNodeStatus = isActive
+        ? (state?.nodeStatus ?? WorkflowNodeStatus.Pulsing)
+        : passedNodes.has(node.id)
+          ? WorkflowNodeStatus.Passed
+          : WorkflowNodeStatus.Idle;
+      const progressPercent = isActive
+        ? Math.max(0, Math.min(100, state?.nodeProgressPercent ?? 0))
+        : status === WorkflowNodeStatus.Passed
+          ? 100
+          : 0;
+
+      return {
+        id: node.id,
+        kind: node.kind,
+        label: node.label,
+        subtitle: this.subtitleFor(node),
+        badge: this.badgeFor(node),
+        position: node.position ?? { x: 80 + index * 250, y: 140 },
+        status,
+        progressPercent,
+        isEntry: graph.entryNodeId === node.id,
+        hasError: nodeIssues.length > 0,
+        errorMessages: nodeIssues.map(i => i.message),
+        node,
+        schematic: this.schematicFor(node),
+      };
+    });
+  }
+
+  public get canvasEdges(): CanvasEdgeView[] {
+    const graph = this.graph;
+    const state = this.activeRunState;
+    const issues = this.issues;
+    const passedEdges = new Set((state?.trace ?? []).map(t => t.edgeId).filter((id): id is string => !!id));
+
+    return graph.edges.map(edge => {
+      const isRetry = edge.on === WorkflowEdgeTrigger.ChangesRequested || edge.on === WorkflowEdgeTrigger.CheckFailed;
+      const isActive = state?.activeEdgeId === edge.id
+        || (!!state?.activeNodeId && edge.to === state.activeNodeId && (state.nodeStatus === WorkflowNodeStatus.Pulsing || state.nodeStatus === WorkflowNodeStatus.Retrying) && !state.activeEdgeId);
+      const traversals = state?.edgeTraversals?.[edge.id] ?? 0;
+
+      return {
+        id: edge.id,
+        from: edge.from,
+        to: edge.to,
+        label: edge.label || edge.on,
+        trigger: edge.on,
+        isActive,
+        isPassed: passedEdges.has(edge.id) || traversals > 0,
+        isRetry,
+        hasError: issues.some(i => i.edgeId === edge.id),
+        traversals,
+        maxTraversals: edge.maxTraversals,
+        impulsePercent: isActive ? (state?.nodeProgressPercent ?? 0) : 0,
+        edge,
+      };
+    });
+  }
+
+  public onGraphChange(next: WorkflowGraph): void {
+    if (!this.editable) return;
+    this.settings.workflowGraph = next;
+  }
+
+  public onNodeMoved(event: CanvasNodeMoveEvent): void {
+    if (!this.editable) return;
+    const graph = this.ensureExplicitGraph();
+    this.settings.workflowGraph = {
+      ...graph,
+      nodes: graph.nodes.map(n => n.id === event.nodeId ? { ...n, position: event.position } : n),
+    };
+  }
+
+  public onEdgeCreated(event: CanvasEdgeCreateEvent): void {
+    if (!this.editable) return;
+    const graph = this.ensureExplicitGraph();
+    const id = `edge-${Date.now().toString(36)}-${Math.floor(Math.random() * 1000)}`;
+    const newEdge: WorkflowEdge = {
+      id,
+      from: event.fromNodeId,
+      to: event.toNodeId,
+      on: WorkflowEdgeTrigger.Pass,
+      label: 'Далее',
+    };
+    this.settings.workflowGraph = { ...graph, edges: [...graph.edges, newEdge] };
+    this.selectedNodeId = null;
+    this.selectedEdgeId = id;
+  }
+
+  public onSelectionChange(event: CanvasSelectionEvent): void {
+    this.selectedNodeId = event.nodeId;
+    this.selectedEdgeId = event.edgeId;
+  }
+
+  public applyPreset(): void {
+    if (!this.editable || !this.presetChoice) return;
+    const preset = WORKFLOW_PRESETS.find(p => p.id === this.presetChoice);
+    if (!preset) return;
+    this.settings.workflowGraph = preset.build(this.settings);
+    this.selectedNodeId = this.settings.workflowGraph.entryNodeId;
+    this.selectedEdgeId = null;
+  }
+
+  public addNode(): void {
+    if (!this.editable) return;
+    const graph = this.ensureExplicitGraph();
+    const id = `${this.addKindChoice}-${Date.now().toString(36).slice(-4)}`;
+    const maxX = graph.nodes.reduce((acc, n) => Math.max(acc, n.position?.x ?? 80), 80);
+    const pos = { x: maxX + 240, y: 140 };
+    const created = this.createDefaultNode(id, this.addKindChoice, pos);
+    this.settings.workflowGraph = { ...graph, nodes: [...graph.nodes, created] };
+    this.selectedNodeId = id;
+    this.selectedEdgeId = null;
+  }
+
+  public deleteNode(nodeId: string): void {
+    if (!this.editable) return;
+    const graph = this.ensureExplicitGraph();
+    if (graph.entryNodeId === nodeId) return;
+    this.settings.workflowGraph = {
+      ...graph,
+      nodes: graph.nodes.filter(n => n.id !== nodeId),
+      edges: graph.edges.filter(e => e.from !== nodeId && e.to !== nodeId),
+    };
+    if (this.selectedNodeId === nodeId) this.selectedNodeId = null;
+  }
+
+  public deleteEdge(edgeId: string): void {
+    if (!this.editable) return;
+    const graph = this.ensureExplicitGraph();
+    this.settings.workflowGraph = {
+      ...graph,
+      edges: graph.edges.filter(e => e.id !== edgeId),
+    };
+    if (this.selectedEdgeId === edgeId) this.selectedEdgeId = null;
+  }
+
+  public setEntry(nodeId: string): void {
+    if (!this.editable) return;
+    const graph = this.ensureExplicitGraph();
+    this.settings.workflowGraph = { ...graph, entryNodeId: nodeId };
+  }
+
+  public toggleSimulation(): void {
+    if (this.simulating) {
+      this.stopSimulation();
+      return;
+    }
+    const graph = this.graph;
+    this.simulating = true;
+    this.simTick = 0;
+    this.simState = {
+      ...WorkflowEngine.initialState(graph, new Date().toISOString()),
+      nodeStatus: WorkflowNodeStatus.Pulsing,
+      nodeProgressPercent: 18,
+    };
+
+    const progressSteps = [22, 46, 72, 92, 100];
+    this.simTimer = setInterval(() => {
+      if (!this.simState) return;
+      const g = this.graph;
+      const stepIdx = this.simTick % progressSteps.length;
+      const pct = progressSteps[stepIdx];
+      this.simTick++;
+
+      if (pct < 100) {
+        this.simState = { ...this.simState, nodeStatus: WorkflowNodeStatus.Pulsing, nodeProgressPercent: pct };
+        return;
+      }
+
+      const next = WorkflowEngine.step(g, this.simState, {
+        trigger: WorkflowEdgeTrigger.Pass,
+        now: new Date().toISOString(),
+        conditionContext: { hasPlan: true, complexity: 'normal', taskType: 'feature' },
+      });
+
+      if (!next.state.activeNodeId || next.outcome === 'completed' || next.outcome === 'waiting_human') {
+        this.simState = {
+          ...WorkflowEngine.initialState(g, new Date().toISOString()),
+          nodeStatus: WorkflowNodeStatus.Pulsing,
+          nodeProgressPercent: 15,
+        };
+      } else {
+        this.simState = { ...next.state, nodeStatus: WorkflowNodeStatus.Pulsing, nodeProgressPercent: 20 };
+      }
+    }, 650);
+  }
+
+  private stopSimulation(): void {
+    this.simulating = false;
+    this.simState = undefined;
+    if (this.simTimer) {
+      clearInterval(this.simTimer);
+      this.simTimer = undefined;
+    }
+  }
+
+  private ensureExplicitGraph(): WorkflowGraph {
+    if (!this.settings.workflowGraph) {
+      this.settings.workflowGraph = structuredClone(this.graph);
+    }
+    return this.settings.workflowGraph;
+  }
+
+  private createDefaultNode(id: string, kind: WorkflowNodeKind, position: { x: number; y: number }): WorkflowNode {
+    switch (kind) {
+      case WorkflowNodeKind.Agent: {
+        const profile = this.settings.agents[0];
+        const role = profile?.role ?? AgentRole.Developer;
+        return {
+          id,
+          kind,
+          label: profile?.name || 'Новый агент',
+          profileId: profile?.id ?? 'developer',
+          role,
+          accessMode: WRITABLE_AGENT_ROLES.includes(role) ? 'write' : 'read-only',
+          position,
+        };
+      }
+      case WorkflowNodeKind.Check:
+        return { id, kind, label: 'Проверки', requireCleanTree: true, position };
+      case WorkflowNodeKind.Condition:
+        return {
+          id,
+          kind,
+          label: 'Условие?',
+          condition: { field: WorkflowConditionField.HasPlan, op: WorkflowConditionOp.Truthy },
+          position,
+        };
+      case WorkflowNodeKind.Action:
+        return { id, kind, label: 'Действие', action: WorkflowActionKind.Commit, position };
+      case WorkflowNodeKind.Human:
+        return { id, kind, label: 'Ручная приёмка', humanKind: WorkflowHumanKind.Review, position };
+      case WorkflowNodeKind.Parallel:
+        return { id, kind, label: 'Параллельно', branchNodeIds: [], position };
+      case WorkflowNodeKind.Join:
+        return { id, kind, label: 'Слияние', mode: 'all', position };
+    }
+  }
+
+  private subtitleFor(node: WorkflowNode): string {
+    switch (node.kind) {
+      case WorkflowNodeKind.Agent: {
+        const profile = this.settings.agents.find(a => a.id === node.profileId);
+        return profile ? `${profile.runner} · ${profile.model || 'модель?'}` : node.role;
+      }
+      case WorkflowNodeKind.Check:
+        return `${(node.commands ?? this.settings.checks).length} команд(ы)`;
+      case WorkflowNodeKind.Condition:
+        return `${node.condition.field} ${node.condition.op}`;
+      case WorkflowNodeKind.Action:
+        return node.action;
+      case WorkflowNodeKind.Human:
+        return node.humanKind;
+      case WorkflowNodeKind.Parallel:
+        return `${node.branchNodeIds.length} веток`;
+      case WorkflowNodeKind.Join:
+        return `режим: ${node.mode}`;
+    }
+  }
+
+  private badgeFor(node: WorkflowNode): string {
+    if (node.kind === WorkflowNodeKind.Agent) return node.accessMode === 'write' ? 'WRITE' : 'READ';
+    if (node.kind === WorkflowNodeKind.Condition) return 'IF';
+    if (node.kind === WorkflowNodeKind.Check) return 'CHK';
+    if (node.kind === WorkflowNodeKind.Human) return 'USER';
+    if (node.kind === WorkflowNodeKind.Action) return 'ACT';
+    return node.kind.toUpperCase();
+  }
+
+  private schematicFor(node: WorkflowNode): CanvasNodeView['schematic'] {
+    switch (node.kind) {
+      case WorkflowNodeKind.Condition:
+        return {
+          conditionExpr: `${node.condition.field} ${node.condition.op}${node.condition.value !== undefined ? ' ' + String(node.condition.value) : ''}`,
+          detailLines: ['Ветка «Да» (true) и «Нет» (false)', 'Вычисляется мгновенно без вызова LLM'],
+        };
+      case WorkflowNodeKind.Agent: {
+        const profile = this.settings.agents.find(a => a.id === node.profileId);
+        return {
+          accessMode: node.accessMode,
+          detailLines: [
+            `Роль: ${node.role}`,
+            `Модель: ${profile?.model || 'не выбрана'}`,
+            node.accessMode === 'write' ? 'Может менять код в worktree' : 'Только чтение и анализ',
+          ],
+        };
+      }
+      case WorkflowNodeKind.Check: {
+        const cmds = (node.commands ?? this.settings.checks).map(c => `${c.command} ${c.args.join(' ')}`);
+        return {
+          commands: cmds,
+          detailLines: cmds.length ? cmds.slice(0, 3) : ['Использует проверки проекта'],
+        };
+      }
+      case WorkflowNodeKind.Human:
+        return { detailLines: ['Ожидание решения пользователя', 'Контрольная точка безопасности'] };
+      case WorkflowNodeKind.Action:
+        return { detailLines: [`Системная операция: ${node.action}`, 'Выполняется воркером детерминированно'] };
+      case WorkflowNodeKind.Parallel:
+        return { detailLines: [`Запуск веток: ${node.branchNodeIds.join(', ') || 'не выбраны'}`] };
+      case WorkflowNodeKind.Join:
+        return { detailLines: [`Синхронизация веток (${node.mode})`] };
+    }
+  }
+}

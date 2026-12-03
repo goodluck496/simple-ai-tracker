@@ -6,7 +6,9 @@ import { ButtonModule } from 'primeng/button';
 import { InputNumberModule } from 'primeng/inputnumber';
 import { PanelModule } from 'primeng/panel';
 import { SelectModule } from 'primeng/select';
+import { SelectButtonModule } from 'primeng/selectbutton';
 import { StepperModule } from 'primeng/stepper';
+import { WorkflowEditorComponent } from '../../shared/workflow-editor/workflow-editor.component';
 import { AgentRole, WRITABLE_AGENT_ROLES,
   type AgentProfile, type AgentRun, type AutomationSettings, type PipelineRoute } from '../../../../../shared/automation/contracts';
 import { PipelinePolicy } from '../../../../../shared/automation/pipeline-policy';
@@ -16,7 +18,7 @@ import { agentProfileName, DEFAULT_ROLE_INSTRUCTIONS } from '../../../../../shar
 @Component({
   selector: 'sat-pipeline-flow',
   standalone: true,
-  imports: [TaskRoutingComponent, FormsModule, ButtonModule, InputNumberModule, PanelModule, SelectModule, StepperModule, CdkDrag, CdkDragHandle, CdkDragPreview, CdkDropList],
+  imports: [TaskRoutingComponent, WorkflowEditorComponent, FormsModule, ButtonModule, InputNumberModule, PanelModule, SelectModule, SelectButtonModule, StepperModule, CdkDrag, CdkDragHandle, CdkDragPreview, CdkDropList],
   templateUrl: './pipeline-flow.component.html',
   styleUrl: './pipeline-flow.component.scss',
 })
@@ -32,6 +34,11 @@ export class PipelineFlowComponent {
   @Output() public readonly excludeAgent = new EventEmitter<string>();
 
   public selected = -1;
+  public viewMode: 'graph' | 'list' = 'graph';
+  public readonly viewModeOptions = [
+    { label: 'Граф процесса (SVG)', value: 'graph' },
+    { label: 'Список этапов', value: 'list' },
+  ];
   public adding = false;
   public stageChoice = '';
   public moveError = '';

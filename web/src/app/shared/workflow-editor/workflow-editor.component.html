@@ -1,0 +1,61 @@
+<div class="workflow-editor">
+  <div class="editor-toolbar">
+    @if (editable) {
+      <div class="toolbar-group">
+        <p-select [options]="presetOptions" optionLabel="label" optionValue="value"
+          [(ngModel)]="presetChoice" placeholder="Выбрать пресет графа" appendTo="body" />
+        <button pButton type="button" size="small" severity="secondary" label="Применить пресет"
+          [disabled]="!presetChoice" (click)="applyPreset()"></button>
+      </div>
+
+      <div class="toolbar-group">
+        <p-select [options]="addNodeOptions" optionLabel="label" optionValue="value"
+          [(ngModel)]="addKindChoice" appendTo="body" />
+        <button pButton type="button" size="small" icon="pi pi-plus" label="Добавить блок"
+          (click)="addNode()"></button>
+      </div>
+    }
+
+    <div class="toolbar-group toolbar-right">
+      <button pButton type="button" size="small"
+        [severity]="simulating ? 'warn' : 'info'"
+        [icon]="simulating ? 'pi pi-stop' : 'pi pi-bolt'"
+        [label]="simulating ? 'Стоп симуляции' : 'Симуляция импульса'"
+        (click)="toggleSimulation()"></button>
+    </div>
+  </div>
+
+  @if (issues.length) {
+    <div class="guardrails-banner" role="alert">
+      <strong>Нарушения правил графа ({{ issues.length }}):</strong>
+      <ul>
+        @for (issue of issues; track $index) {
+          <li>{{ issue.message }}</li>
+        }
+      </ul>
+    </div>
+  }
+
+  <div class="editor-workspace">
+    <sat-foblex-workflow-canvas
+      [nodes]="canvasNodes"
+      [edges]="canvasEdges"
+      [editable]="editable"
+      [selectedNodeId]="selectedNodeId"
+      [selectedEdgeId]="selectedEdgeId"
+      (nodeMoved)="onNodeMoved($event)"
+      (edgeCreated)="onEdgeCreated($event)"
+      (selectionChange)="onSelectionChange($event)" />
+
+    <sat-workflow-inspector
+      [graph]="graph"
+      [settings]="settings"
+      [editable]="editable"
+      [selectedNodeId]="selectedNodeId"
+      [selectedEdgeId]="selectedEdgeId"
+      (graphChange)="onGraphChange($event)"
+      (deleteNode)="deleteNode($event)"
+      (deleteEdge)="deleteEdge($event)"
+      (setEntry)="setEntry($event)" />
+  </div>
+</div>

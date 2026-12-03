@@ -7,6 +7,13 @@
   </p-panel>
 }
 <sat-task-routing [settings]="settings" [run]="run" [editable]="editable" [browserEditable]="browserEditable" />
+<div class="flow-mode-bar" style="margin: 10px 0 12px;">
+  <p-selectbutton [options]="viewModeOptions" optionLabel="label" optionValue="value"
+    [(ngModel)]="viewMode" [allowEmpty]="false" ariaLabel="Режим отображения маршрута" />
+</div>
+@if (viewMode === 'graph') {
+  <sat-workflow-editor [settings]="settings" [run]="run" [editable]="editable" />
+} @else {
 @if (editable) {
   <div class="stage-tools">
     <button pButton type="button" size="small" icon="pi pi-plus" label="Добавить этап"
@@ -177,4 +184,5 @@
   @if (editable && settings.pipelineRoutes?.length) {
     <p class="flow-note">Маршрут со своими переходами выполняется для одной задачи. Аналитик предложит подзадачи в плане, если они нужны.</p>
   }
+}
 }

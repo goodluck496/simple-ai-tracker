@@ -1,0 +1,115 @@
+<div class="cartoon-stage" [class.readonly]="!editable">
+  <div class="canvas-controls">
+    <button pButton type="button" size="small" severity="secondary" [rounded]="true" icon="pi pi-expand"
+      title="Вписать граф в экран" (click)="fitToScreen()"></button>
+    <button pButton type="button" size="small" severity="secondary" [rounded]="true" icon="pi pi-refresh"
+      title="Сбросить масштаб" (click)="resetZoom()"></button>
+  </div>
+
+  <f-flow fDraggable (fLoaded)="onLoaded()" (fCreateConnection)="onCreateConnection($event)"
+    (fSelectionChange)="onSelectionChange($event)">
+    <f-background>
+      <f-circle-pattern />
+    </f-background>
+
+    <f-canvas fZoom>
+      @if (editable) {
+        <f-connection-for-create fType="bezier" fBehavior="fixed" />
+      }
+
+      @for (edge of edges; track edge.id) {
+        <f-connection
+          class="cartoon-pipe"
+          [class.pipe-active]="edge.isActive"
+          [class.pipe-passed]="edge.isPassed"
+          [class.pipe-retry]="edge.isRetry"
+          [class.pipe-error]="edge.hasError"
+          [class.pipe-selected]="selectedEdgeId === edge.id"
+          [fConnectionId]="edge.id"
+          [fOutputId]="'out:' + edge.from"
+          [fInputId]="'in:' + edge.to"
+          fType="bezier"
+          fBehavior="fixed">
+
+          <div fConnectionContent [position]="0.5" class="pipe-badge-wrap" (click)="selectEdge(edge.id, $event)">
+            <span class="pipe-badge" [class.active]="edge.isActive" [class.retry]="edge.isRetry" [class.error]="edge.hasError">
+              @if (edge.isActive) {
+                <span class="impulse-dot" aria-hidden="true"></span>
+              }
+              <span>{{ edge.label }}</span>
+              @if (edge.maxTraversals !== undefined) {
+                <small class="pipe-count">{{ edge.traversals }}/{{ edge.maxTraversals }}</small>
+              }
+              @if (edge.isActive && edge.impulsePercent > 0) {
+                <small class="pipe-percent">{{ edge.impulsePercent }}%</small>
+              }
+            </span>
+          </div>
+        </f-connection>
+      }
+
+      @for (node of nodes; track node.id) {
+        <div
+          class="cartoon-node"
+          [attr.data-kind]="node.kind"
+          [attr.data-status]="node.status"
+          [class.selected]="selectedNodeId === node.id"
+          [class.has-error]="node.hasError"
+          [class.is-entry]="node.isEntry"
+          fNode
+          [fNodeId]="node.id"
+          [fNodePosition]="node.position"
+          [fNodeDraggingDisabled]="!editable"
+          (fNodePositionChange)="onNodePositionChange(node.id, $event)"
+          (mouseenter)="hoveredNodeId = node.id"
+          (mouseleave)="hoveredNodeId === node.id && (hoveredNodeId = null)"
+          (click)="selectNode(node.id, $event)">
+
+          <div class="port port-in" fNodeInput [fInputId]="'in:' + node.id" fInputConnectableSide="left"
+            title="Входной канал"></div>
+          <div class="port port-out" fNodeOutput [fOutputId]="'out:' + node.id" fOutputConnectableSide="right"
+            [fOutputMultiple]="true" title="Выходной канал (потяните для создания связи)"></div>
+
+          <div class="node-header" fDragHandle>
+            <span class="node-icon"><i [class]="iconForKind(node.kind)"></i></span>
+            <div class="node-titles">
+              <strong class="node-label">{{ node.label }}</strong>
+              <span class="node-subtitle">{{ node.subtitle }}</span>
+            </div>
+            <span class="node-badge">{{ node.badge }}</span>
+          </div>
+
+          <!-- Nerve-impulse progress tube inside the node -->
+          <div class="impulse-tube" [class.pulsing]="node.status === 'pulsing' || node.status === 'retrying'">
+            <div class="impulse-fill" [style.width.%]="node.progressPercent"></div>
+            @if (node.status === 'pulsing' || node.status === 'retrying') {
+              <span class="impulse-spark" aria-hidden="true"></span>
+            }
+          </div>
+
+          <div class="node-footer">
+            <span class="status-chip" [attr.data-status]="node.status">
+              @switch (node.status) {
+                @case ('pulsing') { ⚡ Работает · {{ node.progressPercent }}% }
+                @case ('retrying') { ↺ Доработка · {{ node.progressPercent }}% }
+                @case ('passed') { ✓ Пройдено }
+                @case ('waiting_human') { ✋ Ждёт человека }
+                @case ('failed') { ✕ Сбой }
+                @default { Готов }
+              }
+            </span>
+            @if (node.hasError) {
+              <span class="error-dot" title="{{ node.errorMessages[0] }}">!</span>
+            }
+          </div>
+
+          @if (hoveredNodeId === node.id) {
+            <div class="hover-schematic">
+              <sat-workflow-node-schematic [nodeView]="node" />
+            </div>
+          }
+        </div>
+      }
+    </f-canvas>
+  </f-flow>
+</div>
