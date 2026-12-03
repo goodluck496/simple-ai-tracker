@@ -9,6 +9,7 @@
             @case ('diagnosis') { Анализ сбоя }
             @case ('commit-diff') { Изменения последнего коммита }
             @case ('branch-diff') { Изменения ветки задачи }
+            @case ('workflow-graph') { Живой граф процесса и микро-графы }
           }
         </h3>
       </header>
@@ -72,6 +73,12 @@
           } @else if (item) {
             <p>Для этого запуска нет сохранённого анализа.</p>
             <p-button label="Проанализировать сбой" size="small" severity="secondary" [disabled]="busy()" (onClick)="diagnose(item)" />
+          }
+        } @else if (panel === 'workflow-graph') {
+          @if (detail()?.run; as run) {
+            <sat-workflow-editor [settings]="run.settings" [run]="run" [editable]="false" />
+          } @else {
+            <p role="status">Загрузка графа запуска…</p>
           }
         } @else {
           @if (runDiff(); as diff) {
@@ -315,6 +322,9 @@
                     (click)="action(item, runAction.Resume, true)">Продолжить с проверками из настроек проекта</button>
                 }
                 @if (detail()?.run; as run) {
+                  @if (run.id === item.id) {
+                    <button pButton severity="secondary" size="small" icon="pi pi-sitemap" (click)="openRunPage(run.id, 'workflow-graph')">Граф процесса</button>
+                  }
                   @if (run.id === item.id && run.commitSha) {
                     <button pButton severity="secondary" size="small" (click)="openRunPage(run.id, 'commit-diff')">Diff последнего коммита</button>
                     @if (run.checkout?.baseSha) {

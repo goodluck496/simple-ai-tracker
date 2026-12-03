@@ -41,16 +41,17 @@ import { TabsModule } from 'primeng/tabs';
 import { BadgeModule } from 'primeng/badge';
 import { RunsHeaderService, type LaneFilterItem } from '../../services/runs-header.service';
 import { PipelineFlowComponent } from '../automation-panel/pipeline-flow.component';
+import { WorkflowEditorComponent } from '../../shared/workflow-editor/workflow-editor.component';
 import { AutomationMetricsComponent } from './automation-metrics.component';
 import { GitDiffViewerComponent } from '../git-diff-viewer/git-diff-viewer.component';
 import type { CheckEvidence, ImprovementOccurrence, ImprovementPeriod } from '../../../../../shared/automation/improvement-metrics';
 import { publicUrl } from '../../services/public-url';
 
 type RunsView = 'queue' | 'history' | 'metrics';
-type RunPage = 'diagnosis' | 'commit-diff' | 'branch-diff';
+type RunPage = 'diagnosis' | 'commit-diff' | 'branch-diff' | 'workflow-graph';
 const HISTORY_LANES = ['attention', 'finished', 'running', 'queued'] as const;
 
-@Component({ selector: 'sat-automation-queue', standalone: true, imports: [RunProfileEditorComponent, DatePipe, DecimalPipe, RunConsoleComponent, RunActivityComponent, TableModule, ButtonModule, FormsModule, CheckboxModule, SelectModule, PanelModule, PopoverModule, MessageModule, InputTextModule, InputNumberModule, PipelineFlowComponent, AutomationMetricsComponent, TaskDialogComponent, GitDiffViewerComponent, TabsModule, BadgeModule],
+@Component({ selector: 'sat-automation-queue', standalone: true, imports: [RunProfileEditorComponent, DatePipe, DecimalPipe, RunConsoleComponent, RunActivityComponent, TableModule, ButtonModule, FormsModule, CheckboxModule, SelectModule, PanelModule, PopoverModule, MessageModule, InputTextModule, InputNumberModule, PipelineFlowComponent, WorkflowEditorComponent, AutomationMetricsComponent, TaskDialogComponent, GitDiffViewerComponent, TabsModule, BadgeModule],
   changeDetection: ChangeDetectionStrategy.OnPush, templateUrl: './automation-queue.component.html', styleUrl: './automation-queue.component.scss' })
 export class AutomationQueueComponent implements OnInit {
   private readonly element = inject<ElementRef<HTMLElement>>(ElementRef);
@@ -390,7 +391,7 @@ export class AutomationQueueComponent implements OnInit {
     const event = Number(queryParamMap.get('eventId'));
     const eventId = run && Number.isSafeInteger(event) && event > 0 ? event : null;
     const page = queryParamMap.get('panel');
-    const runPage = run && (page === 'diagnosis' || page === 'commit-diff' || page === 'branch-diff') ? page : null;
+    const runPage = run && (page === 'diagnosis' || page === 'commit-diff' || page === 'branch-diff' || page === 'workflow-graph') ? page : null;
     const viewChanged = this.view() !== view || this.historyTask() !== task;
     if (viewChanged || this.routedRun !== run) {
       if (run !== this.selectedId()) this.budgetEditing.set(false);
