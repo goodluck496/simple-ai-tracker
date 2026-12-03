@@ -17,6 +17,8 @@ import type {
   CanvasSelectionEvent,
 } from './workflow-canvas.model';
 import { WorkflowNodeSchematicComponent } from './workflow-node-schematic.component';
+import { WorkflowNodeEmblemComponent } from './workflow-node-emblem.component';
+import type { AgentRole } from '../../../../../shared/automation/contracts';
 
 /**
  * Isolated @foblex/flow canvas adapter.
@@ -26,7 +28,7 @@ import { WorkflowNodeSchematicComponent } from './workflow-node-schematic.compon
 @Component({
   selector: 'sat-foblex-workflow-canvas',
   standalone: true,
-  imports: [FFlowModule, ButtonModule, WorkflowNodeSchematicComponent],
+  imports: [FFlowModule, ButtonModule, WorkflowNodeSchematicComponent, WorkflowNodeEmblemComponent],
   templateUrl: './foblex-workflow-canvas.component.html',
   styleUrl: './foblex-workflow-canvas.component.scss',
 })
@@ -124,6 +126,10 @@ export class FoblexWorkflowCanvasComponent implements OnChanges {
 
   public get zoomPercent(): number {
     return Math.round(this.currentScale * 100);
+  }
+
+  public roleOf(nodeView: CanvasNodeView): AgentRole | undefined {
+    return nodeView.node.kind === 'agent' ? nodeView.node.role : undefined;
   }
 
   public iconForKind(kind: CanvasNodeView['kind']): string {

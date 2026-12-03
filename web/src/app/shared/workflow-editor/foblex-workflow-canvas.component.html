@@ -64,6 +64,7 @@
         <div
           class="cartoon-node"
           [attr.data-kind]="node.kind"
+          [attr.data-role]="roleOf(node) ?? ''"
           [attr.data-status]="node.status"
           [class.selected]="selectedNodeId === node.id"
           [class.has-error]="node.hasError"
@@ -85,7 +86,8 @@
             [fOutputMultiple]="true" title="Выходной канал (потяните к другому блоку)"></div>
 
           <div class="node-header">
-            <span class="node-icon"><i [class]="iconForKind(node.kind)"></i></span>
+            <sat-workflow-node-emblem [kind]="node.kind" [role]="roleOf(node)"
+              [active]="node.status === 'pulsing' || node.status === 'retrying'" />
             <div class="node-titles">
               <strong class="node-label">{{ node.label }}</strong>
               <span class="node-subtitle">{{ node.subtitle }}</span>

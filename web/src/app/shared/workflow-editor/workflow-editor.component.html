@@ -26,7 +26,22 @@
     @if (editable) {
       <div class="toolbar-group">
         <p-select [options]="addNodeOptions" optionLabel="label" optionValue="value"
-          [(ngModel)]="addKindChoice" appendTo="body" />
+          [(ngModel)]="addKindChoice" appendTo="body">
+          <ng-template #selectedItem let-selected>
+            @if (selected) {
+              <span class="kind-option">
+                <span class="kind-dot" [style.background]="selected.color"><i [class]="selected.icon"></i></span>
+                <span>{{ selected.label }}</span>
+              </span>
+            }
+          </ng-template>
+          <ng-template #item let-opt>
+            <span class="kind-option">
+              <span class="kind-dot" [style.background]="opt.color"><i [class]="opt.icon"></i></span>
+              <span>{{ opt.label }}</span>
+            </span>
+          </ng-template>
+        </p-select>
         <button pButton type="button" size="small" icon="pi pi-plus" label="Добавить блок"
           (click)="addNode()"></button>
         <button pButton type="button" size="small" severity="secondary" [outlined]="true"

@@ -73,14 +73,14 @@ export class WorkflowEditorComponent implements OnInit, OnChanges, OnDestroy {
   private simTick = 0;
 
   public readonly presetOptions = WORKFLOW_PRESETS.map(p => ({ label: p.name, value: p.id }));
-  public readonly addNodeOptions: { label: string; value: WorkflowNodeKind }[] = [
-    { label: 'ИИ-Агент', value: WorkflowNodeKind.Agent },
-    { label: 'Проверка (Check)', value: WorkflowNodeKind.Check },
-    { label: 'Условие (IF)', value: WorkflowNodeKind.Condition },
-    { label: 'Системное действие', value: WorkflowNodeKind.Action },
-    { label: 'Ручной этап', value: WorkflowNodeKind.Human },
-    { label: 'Параллель', value: WorkflowNodeKind.Parallel },
-    { label: 'Слияние (Join)', value: WorkflowNodeKind.Join },
+  public readonly addNodeOptions: { label: string; value: WorkflowNodeKind; icon: string; color: string }[] = [
+    { label: 'ИИ-Агент', value: WorkflowNodeKind.Agent, icon: 'pi pi-microchip-ai', color: '#8b5cf6' },
+    { label: 'Проверка (Check)', value: WorkflowNodeKind.Check, icon: 'pi pi-cog', color: '#22c55e' },
+    { label: 'Условие (IF)', value: WorkflowNodeKind.Condition, icon: 'pi pi-directions', color: '#eab308' },
+    { label: 'Системное действие', value: WorkflowNodeKind.Action, icon: 'pi pi-bolt', color: '#06b6d4' },
+    { label: 'Ручной этап', value: WorkflowNodeKind.Human, icon: 'pi pi-user', color: '#f43f5e' },
+    { label: 'Параллель', value: WorkflowNodeKind.Parallel, icon: 'pi pi-sitemap', color: '#6366f1' },
+    { label: 'Слияние (Join)', value: WorkflowNodeKind.Join, icon: 'pi pi-sliders-h', color: '#6366f1' },
   ];
 
   public ngOnInit(): void {
