@@ -26,6 +26,7 @@ import { MCP_CATALOG } from '../../../../../shared/automation/mcp-catalog';
 import { PipelinePolicy } from '../../../../../shared/automation/pipeline-policy';
 import { AUTOMATION_TABS, AutomationTab } from './automation-panel.types';
 import { PipelineFlowComponent } from './pipeline-flow.component';
+import { AutonomySettingsComponent } from './autonomy-settings.component';
 import { SkillLibraryComponent } from './skill-library.component';
 import { ProjectMcpComponent } from './project-mcp.component';
 import type { SkillSummary } from '../../../../../shared/automation/skills';
@@ -49,7 +50,7 @@ import { TaskAutomationReadiness, TASK_STATUS_TITLES, TASK_SELECTION_LIMIT, type
 import { ModelCatalogKey, type ModelOption } from '../../../../../shared/automation/model-catalog';
 
 @Component({ selector: 'sat-automation-panel', standalone: true,
-  imports: [NgTemplateOutlet, TreeModule, FormsModule, ReactiveFormsModule, SelectModule, ButtonModule, CheckboxModule, InputTextModule, TabsModule, AccordionModule, DialogModule, MultiSelectModule, TooltipModule, PanelModule, TextareaModule, MessageModule, ToggleSwitchModule, PipelineFlowComponent, SkillLibraryComponent, ProjectMcpComponent, CdkScrollable],
+  imports: [NgTemplateOutlet, TreeModule, FormsModule, ReactiveFormsModule, SelectModule, ButtonModule, CheckboxModule, InputTextModule, TabsModule, AccordionModule, DialogModule, MultiSelectModule, TooltipModule, PanelModule, TextareaModule, MessageModule, ToggleSwitchModule, PipelineFlowComponent, AutonomySettingsComponent, SkillLibraryComponent, ProjectMcpComponent, CdkScrollable],
   templateUrl: './automation-panel.component.html', styleUrl: './automation-panel.component.scss' })
 export class AutomationPanelComponent implements OnInit {
   public readonly mcpCatalog = MCP_CATALOG;

@@ -10,7 +10,7 @@ import { PanelModule } from 'primeng/panel';
 import { SkeletonModule } from 'primeng/skeleton';
 import { TableModule } from 'primeng/table';
 import { catchError, combineLatest, map, of, startWith, switchMap } from 'rxjs';
-import type { ImprovementMetrics, ImprovementOccurrence, ImprovementPeriod } from '../../../../../shared/automation/improvement-metrics';
+import type { ImprovementMetrics, ImprovementOccurrence, ImprovementPeriod, ImprovementProposal } from '../../../../../shared/automation/improvement-metrics';
 import { WorkspaceService } from '../../services/workspace.service';
 
 type MetricsState = { loading: boolean; data: ImprovementMetrics | null; error: string };
@@ -63,6 +63,32 @@ export class AutomationMetricsComponent {
   }
 
   public retry(): void { this.refresh.update(value => value + 1); }
+  public proposalStatus = signal('');
+  public proposalBusy = signal('');
+
+  public applyProposal(proposal: ImprovementProposal, enqueueMeta: boolean): void {
+    this.proposalBusy.set(proposal.causeKey);
+    this.proposalStatus.set('');
+    this.http.post<{ taskId: string; run?: { id: string } }>('/api/automation/improvements/apply', {
+      ...proposal,
+      enqueueMeta,
+    }).subscribe({
+      next: result => {
+        this.proposalBusy.set('');
+        this.proposalStatus.set(
+          result.run
+            ? `Создана/обновлена задача ${result.taskId} и запущен мета-граф (${result.run.id.slice(0, 8)}).`
+            : `Задача улучшения ${result.taskId} готова в бэклоге.`,
+        );
+        this.retry();
+      },
+      error: () => {
+        this.proposalBusy.set('');
+        this.proposalStatus.set('Не удалось применить предложение. Проверьте настройки команды.');
+      },
+    });
+  }
+
   public reviewLabel(value: ImprovementOccurrence['reviewState']): string {
     return value === 'repeated_after_done' ? 'Повтор после исправления' : 'Повторный случай';
   }

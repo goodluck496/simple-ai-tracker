@@ -115,11 +115,24 @@
     @if (data.proposals?.length) {
       <section class="metrics-section" style="margin-top: 16px;">
         <h3>Предложения самоулучшения</h3>
-        <ul>
+        @if (proposalStatus()) {
+          <p-message severity="info">{{ proposalStatus() }}</p-message>
+        }
+        <ul style="display: grid; gap: 10px; padding-left: 18px;">
           @for (prop of data.proposals; track prop.causeKey) {
             <li>
-              <strong>[{{ prop.kind === 'workflow_tweak' ? 'Правка графа' : prop.kind === 'skill_update' ? 'Обновление скила' : 'Правка кода' }}]</strong>
-              {{ prop.title }} — {{ prop.rationale }}
+              <div>
+                <strong>[{{ prop.kind === 'workflow_tweak' ? 'Правка графа' : prop.kind === 'skill_update' ? 'Обновление скила' : 'Правка кода' }}]</strong>
+                {{ prop.title }} — {{ prop.rationale }}
+              </div>
+              <div class="row-actions" style="margin-top: 6px; display: flex; gap: 8px; flex-wrap: wrap;">
+                <button pButton type="button" size="small" [outlined]="true" icon="pi pi-plus"
+                  label="Создать задачу" [disabled]="proposalBusy() === prop.causeKey"
+                  (click)="applyProposal(prop, false)"></button>
+                <button pButton type="button" size="small" severity="info" icon="pi pi-bolt"
+                  label="Запустить мета-граф" [disabled]="proposalBusy() === prop.causeKey"
+                  (click)="applyProposal(prop, true)"></button>
+              </div>
             </li>
           }
         </ul>
