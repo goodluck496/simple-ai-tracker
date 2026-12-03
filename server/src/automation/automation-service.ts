@@ -22,6 +22,7 @@ import { Decomposition } from '../../../shared/automation/decomposition.js';
 import { FeaturePlanning } from './feature-planning.js';
 import { PipelinePolicy } from '../../../shared/automation/pipeline-policy.js';
 import { WorkflowEngine } from '../../../shared/automation/workflow-engine.js';
+import { WORKFLOW_PRESETS } from '../../../shared/automation/workflow-migration.js';
 import { WorkflowNodeContext } from '../../../shared/automation/workflow-prompt.js';
 import { WorkflowEdgeTrigger, WorkflowNodeStatus } from '../../../shared/automation/workflow-graph.js';
 import { BATCH_TASK_LIMIT } from '../../../shared/automation/batch.js';
@@ -114,6 +115,89 @@ export class AutomationService {
       JOIN tasks t ON t.id = l.linked_task_id WHERE l.task_id = ? AND l.relation = 'blocked_by'`)
       .all<{ id: string; status: string }>([taskId]);
     return blockers.some(b => b.status !== TaskStatus.Done);
+  }
+
+  public applyImprovementProposal(input: {
+    kind: string;
+    causeKey?: string;
+    title: string;
+    rationale: string;
+    targetId?: string;
+    enqueueMeta?: boolean;
+  }): { taskId: string; run?: AgentRun } {
+    const settings = this.settings();
+    const featureId = settings.improvementFeatureId?.trim() || (this.workspace === 'simple-ai-tracker' ? 'SAT-55' : undefined);
+    let taskId = input.targetId?.trim() || '';
+    if (taskId) {
+      try { this.tasks.getTaskCard(taskId); } catch { taskId = ''; }
+    }
+    if (!taskId) {
+      const parentId = featureId && this.repos.tasks.findById(featureId)?.type === 'feature' ? featureId : undefined;
+      const created = this.tasks.createTask({
+        title: input.title.trim().slice(0, 200) || 'Улучшение процесса автоматизации',
+        description: `## Тип улучшения: ${input.kind}\n\n${input.rationale.trim()}\n\nКлюч кластера: \`${input.causeKey ?? 'manual'}\``,
+        parentId,
+        status: TaskStatus.Backlog,
+        actor: 'agent',
+      });
+      taskId = created.id;
+    }
+
+    if (!input.enqueueMeta) return { taskId };
+    if (this.activeTaskIds().includes(taskId)) return { taskId };
+
+    const metaPreset = WORKFLOW_PRESETS.find(p => p.id === 'self-improvement');
+    const metaGraph = metaPreset ? metaPreset.build(settings) : undefined;
+    const hasAnalyst = settings.agents.some(a => a.role === AgentRole.Analyst);
+    const hasDev = settings.agents.some(a => a.role === AgentRole.Developer);
+    const metaPipeline = [
+      ...(hasAnalyst ? [settings.agents.find(a => a.role === AgentRole.Analyst)!.id] : []),
+      ...(hasDev ? [settings.agents.find(a => a.role === AgentRole.Developer)!.id] : []),
+    ];
+    const runSettings: AutomationSettings = {
+      ...settings,
+      ...(metaPipeline.length ? { pipeline: metaPipeline, pipelineRoutes: [] } : {}),
+      ...(metaGraph ? { workflowGraph: metaGraph } : {}),
+    };
+    const run = this.enqueue(taskId, runSettings, false);
+    return { taskId, run };
+  }
+
+  /** Evaluates recurring failure clusters and triggers the self-improvement meta-graph with recursion protection. */
+  public evaluateSelfImprovement(sourceTaskId?: string): { triggered: { taskId: string; runId?: string }[] } {
+    const settings = this.settings();
+    const policy = settings.selfImprovement;
+    if (!policy?.enabled) return { triggered: [] };
+    const featureId = settings.improvementFeatureId?.trim() || (this.workspace === 'simple-ai-tracker' ? 'SAT-55' : undefined);
+    // Strict recursion guard: failures inside improvement tasks never trigger another meta-run.
+    if (sourceTaskId && featureId) {
+      const source = this.repos.tasks.findById(sourceTaskId);
+      if (sourceTaskId === featureId || source?.parentId === featureId) return { triggered: [] };
+    }
+    const minRepeats = policy.minRepeats ?? 3;
+    const now = this.clock.now();
+    const from = new Date(Date.parse(now) - 30 * 86400000).toISOString();
+    const cohort = this.runs.cohort({ from, to: now });
+    const occurrences = cohort.flatMap(r => this.runs.occurrences(r.id));
+    const audits = this.runs.stageAudits({ from, to: now });
+    const proposals = ImprovementService.generateProposals(occurrences, audits, minRepeats);
+    const triggered: { taskId: string; runId?: string }[] = [];
+
+    for (const proposal of proposals) {
+      const targetId = proposal.targetId;
+      if (targetId && this.activeTaskIds().includes(targetId)) continue;
+      if (targetId && this.runs.list(targetId).length > 0) continue; // Already queued/run once
+      try {
+        const applied = this.applyImprovementProposal({
+          ...proposal,
+          enqueueMeta: policy.autoEnqueueMeta === true,
+        });
+        triggered.push({ taskId: applied.taskId, runId: applied.run?.id });
+      } catch {
+        // Never break normal pipeline failure recording if meta-enqueue is blocked.
+      }
+    }
+    return { triggered };
   }
   public requestProjectScript(path: unknown, script: unknown) {
     const repositoryPath = this.settings().repositoryPath;
@@ -937,11 +1021,13 @@ export class AutomationService {
     attempt?: number, cause?: { key: string; description: string }): void {
     const profile = run.settings.agents.find(agent => agent.id === run.settings.pipeline[run.stage]);
     const attempts = run.usageAttempts ?? [];
-    this.improvements.recordOccurrence({ runId: run.id, eventId, taskId: Decomposition.child(run)?.taskId ?? run.taskId, at, fact, sha,
+    const taskId = Decomposition.child(run)?.taskId ?? run.taskId;
+    this.improvements.recordOccurrence({ runId: run.id, eventId, taskId, at, fact, sha,
       attempt: attempt ?? (attempts.length || undefined), revision: run.revision, phase: run.phase ?? run.status,
       role: profile?.role, executor: profile && `${profile.runner} / ${profile.model}`, technicalRejection, cause,
       cluster: !cause,
       recommendation: cause && 'Согласовать имена обязательных команд в настройках с текущим package.json.' });
+    this.evaluateSelfImprovement(taskId);
   }
   public cancel(id: string): void {
     return this.runs.db.transaction(() => {

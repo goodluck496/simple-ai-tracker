@@ -121,6 +121,12 @@ export interface AutomationSettings {
   };
   /** Allow automatic local squash merge for trustedExecution tasks with 0 manual criteria. */
   autoMergeTrusted?: boolean;
+  /** Automatic self-improvement meta-graph trigger policy (disabled by default). */
+  selfImprovement?: {
+    enabled: boolean;
+    minRepeats?: number;
+    autoEnqueueMeta?: boolean;
+  };
 }
 
 export const DEFAULT_AUTOMATION_SETTINGS: AutomationSettings = {

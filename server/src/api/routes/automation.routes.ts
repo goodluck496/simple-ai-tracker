@@ -16,6 +16,15 @@ export function registerAutomationRoutes(router: Router, app: AppContainer): voi
   router.get('/api/automation/metrics', ({ query, res }) => sendJson(res, 200, app.automationService.metrics({
     from: query.get('from') ?? undefined, to: query.get('to') ?? undefined,
   })));
+  router.post('/api/automation/improvements/apply', ({ body, res }) => sendJson(res, 201, app.automationService.applyImprovementProposal({
+    kind: requireBodyField<string>(body, 'kind'),
+    causeKey: bodyField<string>(body, 'causeKey'),
+    title: requireBodyField<string>(body, 'title'),
+    rationale: requireBodyField<string>(body, 'rationale'),
+    targetId: bodyField<string>(body, 'targetId'),
+    enqueueMeta: bodyField(body, 'enqueueMeta') === true,
+  })));
+  router.post('/api/automation/improvements/evaluate', ({ res }) => sendJson(res, 200, app.automationService.evaluateSelfImprovement()));
   router.post('/api/automation/runs/:id/accept-manually', ({ params, res }) =>
     sendJson(res, 200, { run: app.automationService.acceptManually(params.id) }));
   router.get('/api/automation/tasks/:id/preview-patch', ({ params, res }) =>

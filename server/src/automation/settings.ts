@@ -176,6 +176,15 @@ export class AutomationSettingsValidator {
         },
       } : {}),
       ...(typeof settings.autoMergeTrusted === 'boolean' ? { autoMergeTrusted: settings.autoMergeTrusted } : {}),
+      ...(settings.selfImprovement && typeof settings.selfImprovement === 'object' && typeof settings.selfImprovement.enabled === 'boolean' ? {
+        selfImprovement: {
+          enabled: settings.selfImprovement.enabled,
+          ...(typeof settings.selfImprovement.minRepeats === 'number' && Number.isSafeInteger(settings.selfImprovement.minRepeats)
+            && settings.selfImprovement.minRepeats >= 2 && settings.selfImprovement.minRepeats <= 20
+            ? { minRepeats: settings.selfImprovement.minRepeats } : {}),
+          ...(typeof settings.selfImprovement.autoEnqueueMeta === 'boolean' ? { autoEnqueueMeta: settings.selfImprovement.autoEnqueueMeta } : {}),
+        },
+      } : {}),
       ...execution,
     };
   }
