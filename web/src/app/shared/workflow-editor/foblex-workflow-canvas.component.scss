@@ -64,6 +64,12 @@ f-flow {
   display: block;
 }
 
+::ng-deep .f-connections-container,
+::ng-deep .f-connection,
+::ng-deep .f-connection svg {
+  overflow: visible !important;
+}
+
 /* Cartoon Pipes & Animated Nerve Impulse */
 ::ng-deep .cartoon-pipe .f-connection-path {
   stroke: #334155;
@@ -164,7 +170,8 @@ f-flow {
   animation: spark-blink 0.7s ease-in-out infinite;
 }
 
-/* Cartoon Nodes */
+/* Cartoon Nodes — NEVER set CSS transform or transition: transform on [fNode],
+   because @foblex/flow drives node coordinates via transform and reads getBoundingClientRect() synchronously. */
 .cartoon-node {
   position: relative;
   width: 216px;
@@ -175,10 +182,9 @@ f-flow {
   padding: 10px 12px 9px;
   color: #1e293b;
   cursor: grab;
-  transition: transform 0.14s ease, box-shadow 0.14s ease;
+  transition: box-shadow 0.14s ease;
 
   &:hover {
-    transform: translate(-1px, -2px);
     box-shadow: 7px 7px 0 #1e293b;
     z-index: 40;
   }
