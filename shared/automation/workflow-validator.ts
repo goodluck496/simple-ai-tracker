@@ -243,7 +243,12 @@ export class WorkflowGraphValidator {
       case WorkflowNodeKind.Condition:
         return { ...base, kind: WorkflowNodeKind.Condition, condition: structuredClone(node.condition) };
       case WorkflowNodeKind.Action:
-        return { ...base, kind: WorkflowNodeKind.Action, action: node.action };
+        return {
+          ...base,
+          kind: WorkflowNodeKind.Action,
+          action: node.action,
+          ...(node.config ? { config: structuredClone(node.config) } : {}),
+        };
       case WorkflowNodeKind.Human:
         return { ...base, kind: WorkflowNodeKind.Human, humanKind: node.humanKind };
       case WorkflowNodeKind.Parallel:
@@ -314,6 +319,38 @@ export class WorkflowGraphValidator {
       case WorkflowNodeKind.Action: {
         if (!WORKFLOW_ACTION_KINDS.includes(node.action)) {
           error('INVALID_ACTION_KIND', `Неизвестное системное действие в узле ${node.id}.`, node.id);
+          break;
+        }
+        const cfg = node.config;
+        if (cfg?.timeoutSec !== undefined && (!Number.isSafeInteger(cfg.timeoutSec) || cfg.timeoutSec < 1 || cfg.timeoutSec > 300)) {
+          error('INVALID_ACTION_TIMEOUT', `Таймаут действия в узле ${node.id} должен быть от 1 до 300 сек.`, node.id);
+        }
+        if (cfg?.authTokenEnvVar && !/^[A-Za-z_][A-Za-z0-9_]*$/.test(cfg.authTokenEnvVar)) {
+          error('INVALID_ACTION_ENV', `Укажите имя env-переменной для токена в узле ${node.id} (без самого секрета).`, node.id);
+        }
+        if (node.action === 'shell_command') {
+          if (!cfg?.command?.trim()) {
+            error('MISSING_SHELL_COMMAND', `Укажите команду (command) для блока Shell-команды ${node.id}.`, node.id);
+          }
+          if (cfg?.args !== undefined && (!Array.isArray(cfg.args) || !cfg.args.every(a => typeof a === 'string'))) {
+            error('INVALID_SHELL_ARGS', `Аргументы Shell-команды в узле ${node.id} должны быть массивом строк.`, node.id);
+          }
+        } else if (node.action === 'mcp_call') {
+          if (!cfg?.mcpServer?.trim() || !cfg?.mcpTool?.trim()) {
+            error('MISSING_MCP_TARGET', `Укажите MCP-сервер и инструмент (mcpServer, mcpTool) в узле ${node.id}.`, node.id);
+          }
+        } else if (node.action === 'http_request') {
+          if (!cfg?.url?.trim()) {
+            error('MISSING_HTTP_URL', `Укажите URL для блока HTTP-запроса ${node.id}.`, node.id);
+          } else {
+            const sampleUrl = cfg.url.replace(/\{\{[^}]+\}\}/g, 'placeholder');
+            if (!URL.canParse(sampleUrl) || !/^https?:\/\//i.test(sampleUrl)) {
+              error('INVALID_HTTP_URL', `Некорректный HTTP/HTTPS URL в узле ${node.id}.`, node.id);
+            }
+          }
+          if (cfg?.method && !['GET', 'POST', 'PUT', 'PATCH'].includes(cfg.method)) {
+            error('INVALID_HTTP_METHOD', `Неподдерживаемый HTTP-метод в узле ${node.id}.`, node.id);
+          }
         }
         break;
       }

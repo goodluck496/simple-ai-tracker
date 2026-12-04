@@ -41,9 +41,43 @@ export const WorkflowActionKind = {
   DoctorDiagnose: 'doctor_diagnose',
   SquashMerge: 'squash_merge',
   PostOp: 'post_op',
+  McpCall: 'mcp_call',
+  ShellCommand: 'shell_command',
+  HttpRequest: 'http_request',
 } as const;
 export type WorkflowActionKind = typeof WorkflowActionKind[keyof typeof WorkflowActionKind];
 export const WORKFLOW_ACTION_KINDS = Object.values(WorkflowActionKind);
+
+export interface WorkflowActionConfig {
+  /** Shell command executable (for shell_command). */
+  command?: string;
+  /** Shell command arguments (for shell_command). */
+  args?: string[];
+  /** Working directory mode for shell_command (default: 'worktree'). */
+  cwdMode?: 'worktree' | 'repo';
+  /** MCP server name (for mcp_call). */
+  mcpServer?: string;
+  /** MCP tool name to invoke (for mcp_call). */
+  mcpTool?: string;
+  /** JSON arguments template for mcp_call (supports {{task.id}}, {{run.branch}}, {{run.commitSha}}). */
+  mcpArgsJson?: string;
+  /** Target URL for http_request. */
+  url?: string;
+  /** HTTP method for http_request (default: 'POST'). */
+  method?: 'GET' | 'POST' | 'PUT' | 'PATCH';
+  /** Env variable name holding Bearer token (secrets are never stored in graph JSON). */
+  authTokenEnvVar?: string;
+  /** Body template for http_request. */
+  bodyTemplate?: string;
+  /** Expected HTTP status codes (default: 200-299). */
+  expectedStatus?: number[];
+  /** Execution timeout in seconds (1..300, default: 30). */
+  timeoutSec?: number;
+  /** Key under which output is saved for downstream IF / agents. */
+  saveOutputAs?: string;
+  /** Treat failure as non-fatal and continue along Pass edge. */
+  continueOnError?: boolean;
+}
 
 export const WorkflowHumanKind = {
   Questions: 'questions',
@@ -125,6 +159,7 @@ export interface ConditionWorkflowNode extends WorkflowNodeBase {
 export interface ActionWorkflowNode extends WorkflowNodeBase {
   kind: typeof WorkflowNodeKind.Action;
   action: WorkflowActionKind;
+  config?: WorkflowActionConfig;
 }
 
 export interface HumanWorkflowNode extends WorkflowNodeBase {

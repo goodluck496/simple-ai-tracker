@@ -86,7 +86,7 @@
             [fOutputMultiple]="true" title="Выходной канал (потяните к другому блоку)"></div>
 
           <div class="node-header">
-            <sat-workflow-node-emblem [kind]="node.kind" [role]="roleOf(node)"
+            <sat-workflow-node-emblem [kind]="node.kind" [role]="roleOf(node)" [action]="actionOf(node)"
               [active]="node.status === 'pulsing' || node.status === 'retrying'" />
             <div class="node-titles">
               <strong class="node-label">{{ node.label }}</strong>

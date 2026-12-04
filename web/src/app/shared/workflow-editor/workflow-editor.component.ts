@@ -548,8 +548,12 @@ export class WorkflowEditorComponent implements OnInit, OnChanges, OnDestroy {
         return `${(node.commands ?? this.settings.checks).length} команд(ы)`;
       case WorkflowNodeKind.Condition:
         return `${node.condition.field} ${node.condition.op}`;
-      case WorkflowNodeKind.Action:
+      case WorkflowNodeKind.Action: {
+        if (node.action === 'shell_command') return node.config?.command ? `$ ${node.config.command} ${(node.config.args ?? []).join(' ')}`.trim() : 'shell_command';
+        if (node.action === 'mcp_call') return node.config?.mcpServer && node.config?.mcpTool ? `MCP ${node.config.mcpServer}/${node.config.mcpTool}` : 'mcp_call';
+        if (node.action === 'http_request') return node.config?.url ? `${node.config.method ?? 'POST'} ${node.config.url}` : 'http_request';
         return node.action;
+      }
       case WorkflowNodeKind.Human:
         return node.humanKind;
       case WorkflowNodeKind.Parallel:

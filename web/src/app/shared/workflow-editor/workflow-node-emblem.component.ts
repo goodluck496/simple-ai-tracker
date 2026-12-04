@@ -107,6 +107,33 @@ import type { WorkflowNodeKind } from '../../../../../shared/automation/workflow
             </g>
           </svg>
         }
+        @case ('mcp_call') {
+          <!-- MCP Function: pulsing connector plug -->
+          <svg viewBox="0 0 36 36" class="emblem-svg">
+            <rect x="11" y="13" width="14" height="10" rx="3" fill="#c084fc" stroke="#1e293b" stroke-width="2" />
+            <line x1="15" y1="7" x2="15" y2="13" stroke="#1e293b" stroke-width="2.5" stroke-linecap="round" />
+            <line x1="21" y1="7" x2="21" y2="13" stroke="#1e293b" stroke-width="2.5" stroke-linecap="round" />
+            <line x1="18" y1="23" x2="18" y2="30" stroke="#1e293b" stroke-width="2.5" stroke-linecap="round" />
+            <circle cx="18" cy="18" r="2.2" fill="#fef08a" class="bolt-pulse" />
+          </svg>
+        }
+        @case ('shell_command') {
+          <!-- Shell Function: terminal with blinking cursor -->
+          <svg viewBox="0 0 36 36" class="emblem-svg">
+            <rect x="5" y="7" width="26" height="22" rx="4" fill="#1e293b" stroke="#0f172a" stroke-width="2" />
+            <path d="M10 14 L15 18 L10 22" fill="none" stroke="#4ade80" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" />
+            <line x1="18" y1="22" x2="25" y2="22" stroke="#38bdf8" stroke-width="2.4" stroke-linecap="round" class="bolt-pulse" />
+          </svg>
+        }
+        @case ('http_request') {
+          <!-- HTTP Function: broadcasting signal antenna -->
+          <svg viewBox="0 0 36 36" class="emblem-svg">
+            <line x1="18" y1="15" x2="18" y2="30" stroke="#1e293b" stroke-width="2.4" stroke-linecap="round" />
+            <circle cx="18" cy="14" r="3" fill="#38bdf8" stroke="#1e293b" stroke-width="2" />
+            <path d="M11 9 A10 10 0 0 0 11 19" fill="none" stroke="#0284c7" stroke-width="2" stroke-linecap="round" class="bolt-pulse" />
+            <path d="M25 9 A10 10 0 0 1 25 19" fill="none" stroke="#0284c7" stroke-width="2" stroke-linecap="round" class="bolt-pulse" />
+          </svg>
+        }
         @case ('action') {
           <svg viewBox="0 0 40 40" class="emblem-svg">
             <polygon points="22,5 10,22 19,22 17,35 30,18 21,18" fill="#38bdf8" stroke="#1e293b" stroke-width="2.4" stroke-linejoin="round" class="bolt-pulse" />
@@ -188,12 +215,16 @@ import type { WorkflowNodeKind } from '../../../../../shared/automation/workflow
 export class WorkflowNodeEmblemComponent {
   @Input({ required: true }) public kind!: WorkflowNodeKind;
   @Input() public role?: AgentRole;
+  @Input() public action?: string;
   @Input() public active = false;
 
   public get visualType(): string {
     if (this.kind === 'agent') {
       if (this.role === 'plan-reviewer') return 'analyst';
       return this.role ?? 'developer';
+    }
+    if (this.kind === 'action' && (this.action === 'mcp_call' || this.action === 'shell_command' || this.action === 'http_request')) {
+      return this.action;
     }
     return this.kind;
   }

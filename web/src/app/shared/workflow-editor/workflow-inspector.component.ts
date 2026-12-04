@@ -173,10 +173,72 @@ import {
         }
 
         @if (node.kind === 'action') {
-          <label class="field">Системное действие воркера
+          <label class="field">Тип действия / функции (0 токенов LLM)
             <p-select [disabled]="!editable" [options]="actionOptions" optionLabel="label" optionValue="value"
               [ngModel]="node.action" (ngModelChange)="updateNode({ action: $event })" appendTo="body" [fluid]="true" />
           </label>
+
+          @if (node.action === 'shell_command') {
+            <label class="field">Команда (command)
+              <input pInputText type="text" [disabled]="!editable" [ngModel]="node.config?.command ?? ''"
+                placeholder="npm" (ngModelChange)="updateActionConfig({ command: $event })" />
+            </label>
+            <label class="field">Аргументы (через пробел, доступны {{ '{{task.id}}' }}, {{ '{{run.branch}}' }})
+              <input pInputText type="text" [disabled]="!editable" [ngModel]="(node.config?.args ?? []).join(' ')"
+                placeholder="run build" (ngModelChange)="updateActionArgs($event)" />
+            </label>
+          }
+
+          @if (node.action === 'mcp_call') {
+            <label class="field">MCP-сервер
+              <input pInputText type="text" [disabled]="!editable" [ngModel]="node.config?.mcpServer ?? ''"
+                placeholder="playwright или simple-ai-tracker" (ngModelChange)="updateActionConfig({ mcpServer: $event })" />
+            </label>
+            <label class="field">Инструмент MCP (tool)
+              <input pInputText type="text" [disabled]="!editable" [ngModel]="node.config?.mcpTool ?? ''"
+                placeholder="browser_take_screenshot" (ngModelChange)="updateActionConfig({ mcpTool: $event })" />
+            </label>
+            <label class="field">JSON-аргументы (поддерживают {{ '{{task.id}}' }}, {{ '{{run.branch}}' }})
+              <textarea pTextarea rows="3" [disabled]="!editable" [ngModel]="node.config?.mcpArgsJson ?? ''"
+                [placeholder]="mcpArgsPlaceholder" (ngModelChange)="updateActionConfig({ mcpArgsJson: $event })"></textarea>
+            </label>
+          }
+
+          @if (node.action === 'http_request') {
+            <label class="field">HTTP-метод
+              <p-select [disabled]="!editable" [options]="httpMethodOptions" optionLabel="label" optionValue="value"
+                [ngModel]="node.config?.method ?? 'POST'" (ngModelChange)="updateActionConfig({ method: $event })" appendTo="body" [fluid]="true" />
+            </label>
+            <label class="field">URL (поддерживает {{ '{{task.id}}' }})
+              <input pInputText type="text" [disabled]="!editable" [ngModel]="node.config?.url ?? ''"
+                placeholder="https://hooks.example.com/notify" (ngModelChange)="updateActionConfig({ url: $event })" />
+            </label>
+            <label class="field">Env-переменная Bearer-токена (без самого секрета)
+              <input pInputText type="text" [disabled]="!editable" [ngModel]="node.config?.authTokenEnvVar ?? ''"
+                placeholder="WEBHOOK_TOKEN" (ngModelChange)="updateActionConfig({ authTokenEnvVar: $event.trim() || undefined })" />
+            </label>
+            <label class="field">Тело запроса (шаблон JSON)
+              <textarea pTextarea rows="3" [disabled]="!editable" [ngModel]="node.config?.bodyTemplate ?? ''"
+                [placeholder]="httpBodyPlaceholder"
+                (ngModelChange)="updateActionConfig({ bodyTemplate: $event })"></textarea>
+            </label>
+          }
+
+          @if (node.action === 'shell_command' || node.action === 'mcp_call' || node.action === 'http_request') {
+            <label class="field">Сохранить вывод в переменную (saveOutputAs)
+              <input pInputText type="text" [disabled]="!editable" [ngModel]="node.config?.saveOutputAs ?? ''"
+                placeholder="например, healthResult" (ngModelChange)="updateActionConfig({ saveOutputAs: $event.trim() || undefined })" />
+            </label>
+            <label class="field">Таймаут, сек (1–300)
+              <p-inputnumber [disabled]="!editable" [min]="1" [max]="300" [step]="5" [useGrouping]="false"
+                [ngModel]="node.config?.timeoutSec ?? 30" (ngModelChange)="updateActionConfig({ timeoutSec: $event ?? 30 })" [fluid]="true" />
+            </label>
+            <label class="checkbox-row">
+              <p-checkbox [binary]="true" [disabled]="!editable" [ngModel]="node.config?.continueOnError === true"
+                (ngModelChange)="updateActionConfig({ continueOnError: $event })" />
+              <span>Продолжать по ветке Pass при ошибке (continueOnError)</span>
+            </label>
+          }
         }
 
         @if (node.kind === 'human') {
@@ -338,7 +400,20 @@ export class WorkflowInspectorComponent {
   }));
   public readonly conditionFieldOptions = WORKFLOW_CONDITION_FIELDS.map(v => ({ label: v, value: v }));
   public readonly conditionOpOptions = WORKFLOW_CONDITION_OPS.map(v => ({ label: v, value: v }));
-  public readonly actionOptions = WORKFLOW_ACTION_KINDS.map(v => ({ label: v, value: v }));
+  public readonly actionOptions = WORKFLOW_ACTION_KINDS.map(v => ({
+    label: v === 'mcp_call' ? 'Функция: MCP-вызов'
+      : v === 'shell_command' ? 'Функция: Shell-команда'
+      : v === 'http_request' ? 'Функция: HTTP-запрос'
+      : v === 'squash_merge' ? 'Системное: Squash Merge'
+      : v === 'commit' ? 'Системное: Git Commit'
+      : v === 'post_op' ? 'Системное: Post-Op'
+      : v === 'doctor_diagnose' ? 'Системное: Pipeline Doctor'
+      : 'Системное: Decompose DAG',
+    value: v,
+  }));
+  public readonly httpMethodOptions = (['GET', 'POST', 'PUT', 'PATCH'] as const).map(v => ({ label: v, value: v }));
+  public readonly mcpArgsPlaceholder = '{"name": "{{task.id}}.png"}';
+  public readonly httpBodyPlaceholder = '{"task": "{{task.id}}", "branch": "{{run.branch}}"}';
   public readonly humanOptions = WORKFLOW_HUMAN_KINDS.map(v => ({ label: v, value: v }));
 
   public get selectedNode(): WorkflowNode | undefined {
@@ -396,6 +471,17 @@ export class WorkflowInspectorComponent {
 
   public get otherNodeOptions() {
     return this.graph.nodes.filter(n => n.id !== this.selectedNodeId).map(n => ({ label: `${n.label} (${n.id})`, value: n.id }));
+  }
+
+  public updateActionConfig(patch: Record<string, unknown>): void {
+    const node = this.selectedNode;
+    if (!node || node.kind !== WorkflowNodeKind.Action) return;
+    this.updateNode({ config: { ...(node.config ?? {}), ...patch } });
+  }
+
+  public updateActionArgs(raw: string): void {
+    const args = raw.trim() ? raw.trim().split(/\s+/) : [];
+    this.updateActionConfig({ args });
   }
 
   public updateNode(patch: Record<string, unknown>): void {

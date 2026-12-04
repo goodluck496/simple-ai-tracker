@@ -144,4 +144,8 @@ export class FoblexWorkflowCanvasComponent implements OnChanges {
     };
     return icons[kind] ?? 'pi pi-circle';
   }
+
+  public actionOf(node: CanvasNodeView): string | undefined {
+    return node.node.kind === 'action' ? node.node.action : undefined;
+  }
 }
