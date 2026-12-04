@@ -2,85 +2,87 @@
   <div class="fullscreen-backdrop" (click)="toggleFullscreen()"></div>
 }
 <div class="workflow-editor" [class.is-fullscreen]="fullscreen">
-  @if (editable && isDirty) {
-    <div class="draft-banner" role="status">
-      <div class="draft-label">
-        <span class="draft-badge">ЧЕРНОВИК</span>
-        <span>Есть неприменённые изменения графа — они не вступят в силу, пока вы не нажмёте «Применить граф».</span>
-      </div>
-      <div class="draft-actions">
-        <button pButton type="button" size="small" severity="success" icon="pi pi-check"
-          label="Применить граф" [disabled]="issues.length > 0" (click)="commitDraft()"></button>
-        <button pButton type="button" size="small" severity="secondary" [outlined]="true" icon="pi pi-undo"
-          label="Отменить изменения" (click)="discardDraft()"></button>
-      </div>
-    </div>
-  }
-  @if (drillStack.length) {
-    <div class="drill-breadcrumbs">
-      <button pButton type="button" size="small" severity="secondary" [outlined]="true"
-        icon="pi pi-arrow-left" label="Граф команды" (click)="navigateToCrumb(0)"></button>
-      @for (crumb of drillStack; track crumb.nodeId; let idx = $index; let last = $last) {
-        <span class="crumb-sep">→</span>
-        @if (!last) {
-          <button pButton type="button" size="small" severity="secondary" [text]="true"
-            [label]="crumb.label" (click)="navigateToCrumb(idx + 1)"></button>
-        } @else {
-          <strong class="crumb-current">{{ idx === 0 ? 'Микро-граф агента' : 'Субагент' }}: {{ crumb.label }}</strong>
-        }
-      }
-      @if (planProgressSummary) {
-        <span class="plan-pill">{{ planProgressSummary }}</span>
-      }
-    </div>
-  }
-  <div class="editor-toolbar">
-    @if (editable && !drillStack.length) {
-      <div class="toolbar-group">
-        <p-select [options]="presetOptions" optionLabel="label" optionValue="value"
-          [(ngModel)]="presetChoice" placeholder="Выбрать пресет графа" appendTo="body" />
-        <button pButton type="button" size="small" severity="secondary" label="Применить"
-          [disabled]="!presetChoice" (click)="applyPreset()"></button>
+  <div class="editor-sticky-controls">
+    @if (editable && isDirty) {
+      <div class="draft-banner" role="status">
+        <div class="draft-label">
+          <span class="draft-badge">ЧЕРНОВИК</span>
+          <span>Есть неприменённые изменения графа — они не вступят в силу, пока вы не нажмёте «Применить граф».</span>
+        </div>
+        <div class="draft-actions">
+          <button pButton type="button" size="small" severity="success" icon="pi pi-check"
+            label="Применить граф" [disabled]="issues.length > 0" (click)="commitDraft()"></button>
+          <button pButton type="button" size="small" severity="secondary" [outlined]="true" icon="pi pi-undo"
+            label="Отменить изменения" (click)="discardDraft()"></button>
+        </div>
       </div>
     }
-
-    @if (editable) {
-      <div class="toolbar-group">
-        <p-select [options]="addNodeOptions" optionLabel="label" optionValue="value"
-          [(ngModel)]="addKindChoice" appendTo="body">
-          <ng-template #selectedItem let-selected>
-            @if (selected) {
-              <span class="kind-option">
-                <span class="kind-dot" [style.background]="selected.color"><i [class]="selected.icon"></i></span>
-                <span>{{ selected.label }}</span>
-              </span>
-            }
-          </ng-template>
-          <ng-template #item let-opt>
-            <span class="kind-option">
-              <span class="kind-dot" [style.background]="opt.color"><i [class]="opt.icon"></i></span>
-              <span>{{ opt.label }}</span>
-            </span>
-          </ng-template>
-        </p-select>
-        <button pButton type="button" size="small" icon="pi pi-plus" label="Добавить блок"
-          (click)="addNode()"></button>
+    @if (drillStack.length) {
+      <div class="drill-breadcrumbs">
         <button pButton type="button" size="small" severity="secondary" [outlined]="true"
-          icon="pi pi-th-large" label="Авто-раскладка" (click)="autoLayout()"></button>
+          icon="pi pi-arrow-left" label="Граф команды" (click)="navigateToCrumb(0)"></button>
+        @for (crumb of drillStack; track crumb.nodeId; let idx = $index; let last = $last) {
+          <span class="crumb-sep">→</span>
+          @if (!last) {
+            <button pButton type="button" size="small" severity="secondary" [text]="true"
+              [label]="crumb.label" (click)="navigateToCrumb(idx + 1)"></button>
+          } @else {
+            <strong class="crumb-current">{{ idx === 0 ? 'Микро-граф агента' : 'Субагент' }}: {{ crumb.label }}</strong>
+          }
+        }
+        @if (planProgressSummary) {
+          <span class="plan-pill">{{ planProgressSummary }}</span>
+        }
       </div>
     }
+    <div class="editor-toolbar">
+      @if (editable && !drillStack.length) {
+        <div class="toolbar-group">
+          <p-select [options]="presetOptions" optionLabel="label" optionValue="value"
+            [(ngModel)]="presetChoice" placeholder="Выбрать пресет графа" appendTo="body" />
+          <button pButton type="button" size="small" severity="secondary" label="Применить"
+            [disabled]="!presetChoice" (click)="applyPreset()"></button>
+        </div>
+      }
 
-    <div class="toolbar-group toolbar-right">
-      <button pButton type="button" size="small"
-        [severity]="simulating ? 'warn' : 'info'"
-        [icon]="simulating ? 'pi pi-stop' : 'pi pi-bolt'"
-        [label]="simulating ? 'Стоп симуляции' : 'Симуляция импульса'"
-        (click)="toggleSimulation()"></button>
-      <button pButton type="button" size="small"
-        [severity]="fullscreen ? 'warn' : 'secondary'"
-        [icon]="fullscreen ? 'pi pi-window-minimize' : 'pi pi-window-maximize'"
-        [label]="fullscreen ? 'Свернуть (Esc)' : 'На весь экран'"
-        (click)="toggleFullscreen()"></button>
+      @if (editable) {
+        <div class="toolbar-group">
+          <p-select [options]="addNodeOptions" optionLabel="label" optionValue="value"
+            [(ngModel)]="addKindChoice" appendTo="body">
+            <ng-template #selectedItem let-selected>
+              @if (selected) {
+                <span class="kind-option">
+                  <span class="kind-dot" [style.background]="selected.color"><i [class]="selected.icon"></i></span>
+                  <span>{{ selected.label }}</span>
+                </span>
+              }
+            </ng-template>
+            <ng-template #item let-opt>
+              <span class="kind-option">
+                <span class="kind-dot" [style.background]="opt.color"><i [class]="opt.icon"></i></span>
+                <span>{{ opt.label }}</span>
+              </span>
+            </ng-template>
+          </p-select>
+          <button pButton type="button" size="small" icon="pi pi-plus" label="Добавить блок"
+            (click)="addNode()"></button>
+          <button pButton type="button" size="small" severity="secondary" [outlined]="true"
+            icon="pi pi-th-large" label="Авто-раскладка" (click)="autoLayout()"></button>
+        </div>
+      }
+
+      <div class="toolbar-group toolbar-right">
+        <button pButton type="button" size="small"
+          [severity]="simulating ? 'warn' : 'info'"
+          [icon]="simulating ? 'pi pi-stop' : 'pi pi-bolt'"
+          [label]="simulating ? 'Стоп симуляции' : 'Симуляция импульса'"
+          (click)="toggleSimulation()"></button>
+        <button pButton type="button" size="small"
+          [severity]="fullscreen ? 'warn' : 'secondary'"
+          [icon]="fullscreen ? 'pi pi-window-minimize' : 'pi pi-window-maximize'"
+          [label]="fullscreen ? 'Свернуть (Esc)' : 'На весь экран'"
+          (click)="toggleFullscreen()"></button>
+      </div>
     </div>
   </div>
 

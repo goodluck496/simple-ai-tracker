@@ -14,8 +14,8 @@
   overflow: hidden;
 
   &.fullscreen {
-    height: calc(100vh - 156px);
-    min-height: 520px;
+    height: 100%;
+    min-height: 0;
   }
 }
 
