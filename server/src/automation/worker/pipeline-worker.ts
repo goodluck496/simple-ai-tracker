@@ -236,7 +236,10 @@ export class PipelineWorker {
         const profileId = run.settings.pipeline[run.stage];
         const profile = TaskRouting.profile(run.settings, run.stage, run.routing);
         const project = await readProjectPackageManager(cwd);
-        const writes = WRITABLE_AGENT_ROLES.includes(profile.role);
+        const wfNode = WorkflowNodeContext.resolveForStage(run);
+        const effectiveAccessMode = wfNode?.accessMode ?? (WRITABLE_AGENT_ROLES.includes(profile.role) ? 'write' : 'read-only');
+        const writes = effectiveAccessMode === 'write';
+        const isReadOnlyStage = effectiveAccessMode === 'read-only';
         const runsChecks = PipelinePolicy.checkAt(run.settings, run.stage, run.feature);
         if (!writes && runsChecks) await assertProjectCheckScripts(cwd, run.settings.checks);
         const needsPreparation = writes || (profile.role === AgentRole.Reviewer && runsChecks) || (project.packageManager === 'pnpm' &&
@@ -288,7 +291,7 @@ export class PipelineWorker {
           run.commitSha = priorSha;
         }
         let priorStatus = await git(['status', '--porcelain', '--', '.', ':!.sat'], cwd);
-        const priorFingerprint = READ_ONLY_AGENT_ROLES.includes(profile.role) ? await checkpoint.fingerprint() : undefined;
+        const priorFingerprint = isReadOnlyStage ? await checkpoint.fingerprint() : undefined;
         const baseline = child ? (await git(['merge-base', 'HEAD', branch], cwd)).trim() : run.checkout?.baseSha ?? run.settings.baseBranch;
         const committed = await git(['diff', '--relative', '--name-only', '-z', `${baseline}...HEAD`, '--', '.', ':!.sat'], cwd);
         const pendingNames = await git(['diff', '--relative', 'HEAD', '--name-only', '-z', '--', '.', ':!.sat'], cwd);
@@ -335,7 +338,6 @@ export class PipelineWorker {
         const previousScreenshots = previous?.current && previous.revision === run.revision ? previous.screenshotPaths ?? [] : [];
         const visualArtifacts = profile.role === AgentRole.VisualValidator
           ? await readVisualArtifacts(cwd, [...previousScreenshots, ...run.settings.artifactPaths]) : undefined;
-        const wfNode = WorkflowNodeContext.resolveForStage(run);
         const effectiveChecks = wfNode?.checkCommands ?? run.settings.checks;
         const effectiveMcp = WorkflowNodeContext.filterMcp(run.settings.mcpServers, wfNode?.mcpServers);
         if (effectiveMcp?.length) {
@@ -369,7 +371,7 @@ export class PipelineWorker {
           + (run.reviewFeedback ? `\nHuman acceptance feedback:\n${AgentHandoff.feedback(run.reviewFeedback)}\nFeedback screenshots in worktree: ${JSON.stringify(reviewImages)}. Inspect them if your tools support images.\n` : '')
           + (overlapPreparation ? '\nDependencies are being prepared concurrently. Start with source reads and save_progress planning in this conversation. Write/edit/check/project tools automatically wait for successful setup. Recheck any generated source relevant to your plan after setup; do not install dependencies yourself.\n' : '')
           + (run.trustedExecution ? '\nTrusted execution: worker token/time/tool/call/revision quotas are disabled. Continue to completion unless blocked or manually stopped.\n'
-            : `\nObserved tool budget for this stage: ${run.settings.maxStageToolCalls ?? 60}. Use tools for the current implementation/check, then finish with the requested outcome.\n`)
+            : `\nObserved tool budget for this stage: ${wfNode?.maxToolCalls ?? run.settings.maxStageToolCalls ?? 60}. Use tools for the current implementation/check, then finish with the requested outcome.\n`)
           + `\nSelected execution stages: ${PipelinePolicy.roles(run.settings).join(' → ')}. No missing roles may be added. `
           + (profile.role === AgentRole.Analyst && planProposal?.feedback ? '\nRevise your previous planProposal using its review feedback and the latest task requirements. Return a complete replacement plan for another review.\n' : '')
           + (profile.role === AgentRole.Analyst && !(run.decompositionAllowed ?? PipelinePolicy.canDecompose(run.settings)) ? 'Return decomposition: []; describe proposed subtasks in plan text if useful, without dispatching other roles.\n' : '')
@@ -517,7 +519,7 @@ export class PipelineWorker {
           if (!latest.plan) { await checkpoint.invalidate(); throw new Error('Developer must save implementationPlan through the stage checkpoint before editing sources.'); }
           requirementsKey = StageCheckpoint.key({ description: pack.description, plan: latest.plan, questions: pack.questions, relations: relationKey });
         }
-        if (READ_ONLY_AGENT_ROLES.includes(profile.role)) {
+        if (isReadOnlyStage) {
           const worktreeChanged = saved.priorFingerprint !== undefined
             ? await checkpoint.fingerprint() !== saved.priorFingerprint
             : saved.priorStatus.trim()

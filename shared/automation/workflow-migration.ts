@@ -688,7 +688,8 @@ export const WORKFLOW_PRESETS: readonly WorkflowPresetDescriptor[] = [
           label: 'Дизайнер (UI)',
           profileId: designer.id,
           role: designer.role,
-          accessMode: 'write',
+          accessMode: 'read-only',
+          maxToolCalls: 20,
           position: { x: 1050, y: BASE_Y - 130 },
         });
       }

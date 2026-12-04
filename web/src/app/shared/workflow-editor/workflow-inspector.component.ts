@@ -91,7 +91,24 @@ import {
             <p-select [disabled]="!editable" [options]="agentOptions" optionLabel="label" optionValue="value"
               [ngModel]="node.profileId" (ngModelChange)="onProfileChange($event)" appendTo="body" [fluid]="true" />
           </label>
-          <p class="hint">Режим доступа: <strong>{{ node.accessMode === 'write' ? 'Запись (write)' : 'Только чтение (read-only)' }}</strong></p>
+          <label class="field">Режим доступа к файлам (accessMode)
+            <p-select [disabled]="!editable" [options]="accessModeOptions" optionLabel="label" optionValue="value"
+              [ngModel]="node.accessMode" (ngModelChange)="updateNode({ accessMode: $event })" appendTo="body" [fluid]="true">
+              <ng-template #item let-opt>
+                <div class="opt-rich">
+                  <span class="opt-title">{{ opt.label }}</span>
+                  <small class="opt-desc">{{ opt.description }}</small>
+                </div>
+              </ng-template>
+            </p-select>
+          </label>
+          <div class="key-help-box" [attr.data-tone]="node.accessMode === 'write' ? 'retry' : 'true'">
+            @if (node.accessMode === 'write') {
+              <strong>Запись кода разрешена:</strong> агент может менять файлы репозитория и делать коммит. Используйте только для Разработчика.
+            } @else {
+              <strong>Жёсткий read-only:</strong> агент может только читать проект и выдавать макет/план/ревью. Любая правка файлов в git-worktree заблокирует этап.
+            }
+          </div>
 
           @if (mcpOptions.length) {
             <label class="field">MCP-серверы узла
@@ -691,6 +708,18 @@ export class WorkflowInspectorComponent implements OnChanges {
     value: v,
   }));
   public readonly httpMethodOptions = (['GET', 'POST', 'PUT', 'PATCH'] as const).map(v => ({ label: v, value: v }));
+  public readonly accessModeOptions = [
+    {
+      value: 'read-only' as const,
+      label: 'Только чтение (read-only)',
+      description: 'Жёсткий запрет на правку файлов репозитория. Для Аналитика, Дизайнера (макеты), Ревьюера и Роутера.',
+    },
+    {
+      value: 'write' as const,
+      label: 'Запись кода (write)',
+      description: 'Разрешает редактировать файлы проекта в worktree и коммитить изменения. Только для Разработчика.',
+    },
+  ];
   public readonly joinModeOptions = [
     {
       value: 'all' as const,

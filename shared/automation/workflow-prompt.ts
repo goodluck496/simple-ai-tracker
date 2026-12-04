@@ -12,6 +12,7 @@ import {
 export interface ResolvedWorkflowNodeContext {
   nodeId: string;
   label: string;
+  accessMode: 'read-only' | 'write';
   nodeInstructions?: string;
   playbookSteps: { id: string; label: string; description?: string }[];
   mcpServers?: string[];
@@ -59,6 +60,7 @@ export class WorkflowNodeContext {
     return {
       nodeId: node.id,
       label: node.label,
+      accessMode: node.accessMode,
       ...(node.description?.trim() ? { nodeInstructions: node.description.trim() } : {}),
       playbookSteps,
       ...(node.mcpServers?.length ? { mcpServers: [...node.mcpServers] } : {}),
@@ -81,6 +83,13 @@ export class WorkflowNodeContext {
   public static formatPromptSection(ctx: ResolvedWorkflowNodeContext | undefined): string {
     if (!ctx) return '';
     const lines: string[] = [];
+    if (ctx.accessMode === 'read-only') {
+      lines.push(
+        `STRICT ACCESS MODE (node «${ctx.label}»): READ-ONLY. You MUST NOT create, modify, delete, or format any repository files or run git commit/write commands. Any modification to the worktree will immediately fail this stage. Deliver mockups, UI specifications, plans, or review findings strictly through your JSON verdict (plan/summary/screenshots) or external design tools (e.g. Penpot MCP).`,
+      );
+    } else {
+      lines.push(`ACCESS MODE (node «${ctx.label}»): WRITE (allowed to edit repository source files in the worktree).`);
+    }
     if (ctx.nodeInstructions) {
       lines.push(`Workflow node «${ctx.label}» instructions:\n${ctx.nodeInstructions}`);
     }
