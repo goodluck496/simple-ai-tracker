@@ -1381,13 +1381,22 @@ export class AutomationService {
     const stage = reroute ? run.settings.pipeline.findIndex(id => run.settings.agents.find(a => a.id === id)?.role === AgentRole.Router) : retryCurrent ? run.stage : repairStage ?? (manualRetry ? run.settings.pipeline.indexOf(manualRetry.to) : waitingDeveloper >= 0 ? waitingDeveloper : run.stage);
     if (stage < 0) throw new TrackerError('CONFLICT', 'Для обновления требований нужен этап роутера. Рабочая копия сохранена.');
     let settings = run.settings;
+    const repository = (value: string) => value.trim().replace(/\\/g, '/').replace(/\/$/, '');
     if (refreshChecks) {
       const project = new AutomationSettingsValidator().validate(this.settings());
-      const repository = (value: string) => value.trim().replace(/\\/g, '/').replace(/\/$/, '');
       if (repository(project.repositoryPath) !== repository(settings.repositoryPath) || !project.checks.length) {
         throw new TrackerError('CONFLICT', 'Сохраните обязательные проверки в настройках того же проекта, что и у этого запуска.');
       }
       settings = { ...settings, checks: project.checks, postOperations: project.postOperations };
+    } else if (run.status === RunStatus.Interrupted || run.phase === RunPhase.PostOp) {
+      try {
+        const project = new AutomationSettingsValidator().validate(this.settings());
+        if (repository(project.repositoryPath) === repository(settings.repositoryPath)) {
+          settings = { ...settings, postOperations: project.postOperations };
+        }
+      } catch {
+        // Keep snapshot settings if project settings are temporarily incomplete.
+      }
     }
     if (replacementProfileId !== undefined || replacementModel !== undefined) {
       if (run.status !== RunStatus.Failed || mergeOnly || !role) throw new TrackerError('CONFLICT', 'Only a failed agent stage can switch profiles.');

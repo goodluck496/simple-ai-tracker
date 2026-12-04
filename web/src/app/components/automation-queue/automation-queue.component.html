@@ -317,9 +317,9 @@
                 }
                 <button pButton type="button" size="small" [text]="true" severity="secondary" icon="pi pi-history"
                   (click)="viewHistory(item.taskId)">История задачи</button>
-                @if (item.status === runStatus.Failed && item.canResume && detail()?.run?.checkout) {
-                  <button pButton type="button" size="small" severity="secondary" [disabled]="busy() || resumeBudgetBlocked(item)"
-                    (click)="action(item, runAction.Resume, true)">Продолжить с проверками из настроек проекта</button>
+                @if ((item.status === runStatus.Failed || item.status === runStatus.Interrupted) && item.canResume) {
+                  <button pButton type="button" size="small" severity="secondary" icon="pi pi-sliders-h" [disabled]="busy() || resumeBudgetBlocked(item)"
+                    (click)="action(item, runAction.Resume, true)">Продолжить с актуальными настройками проекта</button>
                 }
                 @if (detail()?.run; as run) {
                   @if (run.id === item.id) {
@@ -592,7 +592,12 @@
                 @if (run.id === item.id) {
                   <div class="inspector-card pipeline-flow-inspector">
                     <h4>Схема запуска и критерии проверок</h4>
-                    <sat-pipeline-flow [settings]="run.settings" [run]="run" />
+                    <sat-task-routing [settings]="run.settings" [run]="run" [editable]="false" [browserEditable]="false" />
+                    <div style="margin-top: 10px;">
+                      <button pButton type="button" size="small" icon="pi pi-sitemap"
+                        label="Открыть живой граф процесса"
+                        (click)="openRunPage(run.id, 'workflow-graph')"></button>
+                    </div>
                   </div>
                   <div class="inspector-card">
                     <h4>Настройка профилей этапов</h4>
