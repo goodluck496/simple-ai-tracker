@@ -92,7 +92,7 @@ import { TrackerApiService } from '../../services/tracker-api.service';
               <button pButton type="button" size="small" severity="secondary" [outlined]="true"
                 icon="pi pi-refresh" label="Статус" [loading]="loadingSafety" (click)="refreshSafetyStatus()"></button>
               <button pButton type="button" size="small" severity="secondary" [outlined]="true"
-                icon="pi pi-shield" label="Проверить MCP" [loading]="loadingPreflight" (click)="runPreflight()"></button>
+                icon="pi pi-shield" label="Диагностика (Preflight)" [loading]="loadingPreflight" (click)="runPreflight()"></button>
               <button pButton type="button" size="small" severity="secondary" [outlined]="true"
                 icon="pi pi-clock" label="Watchdog" [loading]="loadingWatchdog" (click)="triggerWatchdog()"></button>
             </div>

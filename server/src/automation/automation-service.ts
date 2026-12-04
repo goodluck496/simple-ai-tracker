@@ -82,7 +82,14 @@ export class AutomationService {
       return PreflightChecker.check({ mcpServers, role, repositoryPath: run.settings.repositoryPath });
     }
     const settings = this.settings();
-    return PreflightChecker.check({ mcpServers: settings.mcpServers, repositoryPath: settings.repositoryPath });
+    return PreflightChecker.check({
+      mcpServers: settings.mcpServers,
+      repositoryPath: settings.repositoryPath,
+      agents: settings.agents,
+      doctorAgent: settings.doctorAgent,
+      maxStageToolCalls: settings.maxStageToolCalls,
+      postOperations: settings.postOperations,
+    });
   }
 
   public autonomySafetyStatus(): import('../../../shared/automation/contracts.js').AutonomySafetyStatus {

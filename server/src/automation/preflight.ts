@@ -1,11 +1,19 @@
 import { existsSync } from 'node:fs';
 import path from 'node:path';
-import type { AgentRole } from '../../../shared/automation/contracts.js';
+import type { AgentProfile, AgentRole, CheckCommand } from '../../../shared/automation/contracts.js';
 import type { ProjectMcp } from '../../../shared/automation/project-mcp.js';
 
 export interface PreflightIssue {
   severity: 'error' | 'warning';
-  code: 'MCP_COMMAND_MISSING' | 'MCP_ENV_MISSING' | 'MCP_URL_INVALID' | 'MCP_UNREACHABLE' | 'REPO_MISSING';
+  code:
+    | 'MCP_COMMAND_MISSING'
+    | 'MCP_ENV_MISSING'
+    | 'MCP_URL_INVALID'
+    | 'MCP_UNREACHABLE'
+    | 'REPO_MISSING'
+    | 'MODEL_DEPRECATED'
+    | 'LOW_TOOL_LIMIT'
+    | 'RISKY_POST_OP';
   target: string;
   message: string;
 }
@@ -26,7 +34,20 @@ export interface PreflightOptions {
   env?: NodeJS.ProcessEnv;
   probeUrl?: (url: string, timeoutMs: number) => Promise<boolean>;
   commandExists?: (command: string, env: NodeJS.ProcessEnv) => boolean;
+  agents?: Pick<AgentProfile, 'id' | 'role' | 'runner' | 'model' | 'name'>[];
+  doctorAgent?: Pick<AgentProfile, 'id' | 'role' | 'runner' | 'model'>;
+  maxStageToolCalls?: number;
+  postOperations?: CheckCommand[];
 }
+
+const DEPRECATED_AGY_MODELS: Record<string, string> = {
+  'gemini-3.8-flash-low': 'gemini-4-hydrogen-low',
+  'gemini-3.8-flash-medium': 'gemini-4-hydrogen-medium',
+  'gemini-3.8-flash-high': 'gemini-4-hydrogen-high',
+  'gemini-4-argon-low': 'gemini-4-carbon-low',
+  'gemini-4-argon-medium': 'gemini-4-carbon-medium',
+  'gemini-4-argon-high': 'gemini-4-carbon-high',
+};
 
 function defaultCommandExists(command: string, env: NodeJS.ProcessEnv): boolean {
   const trimmed = command.trim();
@@ -135,6 +156,51 @@ export class PreflightChecker {
             });
           }
         }
+      }
+    }
+
+    const allAgents = [
+      ...(options.agents ?? []),
+      ...(options.doctorAgent ? [options.doctorAgent] : []),
+    ];
+    for (const agent of allAgents) {
+      if (agent.runner !== 'antigravity') continue;
+      const model = (agent.model ?? '').trim();
+      if (!model) {
+        issues.push({
+          severity: 'warning',
+          code: 'MODEL_DEPRECATED',
+          target: `${agent.role}`,
+          message: `Роль «${agent.role}» (antigravity): не выбрана модель.`,
+        });
+      } else if (DEPRECATED_AGY_MODELS[model]) {
+        issues.push({
+          severity: 'error',
+          code: 'MODEL_DEPRECATED',
+          target: `${agent.role}`,
+          message: `Роль «${agent.role}»: устаревшая модель agy.exe «${model}» → замените на «${DEPRECATED_AGY_MODELS[model]}».`,
+        });
+      }
+    }
+
+    if (typeof options.maxStageToolCalls === 'number' && options.maxStageToolCalls > 0 && options.maxStageToolCalls < 40) {
+      issues.push({
+        severity: 'warning',
+        code: 'LOW_TOOL_LIMIT',
+        target: 'maxStageToolCalls',
+        message: `Слишком низкий лимит вызовов инструментов на этап (${options.maxStageToolCalls}); рекомендуется 80–120.`,
+      });
+    }
+
+    for (const op of options.postOperations ?? []) {
+      const full = `${op.command} ${(op.args ?? []).join(' ')}`.trim();
+      if (/docker:run|docker\s+compose\s+up/i.test(full)) {
+        issues.push({
+          severity: 'warning',
+          code: 'RISKY_POST_OP',
+          target: full,
+          message: `Пост-операция «${full}» может перезапустить контейнер трекера во время работы воркера.`,
+        });
       }
     }
 

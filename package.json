@@ -21,6 +21,7 @@
     "cli": "node dist/server/cli.mjs",
     "smoke:mcp": "node scripts/smoke-mcp.mjs",
     "doctor": "npm run build:server && node dist/server/cli.mjs doctor",
+    "audit:workspaces": "node scripts/audit-workspaces.mjs",
     "db:doctor": "node dist/server/cli.mjs doctor",
     "db:migrate": "npm run build:server && node dist/server/cli.mjs db:migrate",
     "db:backup": "npm run build:server && node dist/server/cli.mjs db:backup",
