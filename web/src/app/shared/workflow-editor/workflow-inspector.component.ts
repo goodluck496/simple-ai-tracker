@@ -1,4 +1,4 @@
-import { Component, EventEmitter, Input, OnChanges, Output, SimpleChanges, inject } from '@angular/core';
+import { Component, ElementRef, EventEmitter, HostListener, Input, OnChanges, Output, SimpleChanges, ViewChild, inject } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { ConfirmationService } from 'primeng/api';
 import { ButtonModule } from 'primeng/button';
@@ -70,8 +70,8 @@ import {
         <div class="inspector-head">
           <strong>Узел: {{ node.label }}</strong>
           @if (editable && graph.entryNodeId !== node.id) {
-            <button pButton type="button" size="small" severity="danger" [text]="true" icon="pi pi-trash"
-              title="Удалить узел" (click)="confirmDeleteNode($event, node)"></button>
+            <button #deleteNodeBtn pButton type="button" size="small" severity="danger" [text]="true" icon="pi pi-trash"
+              title="Удалить узел (Delete)" (click)="confirmDeleteNode($event, node)"></button>
           }
         </div>
 
@@ -367,8 +367,8 @@ import {
           <div class="inspector-head">
             <strong>Переход: {{ edge.label || edge.on }}</strong>
             @if (editable) {
-              <button pButton type="button" size="small" severity="danger" [text]="true" icon="pi pi-trash"
-                title="Удалить переход" (click)="confirmDeleteEdge($event, edge)"></button>
+              <button #deleteEdgeBtn pButton type="button" size="small" severity="danger" [text]="true" icon="pi pi-trash"
+                title="Удалить переход (Delete)" (click)="confirmDeleteEdge($event, edge)"></button>
             }
           </div>
 
@@ -635,6 +635,9 @@ import {
 export class WorkflowInspectorComponent implements OnChanges {
   private readonly confirm = inject(ConfirmationService);
 
+  @ViewChild('deleteNodeBtn') private deleteNodeBtn?: ElementRef<HTMLButtonElement>;
+  @ViewChild('deleteEdgeBtn') private deleteEdgeBtn?: ElementRef<HTMLButtonElement>;
+
   @Input({ required: true }) public graph!: WorkflowGraph;
   @Input({ required: true }) public settings!: AutomationSettings;
   @Input() public editable = false;
@@ -718,8 +721,46 @@ export class WorkflowInspectorComponent implements OnChanges {
   }
 
   public confirmDeleteNode(event: Event, node: WorkflowNode): void {
+    this.openDeleteNodeConfirm(event.currentTarget as EventTarget, node);
+  }
+
+  public confirmDeleteEdge(event: Event, edge: WorkflowEdge): void {
+    this.openDeleteEdgeConfirm(event.currentTarget as EventTarget, edge);
+  }
+
+  @HostListener('document:keydown', ['$event'])
+  public onKeyDown(event: KeyboardEvent): void {
+    if (!this.editable || event.key !== 'Delete' || event.repeat || event.ctrlKey || event.altKey || event.metaKey) {
+      return;
+    }
+    const active = document.activeElement as HTMLElement | null;
+    if (active) {
+      const tag = active.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || active.isContentEditable) {
+        return;
+      }
+    }
+    if (document.querySelector('.p-confirmpopup, .p-dialog-mask')) {
+      return;
+    }
+
+    const node = this.selectedNode;
+    if (node && this.graph.entryNodeId !== node.id && this.deleteNodeBtn?.nativeElement) {
+      event.preventDefault();
+      this.openDeleteNodeConfirm(this.deleteNodeBtn.nativeElement, node);
+      return;
+    }
+
+    const edge = this.selectedEdge;
+    if (edge && this.deleteEdgeBtn?.nativeElement) {
+      event.preventDefault();
+      this.openDeleteEdgeConfirm(this.deleteEdgeBtn.nativeElement, edge);
+    }
+  }
+
+  private openDeleteNodeConfirm(target: EventTarget, node: WorkflowNode): void {
     this.confirm.confirm({
-      target: event.currentTarget as EventTarget,
+      target,
       message: `Удалить блок «${node.label}» и все связанные переходы?`,
       icon: 'pi pi-exclamation-triangle',
       acceptLabel: 'Удалить',
@@ -730,9 +771,9 @@ export class WorkflowInspectorComponent implements OnChanges {
     });
   }
 
-  public confirmDeleteEdge(event: Event, edge: WorkflowEdge): void {
+  private openDeleteEdgeConfirm(target: EventTarget, edge: WorkflowEdge): void {
     this.confirm.confirm({
-      target: event.currentTarget as EventTarget,
+      target,
       message: `Удалить переход «${edge.label || edge.on}»?`,
       icon: 'pi pi-exclamation-triangle',
       acceptLabel: 'Удалить',
