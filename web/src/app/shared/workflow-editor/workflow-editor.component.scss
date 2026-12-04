@@ -138,3 +138,37 @@
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+.draft-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 8px 12px;
+  border-radius: 10px;
+  background: rgba(245, 158, 11, 0.14);
+  border: 1px solid rgba(245, 158, 11, 0.5);
+  font-size: 12px;
+}
+
+.draft-label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.draft-badge {
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: #f59e0b;
+  color: #0f172a;
+  font-weight: 800;
+  font-size: 10px;
+  letter-spacing: 0.04em;
+}
+
+.draft-actions {
+  display: flex;
+  gap: 6px;
+}

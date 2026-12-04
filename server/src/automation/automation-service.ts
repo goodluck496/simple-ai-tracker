@@ -568,6 +568,7 @@ export class AutomationService {
         taskType: task.type,
         hasPlan: !!task.plan,
         requiresManualTest: task.requiresManualTest,
+        touchesUi: WorkflowEngine.detectTouchesUi({ tags: task.tags, planContent: task.plan?.content }),
       });
       let initialStage = 0;
       let runSettings = settings;
@@ -1078,6 +1079,10 @@ export class AutomationService {
         hasPlan: !!wfTask.plan,
         verdict: outcome.verdict,
         requiresManualTest: wfTask.requiresManualTest,
+        touchesUi: WorkflowEngine.detectTouchesUi({
+          tags: wfTask.tags,
+          planContent: outcome.plan ?? wfTask.plan?.content,
+        }),
       };
       let wfStepped = WorkflowEngine.step(wfGraph, wfBase, {
         trigger: wfTrigger,

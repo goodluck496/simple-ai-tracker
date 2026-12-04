@@ -96,6 +96,7 @@ export const WorkflowConditionField = {
   ChangedFiles: 'changedFiles',
   Verdict: 'verdict',
   RequiresManualTest: 'requiresManualTest',
+  TouchesUi: 'touchesUi',
 } as const;
 export type WorkflowConditionField = typeof WorkflowConditionField[keyof typeof WorkflowConditionField];
 export const WORKFLOW_CONDITION_FIELDS = Object.values(WorkflowConditionField);

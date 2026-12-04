@@ -61,6 +61,8 @@ export class WorkflowEditorComponent implements OnInit, OnChanges, OnDestroy {
   public addKindChoice: WorkflowNodeKind = WorkflowNodeKind.Agent;
   public fullscreen = false;
   public layoutRevision = 0;
+  public isDirty = false;
+  private draftGraph: WorkflowGraph | null = null;
 
   public currentGraph!: WorkflowGraph;
   public issues: WorkflowValidationIssue[] = [];
@@ -207,8 +209,28 @@ export class WorkflowEditorComponent implements OnInit, OnChanges, OnDestroy {
     if (!preset) return;
     this.drillStack = [];
     this.planProgressSummary = '';
-    this.settings.workflowGraph = preset.build(this.settings);
-    this.selectedNodeId = this.settings.workflowGraph.entryNodeId;
+    this.draftGraph = preset.build(this.settings);
+    this.isDirty = true;
+    this.selectedNodeId = this.draftGraph.entryNodeId;
+    this.selectedEdgeId = null;
+    this.layoutRevision++;
+    this.rebuildView();
+  }
+
+  public commitDraft(): void {
+    if (!this.editable || !this.draftGraph) return;
+    this.settings.workflowGraph = structuredClone(this.draftGraph);
+    this.draftGraph = null;
+    this.isDirty = false;
+    this.rebuildView();
+  }
+
+  public discardDraft(): void {
+    this.draftGraph = null;
+    this.isDirty = false;
+    this.drillStack = [];
+    this.planProgressSummary = '';
+    this.selectedNodeId = null;
     this.selectedEdgeId = null;
     this.layoutRevision++;
     this.rebuildView();
@@ -341,7 +363,7 @@ export class WorkflowEditorComponent implements OnInit, OnChanges, OnDestroy {
 
   private rebuildView(): void {
     if (!this.settings) return;
-    const macro = WorkflowEngine.resolveGraph(this.settings);
+    const macro = this.draftGraph ?? WorkflowEngine.resolveGraph(this.settings);
     this.subGraphRunState = undefined;
     this.planProgressSummary = '';
 
@@ -462,10 +484,10 @@ export class WorkflowEditorComponent implements OnInit, OnChanges, OnDestroy {
   }
 
   private ensureExplicitGraph(): WorkflowGraph {
-    if (!this.settings.workflowGraph) {
-      this.settings.workflowGraph = structuredClone(WorkflowEngine.resolveGraph(this.settings));
+    if (!this.draftGraph) {
+      this.draftGraph = structuredClone(WorkflowEngine.resolveGraph(this.settings));
     }
-    return this.settings.workflowGraph;
+    return this.draftGraph;
   }
 
   private ensureActiveGraph(): WorkflowGraph {
@@ -482,8 +504,9 @@ export class WorkflowEditorComponent implements OnInit, OnChanges, OnDestroy {
   }
 
   private saveActiveGraph(next: WorkflowGraph): void {
+    this.isDirty = true;
     if (!this.drillStack.length) {
-      this.settings.workflowGraph = next;
+      this.draftGraph = next;
       return;
     }
     const replaceAt = (graph: WorkflowGraph, depth: number): WorkflowGraph => {
@@ -499,7 +522,7 @@ export class WorkflowEditorComponent implements OnInit, OnChanges, OnDestroy {
       };
     };
     const macro = this.ensureExplicitGraph();
-    this.settings.workflowGraph = replaceAt(macro, 0);
+    this.draftGraph = replaceAt(macro, 0);
   }
 
   private createDefaultNode(id: string, kind: WorkflowNodeKind, position: { x: number; y: number }): WorkflowNode {

@@ -235,4 +235,35 @@ describe('SAT-78: Graph-driven workflow execution (IF, Action, Parallel/Join, cu
     assert.deepEqual(visited, ['dev', 'rev', 'dev', 'rev', 'senior']);
     assert.equal(res.outcome, 'completed');
   });
+
+  it('WorkflowEngine.detectTouchesUi routes UI tasks through Designer and skips Designer on backend tasks', async () => {
+    assert.equal(WorkflowEngine.detectTouchesUi({ tags: ['ui'] }), true);
+    assert.equal(WorkflowEngine.detectTouchesUi({ planContent: 'Обновить web/src/app/board.component.html' }), true);
+    assert.equal(WorkflowEngine.detectTouchesUi({ tags: ['automation', 'watchdog'], planContent: 'Правка server/src/automation/service.ts' }), false);
+
+    const { WORKFLOW_PRESETS } = await import('../../../shared/automation/workflow-migration.js');
+    const smartPreset = WORKFLOW_PRESETS.find(p => p.id === 'smart-ui-split')!;
+    assert.ok(smartPreset, 'smart-ui-split preset must exist');
+    const settings = baseSettings();
+    settings.agents.push(
+      { id: 'designer', role: AgentRole.Designer, runner: 'codex', connectionId: 'conn-1', model: 'm1', instructions: '' },
+      { id: 'visual', role: AgentRole.VisualValidator, runner: 'codex', connectionId: 'conn-1', model: 'm1', instructions: '' },
+    );
+    const graph = smartPreset.build(settings);
+
+    const backendVisited: string[] = [];
+    await WorkflowEngine.executeGraph(graph, {
+      runAgent: node => { backendVisited.push(node.id); return { trigger: WorkflowEdgeTrigger.Pass, verdict: AgentVerdict.Pass }; },
+    }, { conditionContext: { touchesUi: false } });
+    assert.ok(!backendVisited.includes('smart-designer'), 'Backend task must skip Designer');
+    assert.ok(!backendVisited.includes('smart-visual'), 'Backend task must skip VisualValidator');
+    assert.ok(backendVisited.includes('smart-dev'));
+
+    const uiVisited: string[] = [];
+    await WorkflowEngine.executeGraph(graph, {
+      runAgent: node => { uiVisited.push(node.id); return { trigger: WorkflowEdgeTrigger.Pass, verdict: AgentVerdict.Pass }; },
+    }, { conditionContext: { touchesUi: true } });
+    assert.ok(uiVisited.includes('smart-designer'), 'UI task must include Designer');
+    assert.ok(uiVisited.includes('smart-visual'), 'UI task must include VisualValidator');
+  });
 });

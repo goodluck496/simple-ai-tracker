@@ -2,6 +2,20 @@
   <div class="fullscreen-backdrop" (click)="toggleFullscreen()"></div>
 }
 <div class="workflow-editor" [class.is-fullscreen]="fullscreen">
+  @if (editable && isDirty) {
+    <div class="draft-banner" role="status">
+      <div class="draft-label">
+        <span class="draft-badge">ЧЕРНОВИК</span>
+        <span>Есть неприменённые изменения графа — они не вступят в силу, пока вы не нажмёте «Применить граф».</span>
+      </div>
+      <div class="draft-actions">
+        <button pButton type="button" size="small" severity="success" icon="pi pi-check"
+          label="Применить граф" [disabled]="issues.length > 0" (click)="commitDraft()"></button>
+        <button pButton type="button" size="small" severity="secondary" [outlined]="true" icon="pi pi-undo"
+          label="Отменить изменения" (click)="discardDraft()"></button>
+      </div>
+    </div>
+  }
   @if (drillStack.length) {
     <div class="drill-breadcrumbs">
       <button pButton type="button" size="small" severity="secondary" [outlined]="true"

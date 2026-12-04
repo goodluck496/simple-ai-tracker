@@ -36,6 +36,7 @@ export interface WorkflowConditionContext {
   changedFiles?: string[];
   verdict?: AgentVerdict;
   requiresManualTest?: boolean;
+  touchesUi?: boolean;
 }
 
 export interface WorkflowStepInput {
@@ -762,6 +763,30 @@ export class WorkflowEngine {
       case WorkflowConditionField.ChangedFiles: return ctx.changedFiles;
       case WorkflowConditionField.Verdict: return ctx.verdict;
       case WorkflowConditionField.RequiresManualTest: return ctx.requiresManualTest;
+      case WorkflowConditionField.TouchesUi: return ctx.touchesUi;
     }
+  }
+
+  /**
+   * Determines whether a task/plan touches UI/frontend layers (to route through Designer/VisualValidator
+   * or skip them on pure backend/infra tasks).
+   */
+  public static detectTouchesUi(input: {
+    tags?: ReadonlyArray<string | { name: string }>;
+    planContent?: string | null;
+    changedFiles?: readonly string[];
+  }): boolean {
+    const uiTagPattern = /^(ui|ux|frontend|design|css|scss|angular|web|layout|верстка|дизайн)$/i;
+    if (input.tags?.some(t => uiTagPattern.test((typeof t === 'string' ? t : t.name).trim()))) {
+      return true;
+    }
+    const uiFilePattern = /(?:^|\/)(?:web|frontend|client)\/|\.(?:component\.ts|html|scss|css|vue|tsx|jsx)$/i;
+    if (input.changedFiles?.some(f => uiFilePattern.test(f.replace(/\\/g, '/')))) {
+      return true;
+    }
+    if (input.planContent && /(?:web\/src\/|\.component\.ts|\.component\.html|\.component\.scss|\bp-table\b|\bp-dialog\b|\bp-select\b|PrimeNG)/i.test(input.planContent)) {
+      return true;
+    }
+    return false;
   }
 }
