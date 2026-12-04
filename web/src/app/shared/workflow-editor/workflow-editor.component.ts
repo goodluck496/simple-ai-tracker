@@ -1,4 +1,4 @@
-import { Component, HostListener, Input, OnChanges, OnDestroy, OnInit, ViewChild } from '@angular/core';
+import { Component, EventEmitter, HostListener, Input, OnChanges, OnDestroy, OnInit, Output, ViewChild } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import type { MenuItem } from 'primeng/api';
 import { ButtonModule } from 'primeng/button';
@@ -64,6 +64,8 @@ export class WorkflowEditorComponent implements OnInit, OnChanges, OnDestroy {
   @Input() public run?: AgentRun;
   @Input() public editable = false;
 
+  @Output() public readonly graphCommitted = new EventEmitter<WorkflowGraph>();
+
   @ViewChild('canvasContextMenu') public canvasContextMenu?: ContextMenu;
 
   public selectedNodeId: string | null = null;
@@ -94,14 +96,56 @@ export class WorkflowEditorComponent implements OnInit, OnChanges, OnDestroy {
   private simTick = 0;
 
   public readonly presetOptions = WORKFLOW_PRESETS.map(p => ({ label: p.name, value: p.id }));
-  public readonly addNodeOptions: { label: string; value: WorkflowNodeKind; icon: string; color: string }[] = [
-    { label: 'ИИ-Агент', value: WorkflowNodeKind.Agent, icon: 'pi pi-microchip-ai', color: '#8b5cf6' },
-    { label: 'Проверка (Check)', value: WorkflowNodeKind.Check, icon: 'pi pi-cog', color: '#22c55e' },
-    { label: 'Условие (IF)', value: WorkflowNodeKind.Condition, icon: 'pi pi-directions', color: '#eab308' },
-    { label: 'Системное действие', value: WorkflowNodeKind.Action, icon: 'pi pi-bolt', color: '#06b6d4' },
-    { label: 'Ручной этап', value: WorkflowNodeKind.Human, icon: 'pi pi-user', color: '#f43f5e' },
-    { label: 'Параллель', value: WorkflowNodeKind.Parallel, icon: 'pi pi-sitemap', color: '#6366f1' },
-    { label: 'Слияние (Join)', value: WorkflowNodeKind.Join, icon: 'pi pi-sliders-h', color: '#6366f1' },
+  public readonly addNodeOptions: { label: string; value: WorkflowNodeKind; icon: string; color: string; description: string }[] = [
+    {
+      label: 'ИИ-Агент',
+      value: WorkflowNodeKind.Agent,
+      icon: 'pi pi-microchip-ai',
+      color: '#8b5cf6',
+      description: 'Запускает агента команды (Аналитик, Дизайнер, Разработчик, Ревьюер) со своей моделью, MCP и промптом.',
+    },
+    {
+      label: 'Проверка (Check)',
+      value: WorkflowNodeKind.Check,
+      icon: 'pi pi-cog',
+      color: '#22c55e',
+      description: 'Запускает команды тестов, сборки, линтера и проверяет чистоту Git (0 токенов LLM).',
+    },
+    {
+      label: 'Условие (IF)',
+      value: WorkflowNodeKind.Condition,
+      icon: 'pi pi-directions',
+      color: '#eab308',
+      description: 'Ветвит граф на 2 выхода: зелёный «✓ Да» и красный «✕ Нет» (например, «Затрагивает UI?»).',
+    },
+    {
+      label: 'Системное действие',
+      value: WorkflowNodeKind.Action,
+      icon: 'pi pi-bolt',
+      color: '#06b6d4',
+      description: 'Операция без LLM (0 токенов): Git Commit, Squash Merge, Shell-команда, MCP-вызов или HTTP-запрос.',
+    },
+    {
+      label: 'Ручной этап',
+      value: WorkflowNodeKind.Human,
+      icon: 'pi pi-user',
+      color: '#f43f5e',
+      description: 'Ставит пайплайн на паузу и ждёт человека: ручная приёмка, согласование плана или ответы на вопросы.',
+    },
+    {
+      label: 'Параллель',
+      value: WorkflowNodeKind.Parallel,
+      icon: 'pi pi-sitemap',
+      color: '#6366f1',
+      description: 'Запускает одновременно 2+ независимых веток (напр., Ревьюер + UI-валидатор). В конце ставится «Слияние».',
+    },
+    {
+      label: 'Слияние (Join)',
+      value: WorkflowNodeKind.Join,
+      icon: 'pi pi-sliders-h',
+      color: '#6366f1',
+      description: 'Не конец графа, а точка сбора после «Параллель»: ждёт окончания веток и ведёт 1 линию дальше.',
+    },
   ];
 
   public ngOnInit(): void {
@@ -119,6 +163,14 @@ export class WorkflowEditorComponent implements OnInit, OnChanges, OnDestroy {
   @HostListener('document:keydown.escape')
   public onEscape(): void {
     if (this.fullscreen) this.fullscreen = false;
+  }
+
+  @HostListener('window:beforeunload', ['$event'])
+  public onBeforeUnload(event: BeforeUnloadEvent): void {
+    if (this.editable && this.isDirty) {
+      event.preventDefault();
+      event.returnValue = '';
+    }
   }
 
   public toggleFullscreen(): void {
@@ -252,10 +304,12 @@ export class WorkflowEditorComponent implements OnInit, OnChanges, OnDestroy {
     this.newlyAddedNodeIds.clear();
     this.refreshVisibleBannerIssues();
     if (this.issues.length > 0) return;
-    this.settings.workflowGraph = structuredClone(this.draftGraph);
+    const committed = structuredClone(this.draftGraph);
+    this.settings.workflowGraph = committed;
     this.draftGraph = null;
     this.isDirty = false;
     this.rebuildView();
+    this.graphCommitted.emit(committed);
   }
 
   public discardDraft(): void {

@@ -314,11 +314,28 @@ import {
               [maxSelectedLabels]="2" selectedItemsLabel="Выбрано веток: {0}"
               placeholder="Выберите минимум 2 ветки" appendTo="body" [fluid]="true" />
           </label>
-          @if (node.branchNodeIds.length < 2) {
-            <div class="key-help-box accent">
-              Выберите минимум <strong>2 узла</strong>, которые должны запускаться одновременно.
-            </div>
-          }
+          <div class="key-help-box" [class.accent]="node.branchNodeIds.length < 2">
+            <div><strong>Как работает Параллель:</strong> запускает выбранные узлы одновременно (например, Ревьюер + Визуальный валидатор).</div>
+            <div><strong>Что дальше:</strong> выберите минимум <b>2 узла</b> выше, а выходы этих узлов сведите в один блок <b>«Слияние (Join)»</b>.</div>
+          </div>
+        }
+
+        @if (node.kind === 'join') {
+          <label class="field">Режим ожидания веток (mode)
+            <p-select [disabled]="!editable" [options]="joinModeOptions" optionLabel="label" optionValue="value"
+              [ngModel]="node.mode" (ngModelChange)="updateNode({ mode: $event })" appendTo="body" [fluid]="true">
+              <ng-template #item let-opt>
+                <div class="opt-rich">
+                  <span class="opt-title">{{ opt.label }}</span>
+                  <small class="opt-desc">{{ opt.description }}</small>
+                </div>
+              </ng-template>
+            </p-select>
+          </label>
+          <div class="key-help-box">
+            <div><strong>Это не конец графа!</strong> «Слияние (Join)» — точка сбора после «Параллель»: ждёт окончания параллельных веток и объединяет их в 1 линию.</div>
+            <div><strong>Как подключить:</strong> заведите в него выходы параллельных веток, а от него протяните одну трубу к следующему шагу (например, «Ручная приёмка»).</div>
+          </div>
         }
 
         @if (blockGuide(node.kind); as guide) {
@@ -674,6 +691,18 @@ export class WorkflowInspectorComponent implements OnChanges {
     value: v,
   }));
   public readonly httpMethodOptions = (['GET', 'POST', 'PUT', 'PATCH'] as const).map(v => ({ label: v, value: v }));
+  public readonly joinModeOptions = [
+    {
+      value: 'all' as const,
+      label: 'Ждать все ветки (all)',
+      description: 'Идёт дальше только после того, как завершатся ВСЕ входящие параллельные ветки.',
+    },
+    {
+      value: 'any' as const,
+      label: 'Ждать первую готовую (any)',
+      description: 'Идёт дальше сразу, как только успешно завершится хотя бы одна входящая ветка.',
+    },
+  ];
   public readonly mcpArgsPlaceholder = '{"name": "{{task.id}}.png"}';
   public readonly httpBodyPlaceholder = '{"task": "{{task.id}}", "branch": "{{run.branch}}"}';
   public readonly humanOptions: HumanKindMeta[] = WORKFLOW_HUMAN_KINDS.map(v => HUMAN_KIND_META[v]);

@@ -7,5 +7,5 @@
 }
 <sat-task-routing [settings]="settings" [run]="run" [editable]="editable" [browserEditable]="browserEditable" />
 <div style="margin-top: 10px;">
-  <sat-workflow-editor [settings]="settings" [run]="run" [editable]="editable" />
+  <sat-workflow-editor [settings]="settings" [run]="run" [editable]="editable" (graphCommitted)="graphCommitted.emit($event)" />
 </div>

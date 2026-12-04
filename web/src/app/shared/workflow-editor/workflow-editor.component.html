@@ -7,11 +7,11 @@
       <div class="draft-banner" role="status">
         <div class="draft-label">
           <span class="draft-badge">ЧЕРНОВИК</span>
-          <span>Есть неприменённые изменения графа — они не вступят в силу, пока вы не нажмёте «Применить граф».</span>
+          <span>Изменения черновика ещё не сохранены — нажмите «Применить и сохранить граф», чтобы записать их в настройки проекта.</span>
         </div>
         <div class="draft-actions">
-          <button pButton type="button" size="small" severity="success" icon="pi pi-check"
-            label="Применить граф" [disabled]="visibleBannerIssues.length > 0" (click)="commitDraft()"></button>
+          <button pButton type="button" size="small" severity="success" icon="pi pi-save"
+            label="Применить и сохранить граф" [disabled]="visibleBannerIssues.length > 0" (click)="commitDraft()"></button>
           <button pButton type="button" size="small" severity="secondary" [outlined]="true" icon="pi pi-undo"
             label="Отменить изменения" (click)="discardDraft()"></button>
         </div>
@@ -58,10 +58,13 @@
               }
             </ng-template>
             <ng-template #item let-opt>
-              <span class="kind-option">
+              <div class="kind-option-rich">
                 <span class="kind-dot" [style.background]="opt.color"><i [class]="opt.icon"></i></span>
-                <span>{{ opt.label }}</span>
-              </span>
+                <div class="kind-option-text">
+                  <strong class="kind-option-title">{{ opt.label }}</strong>
+                  <small class="kind-option-desc">{{ opt.description }}</small>
+                </div>
+              </div>
             </ng-template>
           </p-select>
           <button pButton type="button" size="small" icon="pi pi-plus" label="Добавить блок"

@@ -219,6 +219,34 @@
   gap: 6px;
 }
 
+.kind-option-rich {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  max-width: 320px;
+  white-space: normal;
+  padding: 2px 0;
+}
+
+.kind-option-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.kind-option-title {
+  font-size: 12.5px;
+  font-weight: 700;
+  line-height: 1.25;
+}
+
+.kind-option-desc {
+  font-size: 11px;
+  line-height: 1.35;
+  opacity: 0.78;
+}
+
 .block-guide-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(360px, 1fr));

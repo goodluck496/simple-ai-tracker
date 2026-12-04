@@ -9,6 +9,7 @@ import { SelectModule } from 'primeng/select';
 import { SelectButtonModule } from 'primeng/selectbutton';
 import { StepperModule } from 'primeng/stepper';
 import { WorkflowEditorComponent } from '../../shared/workflow-editor/workflow-editor.component';
+import type { WorkflowGraph } from '../../../../../shared/automation/workflow-graph';
 import { AgentRole, WRITABLE_AGENT_ROLES,
   type AgentProfile, type AgentRun, type AutomationSettings, type PipelineRoute } from '../../../../../shared/automation/contracts';
 import { PipelinePolicy } from '../../../../../shared/automation/pipeline-policy';
@@ -32,6 +33,7 @@ export class PipelineFlowComponent {
   @Output() public readonly includeAgent = new EventEmitter<string>();
   @Output() public readonly createAgent = new EventEmitter<AgentRole>();
   @Output() public readonly excludeAgent = new EventEmitter<string>();
+  @Output() public readonly graphCommitted = new EventEmitter<WorkflowGraph>();
 
   public selected = -1;
   public viewMode: 'graph' | 'list' = 'graph';
