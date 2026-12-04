@@ -15,7 +15,7 @@
   </div>
 
   <div class="canvas-hint">
-    Колесо мыши — масштаб · Зажать фон — сдвиг · Тащить блок — перемещение · Жёлтый порт → связь
+    Колесо — масштаб · Фон — сдвиг · Жёлтый порт → связь · <span class="legend-dot tone-true">✓ Да</span> · <span class="legend-dot tone-false">✕ Нет</span> · <span class="legend-dot tone-retry">↺ Доработка</span> · Клик по трубе — триггер
   </div>
 
   <f-flow fDraggable (fLoaded)="onLoaded()" (fCreateConnection)="onCreateConnection($event)"
@@ -32,6 +32,7 @@
       @for (edge of edges; track edge.id) {
         <f-connection
           class="cartoon-pipe"
+          [attr.data-tone]="edge.triggerTone"
           [class.pipe-active]="edge.isActive"
           [class.pipe-passed]="edge.isPassed"
           [class.pipe-retry]="edge.isRetry"
@@ -43,12 +44,17 @@
           fType="bezier"
           fBehavior="fixed">
 
-          <div fConnectionContent [position]="0.5" class="pipe-badge-wrap" (click)="selectEdge(edge.id, $event)">
-            <span class="pipe-badge" [class.active]="edge.isActive" [class.retry]="edge.isRetry" [class.error]="edge.hasError">
+          <div fConnectionContent [position]="0.5" class="pipe-badge-wrap" [title]="edge.tooltip" (click)="selectEdge(edge.id, $event)">
+            <span class="pipe-badge" [attr.data-tone]="edge.triggerTone" [class.active]="edge.isActive" [class.retry]="edge.isRetry" [class.error]="edge.hasError">
               @if (edge.isActive) {
                 <span class="impulse-dot" aria-hidden="true"></span>
+              } @else {
+                <span class="pipe-trigger-icon" [attr.data-tone]="edge.triggerTone" aria-hidden="true">{{ edge.triggerIcon }}</span>
               }
               <span>{{ edge.label }}</span>
+              @if (edge.trigger !== 'pass' && edge.label.toLowerCase() !== edge.triggerShortLabel.toLowerCase()) {
+                <small class="pipe-trigger-tag" [attr.data-tone]="edge.triggerTone">{{ edge.triggerShortLabel }}</small>
+              }
               @if (edge.maxTraversals !== undefined) {
                 <small class="pipe-count">{{ edge.traversals }}/{{ edge.maxTraversals }}</small>
               }

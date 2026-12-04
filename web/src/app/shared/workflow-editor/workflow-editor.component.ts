@@ -27,6 +27,12 @@ import { WORKFLOW_PRESETS } from '../../../../../shared/automation/workflow-migr
 import { WorkflowGraphValidator, type WorkflowValidationIssue } from '../../../../../shared/automation/workflow-validator';
 import { FoblexWorkflowCanvasComponent } from './foblex-workflow-canvas.component';
 import { WorkflowInspectorComponent } from './workflow-inspector.component';
+import {
+  HUMAN_KIND_META,
+  describeCondition,
+  getEdgeTriggerMeta,
+  smartDefaultTriggerForNode,
+} from './workflow-labels';
 import type {
   CanvasEdgeCreateEvent,
   CanvasEdgeView,
@@ -166,12 +172,15 @@ export class WorkflowEditorComponent implements OnInit, OnChanges, OnDestroy {
     if (!this.editable) return;
     const graph = this.ensureActiveGraph();
     const id = `edge-${Date.now().toString(36)}-${Math.floor(Math.random() * 1000)}`;
+    const sourceNode = graph.nodes.find(n => n.id === event.fromNodeId);
+    const trigger = smartDefaultTriggerForNode(sourceNode, graph.edges);
+    const meta = getEdgeTriggerMeta(trigger);
     const newEdge: WorkflowEdge = {
       id,
       from: event.fromNodeId,
       to: event.toNodeId,
-      on: WorkflowEdgeTrigger.Pass,
-      label: 'Далее',
+      on: trigger,
+      label: meta.defaultPipeLabel,
     };
     this.saveActiveGraph({ ...graph, edges: [...graph.edges, newEdge] });
     this.selectedNodeId = null;
@@ -189,12 +198,13 @@ export class WorkflowEditorComponent implements OnInit, OnChanges, OnDestroy {
     if (!this.editable || event.fromNodeId === event.toNodeId) return;
     const graph = this.ensureActiveGraph();
     const id = `edge-${Date.now().toString(36)}-${Math.floor(Math.random() * 1000)}`;
+    const meta = getEdgeTriggerMeta(event.trigger);
     const newEdge: WorkflowEdge = {
       id,
       from: event.fromNodeId,
       to: event.toNodeId,
       on: event.trigger,
-      label: event.trigger === WorkflowEdgeTrigger.Pass ? 'Далее' : event.trigger,
+      label: meta.defaultPipeLabel,
     };
     this.saveActiveGraph({ ...graph, edges: [...graph.edges, newEdge] });
     this.selectedNodeId = null;
@@ -458,19 +468,28 @@ export class WorkflowEditorComponent implements OnInit, OnChanges, OnDestroy {
     });
 
     this.canvasEdges = this.currentGraph.edges.map(edge => {
+      const meta = getEdgeTriggerMeta(edge.on);
       const isRetry = edge.on === WorkflowEdgeTrigger.ChangesRequested || edge.on === WorkflowEdgeTrigger.CheckFailed;
       const isActive = state?.activeEdgeId === edge.id
         || (!!state?.activeNodeId && edge.to === state.activeNodeId
           && (state.nodeStatus === WorkflowNodeStatus.Pulsing || state.nodeStatus === WorkflowNodeStatus.Retrying)
           && !state.activeEdgeId);
       const traversals = state?.edgeTraversals?.[edge.id] ?? 0;
+      const rawLabel = (edge.label ?? '').trim();
+      const displayLabel = !rawLabel || rawLabel === edge.on || (rawLabel === 'Далее' && edge.on !== WorkflowEdgeTrigger.Pass)
+        ? meta.defaultPipeLabel
+        : rawLabel;
 
       return {
         id: edge.id,
         from: edge.from,
         to: edge.to,
-        label: edge.label || edge.on,
+        label: displayLabel,
         trigger: edge.on,
+        triggerIcon: meta.icon,
+        triggerShortLabel: meta.shortLabel,
+        triggerTone: meta.tone,
+        tooltip: `Триггер: ${meta.label} — ${meta.description}`,
         isActive,
         isPassed: passedEdges.has(edge.id) || traversals > 0,
         isRetry,
@@ -570,7 +589,7 @@ export class WorkflowEditorComponent implements OnInit, OnChanges, OnDestroy {
       case WorkflowNodeKind.Check:
         return `${(node.commands ?? this.settings.checks).length} команд(ы)`;
       case WorkflowNodeKind.Condition:
-        return `${node.condition.field} ${node.condition.op}`;
+        return describeCondition(node.condition);
       case WorkflowNodeKind.Action: {
         if (node.action === 'shell_command') return node.config?.command ? `$ ${node.config.command} ${(node.config.args ?? []).join(' ')}`.trim() : 'shell_command';
         if (node.action === 'mcp_call') return node.config?.mcpServer && node.config?.mcpTool ? `MCP ${node.config.mcpServer}/${node.config.mcpTool}` : 'mcp_call';
@@ -578,7 +597,7 @@ export class WorkflowEditorComponent implements OnInit, OnChanges, OnDestroy {
         return node.action;
       }
       case WorkflowNodeKind.Human:
-        return node.humanKind;
+        return HUMAN_KIND_META[node.humanKind]?.shortLabel ?? node.humanKind;
       case WorkflowNodeKind.Parallel:
         return `${node.branchNodeIds.length} веток`;
       case WorkflowNodeKind.Join:
@@ -599,8 +618,8 @@ export class WorkflowEditorComponent implements OnInit, OnChanges, OnDestroy {
     switch (node.kind) {
       case WorkflowNodeKind.Condition:
         return {
-          conditionExpr: `${node.condition.field} ${node.condition.op}${node.condition.value !== undefined ? ' ' + String(node.condition.value) : ''}`,
-          detailLines: ['Ветка «Да» (true) и «Нет» (false)', 'Вычисляется мгновенно без вызова LLM'],
+          conditionExpr: describeCondition(node.condition),
+          detailLines: ['Зелёная труба — «Да» (true), красная — «Нет» (false)', 'Вычисляется мгновенно без вызова LLM'],
         };
       case WorkflowNodeKind.Agent: {
         const profile = this.settings.agents.find(a => a.id === node.profileId);

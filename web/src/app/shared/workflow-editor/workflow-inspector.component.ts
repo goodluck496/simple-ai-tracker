@@ -1,4 +1,4 @@
-import { Component, EventEmitter, Input, Output, inject } from '@angular/core';
+import { Component, EventEmitter, Input, OnChanges, Output, SimpleChanges, inject } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { ConfirmationService } from 'primeng/api';
 import { ButtonModule } from 'primeng/button';
@@ -27,6 +27,19 @@ import {
   type WorkflowGraph,
   type WorkflowNode,
 } from '../../../../../shared/automation/workflow-graph';
+import {
+  CONDITION_FIELD_META,
+  CONDITION_OP_META,
+  EDGE_TRIGGER_META,
+  HUMAN_KIND_META,
+  getEdgeTriggerMeta,
+  isAutoEdgeLabel,
+  smartDefaultTriggerForNode,
+  type ConditionFieldMeta,
+  type ConditionOpMeta,
+  type EdgeTriggerMeta,
+  type HumanKindMeta,
+} from './workflow-labels';
 
 /**
  * Rich PrimeNG inspector for editing nodes (prompts/instructions, MCP servers,
@@ -157,19 +170,51 @@ import {
         @if (node.kind === 'condition') {
           <label class="field">Поле условия
             <p-select [disabled]="!editable" [options]="conditionFieldOptions" optionLabel="label" optionValue="value"
-              [ngModel]="node.condition.field" (ngModelChange)="updateCondition({ field: $event })" appendTo="body" [fluid]="true" />
+              [ngModel]="node.condition.field" (ngModelChange)="updateCondition({ field: $event })" appendTo="body" [fluid]="true">
+              <ng-template #item let-opt>
+                <div class="opt-rich">
+                  <span class="opt-title">{{ opt.label }}</span>
+                  <small class="opt-desc">{{ opt.description }}</small>
+                </div>
+              </ng-template>
+            </p-select>
           </label>
-          <label class="field">Оператор
+          @if (conditionFieldMeta(node.condition.field); as fieldMeta) {
+            <div class="key-help-box">
+              <div><strong>Что проверяет:</strong> {{ fieldMeta.description }}</div>
+              <div><strong>Примеры значений:</strong> {{ fieldMeta.exampleValues }}</div>
+            </div>
+          }
+
+          <label class="field">Оператор сравнения
             <p-select [disabled]="!editable" [options]="conditionOpOptions" optionLabel="label" optionValue="value"
-              [ngModel]="node.condition.op" (ngModelChange)="updateCondition({ op: $event })" appendTo="body" [fluid]="true" />
+              [ngModel]="node.condition.op" (ngModelChange)="updateCondition({ op: $event })" appendTo="body" [fluid]="true">
+              <ng-template #item let-opt>
+                <div class="opt-rich">
+                  <span class="opt-title">{{ opt.label }}</span>
+                  <small class="opt-desc">{{ opt.description }}</small>
+                </div>
+              </ng-template>
+            </p-select>
           </label>
+          @if (conditionOpMeta(node.condition.op); as opMeta) {
+            <div class="key-help-box">
+              <div><strong>Как сравнивает:</strong> {{ opMeta.description }}</div>
+            </div>
+          }
+
           @if (node.condition.op !== 'truthy' && node.condition.op !== 'falsy') {
-            <label class="field">Значение
+            <label class="field">Значение для сравнения
               <input pInputText type="text" [disabled]="!editable"
                 [ngModel]="formatConditionValue(node.condition.value)"
+                [placeholder]="conditionFieldMeta(node.condition.field)?.exampleValues ?? ''"
                 (ngModelChange)="updateConditionValue($event)" />
             </label>
           }
+
+          <div class="key-help-box accent">
+            <strong>Как настроить ветки:</strong> протяните от этого блока две трубы — одну с триггером <b>«✓ Да (true)»</b>, вторую с триггером <b>«✕ Нет (false)»</b>.
+          </div>
         }
 
         @if (node.kind === 'action') {
@@ -244,8 +289,18 @@ import {
         @if (node.kind === 'human') {
           <label class="field">Тип участия человека
             <p-select [disabled]="!editable" [options]="humanOptions" optionLabel="label" optionValue="value"
-              [ngModel]="node.humanKind" (ngModelChange)="updateNode({ humanKind: $event })" appendTo="body" [fluid]="true" />
+              [ngModel]="node.humanKind" (ngModelChange)="updateNode({ humanKind: $event })" appendTo="body" [fluid]="true">
+              <ng-template #item let-opt>
+                <div class="opt-rich">
+                  <span class="opt-title">{{ opt.label }}</span>
+                  <small class="opt-desc">{{ opt.description }}</small>
+                </div>
+              </ng-template>
+            </p-select>
           </label>
+          @if (humanKindMeta(node.humanKind); as hMeta) {
+            <div class="key-help-box">{{ hMeta.description }}</div>
+          }
         }
 
         @if (node.kind === 'parallel') {
@@ -262,7 +317,19 @@ import {
             <p-select [options]="otherNodeOptions" optionLabel="label" optionValue="value"
               [(ngModel)]="linkTargetId" placeholder="Куда вести связь" appendTo="body" [fluid]="true" />
             <p-select [options]="triggerOptions" optionLabel="label" optionValue="value"
-              [(ngModel)]="linkTrigger" appendTo="body" [fluid]="true" />
+              [(ngModel)]="linkTrigger" appendTo="body" [fluid]="true">
+              <ng-template #item let-opt>
+                <div class="opt-rich">
+                  <span class="opt-title"><span class="opt-pill" [attr.data-tone]="opt.tone">{{ opt.icon }}</span> {{ opt.label }}</span>
+                  <small class="opt-desc">{{ opt.description }}</small>
+                </div>
+              </ng-template>
+            </p-select>
+            @if (edgeTriggerMeta(linkTrigger); as tMeta) {
+              <div class="key-help-box">
+                <div><strong>Когда сработает:</strong> {{ tMeta.description }}</div>
+              </div>
+            }
             <button pButton type="button" size="small" icon="pi pi-link" label="Связать узлы"
               [disabled]="!linkTargetId" (click)="emitLink(node.id)"></button>
           </div>
@@ -287,10 +354,23 @@ import {
               (ngModelChange)="updateEdge({ label: $event })" />
           </label>
 
-          <label class="field">Триггер перехода
+          <label class="field">Триггер перехода (когда идёт по этой линии)
             <p-select [disabled]="!editable" [options]="triggerOptions" optionLabel="label" optionValue="value"
-              [ngModel]="edge.on" (ngModelChange)="updateEdge({ on: $event })" appendTo="body" [fluid]="true" />
+              [ngModel]="edge.on" (ngModelChange)="onEdgeTriggerChange(edge, $event)" appendTo="body" [fluid]="true">
+              <ng-template #item let-opt>
+                <div class="opt-rich">
+                  <span class="opt-title"><span class="opt-pill" [attr.data-tone]="opt.tone">{{ opt.icon }}</span> {{ opt.label }}</span>
+                  <small class="opt-desc">{{ opt.description }}</small>
+                </div>
+              </ng-template>
+            </p-select>
           </label>
+          @if (edgeTriggerMeta(edge.on); as tMeta) {
+            <div class="key-help-box" [attr.data-tone]="tMeta.tone">
+              <div><strong>Когда срабатывает:</strong> {{ tMeta.description }}</div>
+              <div><strong>Где использовать:</strong> {{ tMeta.whenToUse }}</div>
+            </div>
+          }
 
           <label class="field">Лимит проходов (maxTraversals)
             <p-inputnumber [disabled]="!editable" [min]="0" [max]="10" [step]="1" [useGrouping]="false"
@@ -371,9 +451,88 @@ import {
       color: #475569;
       line-height: 1.4;
     }
+    .key-help-box {
+      display: grid;
+      gap: 4px;
+      padding: 8px 10px;
+      border-radius: 10px;
+      border: 1.5px solid #cbd5e1;
+      background: #f8fafc;
+      color: #334155;
+      font-size: 11.5px;
+      line-height: 1.4;
+    }
+    .key-help-box.accent {
+      border-color: #eab308;
+      background: #fefce8;
+      color: #713f12;
+    }
+    .key-help-box[data-tone='true'] {
+      border-color: #10b981;
+      background: #ecfdf5;
+      color: #065f46;
+    }
+    .key-help-box[data-tone='false'] {
+      border-color: #f43f5e;
+      background: #fff1f2;
+      color: #9f1239;
+    }
+    .key-help-box[data-tone='retry'] {
+      border-color: #f97316;
+      background: #fff7ed;
+      color: #9a3412;
+    }
+    .key-help-box[data-tone='questions'] {
+      border-color: #eab308;
+      background: #fefce8;
+      color: #854d0e;
+    }
+    .key-help-box[data-tone='danger'] {
+      border-color: #ef4444;
+      background: #fef2f2;
+      color: #991b1b;
+    }
+    .opt-rich {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      max-width: 300px;
+      white-space: normal;
+      line-height: 1.3;
+    }
+    .opt-title {
+      font-weight: 700;
+      font-size: 12.5px;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .opt-desc {
+      font-size: 11px;
+      opacity: 0.78;
+    }
+    .opt-pill {
+      display: inline-grid;
+      place-items: center;
+      width: 18px;
+      height: 18px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 900;
+      background: #e2e8f0;
+      color: #0f172a;
+      flex-shrink: 0;
+    }
+    .opt-pill[data-tone='true'] { background: #10b981; color: #fff; }
+    .opt-pill[data-tone='false'] { background: #f43f5e; color: #fff; }
+    .opt-pill[data-tone='retry'] { background: #f97316; color: #fff; }
+    .opt-pill[data-tone='questions'] { background: #eab308; color: #1e293b; }
+    .opt-pill[data-tone='danger'] { background: #ef4444; color: #fff; }
+    .opt-pill[data-tone='pass'] { background: #334155; color: #fff; }
+    .opt-pill[data-tone='default'] { background: #6366f1; color: #fff; }
   `],
 })
-export class WorkflowInspectorComponent {
+export class WorkflowInspectorComponent implements OnChanges {
   private readonly confirm = inject(ConfirmationService);
 
   @Input({ required: true }) public graph!: WorkflowGraph;
@@ -393,13 +552,13 @@ export class WorkflowInspectorComponent {
   public linkTargetId = '';
   public linkTrigger: WorkflowEdgeTrigger = WorkflowEdgeTrigger.Pass;
 
-  public readonly triggerOptions = WORKFLOW_EDGE_TRIGGERS.map(v => ({ label: v, value: v }));
+  public readonly triggerOptions: EdgeTriggerMeta[] = WORKFLOW_EDGE_TRIGGERS.map(v => EDGE_TRIGGER_META[v]);
   public readonly exhaustedOptions = WORKFLOW_EXHAUSTED_ACTIONS.map(v => ({
     label: v === 'stop' ? 'Остановить' : v === 'ask' ? 'Спросить человека' : 'Эскалация на узел (fallback)',
     value: v,
   }));
-  public readonly conditionFieldOptions = WORKFLOW_CONDITION_FIELDS.map(v => ({ label: v, value: v }));
-  public readonly conditionOpOptions = WORKFLOW_CONDITION_OPS.map(v => ({ label: v, value: v }));
+  public readonly conditionFieldOptions: ConditionFieldMeta[] = WORKFLOW_CONDITION_FIELDS.map(v => CONDITION_FIELD_META[v]);
+  public readonly conditionOpOptions: ConditionOpMeta[] = WORKFLOW_CONDITION_OPS.map(v => CONDITION_OP_META[v]);
   public readonly actionOptions = WORKFLOW_ACTION_KINDS.map(v => ({
     label: v === 'mcp_call' ? 'Функция: MCP-вызов'
       : v === 'shell_command' ? 'Функция: Shell-команда'
@@ -414,7 +573,37 @@ export class WorkflowInspectorComponent {
   public readonly httpMethodOptions = (['GET', 'POST', 'PUT', 'PATCH'] as const).map(v => ({ label: v, value: v }));
   public readonly mcpArgsPlaceholder = '{"name": "{{task.id}}.png"}';
   public readonly httpBodyPlaceholder = '{"task": "{{task.id}}", "branch": "{{run.branch}}"}';
-  public readonly humanOptions = WORKFLOW_HUMAN_KINDS.map(v => ({ label: v, value: v }));
+  public readonly humanOptions: HumanKindMeta[] = WORKFLOW_HUMAN_KINDS.map(v => HUMAN_KIND_META[v]);
+
+  public ngOnChanges(changes: SimpleChanges): void {
+    if (changes['selectedNodeId'] || changes['graph']) {
+      this.linkTrigger = smartDefaultTriggerForNode(this.selectedNode, this.graph?.edges ?? []);
+    }
+  }
+
+  public edgeTriggerMeta(trigger: WorkflowEdgeTrigger): EdgeTriggerMeta {
+    return getEdgeTriggerMeta(trigger);
+  }
+
+  public conditionFieldMeta(field: keyof typeof CONDITION_FIELD_META): ConditionFieldMeta | undefined {
+    return CONDITION_FIELD_META[field];
+  }
+
+  public conditionOpMeta(op: keyof typeof CONDITION_OP_META): ConditionOpMeta | undefined {
+    return CONDITION_OP_META[op];
+  }
+
+  public humanKindMeta(kind: keyof typeof HUMAN_KIND_META): HumanKindMeta | undefined {
+    return HUMAN_KIND_META[kind];
+  }
+
+  public onEdgeTriggerChange(edge: WorkflowEdge, nextTrigger: WorkflowEdgeTrigger): void {
+    const patch: Partial<WorkflowEdge> = { on: nextTrigger };
+    if (isAutoEdgeLabel(edge.label)) {
+      patch.label = getEdgeTriggerMeta(nextTrigger).defaultPipeLabel;
+    }
+    this.updateEdge(patch);
+  }
 
   public get selectedNode(): WorkflowNode | undefined {
     return this.graph.nodes.find(n => n.id === this.selectedNodeId);

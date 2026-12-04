@@ -37,12 +37,18 @@ export interface CanvasNodeView {
   };
 }
 
+import type { EdgeVisualTone } from './workflow-labels';
+
 export interface CanvasEdgeView {
   id: string;
   from: string;
   to: string;
   label: string;
   trigger: WorkflowEdge['on'];
+  triggerIcon: string;
+  triggerShortLabel: string;
+  triggerTone: EdgeVisualTone;
+  tooltip: string;
   isActive: boolean;
   isPassed: boolean;
   isRetry: boolean;
