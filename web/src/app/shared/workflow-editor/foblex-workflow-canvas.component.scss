@@ -457,6 +457,43 @@ f-flow {
 .port-in { left: -9px; }
 .port-out { right: -9px; }
 
+.port-out-true,
+.port-out-false {
+  width: 19px;
+  height: 19px;
+  margin-top: -9.5px;
+  right: -11px;
+  display: grid;
+  place-items: center;
+  color: #ffffff;
+  font-size: 10px;
+  font-weight: 900;
+  line-height: 1;
+}
+
+.port-out-true {
+  top: 28%;
+  background: #10b981;
+
+  &:hover {
+    background: #059669;
+  }
+}
+
+.port-out-false {
+  top: 72%;
+  background: #f43f5e;
+
+  &:hover {
+    background: #e11d48;
+  }
+}
+
+.port-tag {
+  pointer-events: none;
+  user-select: none;
+}
+
 /* Floating Schematic Hover Card */
 .hover-schematic {
   position: absolute;

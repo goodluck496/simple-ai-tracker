@@ -172,7 +172,9 @@
       display: block;
       height: 100%;
       min-height: 0;
+      min-width: 0;
       overflow-y: auto;
+      overflow-x: hidden;
     }
   }
 }
@@ -215,4 +217,68 @@
 .draft-actions {
   display: flex;
   gap: 6px;
+}
+
+.block-guide-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(360px, 1fr));
+  gap: 12px;
+}
+
+.block-guide-card {
+  display: grid;
+  gap: 8px;
+  align-content: start;
+  padding: 12px 14px;
+  border-radius: 12px;
+  border: 1.5px solid rgba(148, 163, 184, 0.3);
+  background: rgba(15, 23, 42, 0.45);
+}
+
+.guide-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+}
+
+.guide-badge {
+  display: inline-grid;
+  place-items: center;
+  min-width: 36px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  color: #ffffff;
+  font-size: 10px;
+  font-weight: 900;
+  letter-spacing: 0.04em;
+}
+
+.guide-summary {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.45;
+  opacity: 0.9;
+}
+
+.guide-diagram {
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: rgba(2, 6, 23, 0.72);
+  border: 1px solid rgba(148, 163, 184, 0.25);
+  font-size: 11px;
+  line-height: 1.45;
+  color: #e2e8f0;
+  overflow-x: auto;
+}
+
+.guide-steps {
+  margin: 0;
+  padding-left: 18px;
+  display: grid;
+  gap: 3px;
+  font-size: 12px;
+  line-height: 1.4;
+  opacity: 0.92;
 }

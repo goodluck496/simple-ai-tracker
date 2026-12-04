@@ -11,7 +11,7 @@
         </div>
         <div class="draft-actions">
           <button pButton type="button" size="small" severity="success" icon="pi pi-check"
-            label="Применить граф" [disabled]="issues.length > 0" (click)="commitDraft()"></button>
+            label="Применить граф" [disabled]="visibleBannerIssues.length > 0" (click)="commitDraft()"></button>
           <button pButton type="button" size="small" severity="secondary" [outlined]="true" icon="pi pi-undo"
             label="Отменить изменения" (click)="discardDraft()"></button>
         </div>
@@ -72,6 +72,9 @@
       }
 
       <div class="toolbar-group toolbar-right">
+        <button pButton type="button" size="small" severity="secondary" [outlined]="true"
+          icon="pi pi-question-circle" label="Как работают блоки"
+          (click)="showBlockGuide = true"></button>
         <button pButton type="button" size="small"
           [severity]="simulating ? 'warn' : 'info'"
           [icon]="simulating ? 'pi pi-stop' : 'pi pi-bolt'"
@@ -86,11 +89,11 @@
     </div>
   </div>
 
-  @if (issues.length) {
+  @if (visibleBannerIssues.length) {
     <div class="guardrails-banner" role="alert">
-      <strong>Нарушения правил графа ({{ issues.length }}):</strong>
+      <strong>Нарушения правил графа ({{ visibleBannerIssues.length }}):</strong>
       <ul>
-        @for (issue of issues; track $index) {
+        @for (issue of visibleBannerIssues; track $index) {
           <li>{{ issue.message }}</li>
         }
       </ul>
@@ -127,3 +130,24 @@
       (createEdge)="createEdgeFromInspector($event)" />
   </div>
 </div>
+
+<p-dialog [(visible)]="showBlockGuide" [modal]="true" [dismissableMask]="true" [draggable]="false"
+  header="Как пользоваться блоками графа" [style]="{ width: 'min(920px, 94vw)' }" appendTo="body">
+  <div class="block-guide-grid">
+    @for (guide of blockUsageGuides; track guide.kind) {
+      <section class="block-guide-card">
+        <header class="guide-head">
+          <span class="guide-badge" [style.background]="guide.color">{{ guide.badge }}</span>
+          <strong>{{ guide.title }}</strong>
+        </header>
+        <p class="guide-summary">{{ guide.summary }}</p>
+        <pre class="guide-diagram">{{ guide.diagram.join('\n') }}</pre>
+        <ol class="guide-steps">
+          @for (step of guide.steps; track $index) {
+            <li>{{ step }}</li>
+          }
+        </ol>
+      </section>
+    }
+  </div>
+</p-dialog>

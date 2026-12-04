@@ -28,6 +28,7 @@ import {
   type WorkflowNode,
 } from '../../../../../shared/automation/workflow-graph';
 import {
+  BLOCK_USAGE_GUIDES,
   CONDITION_FIELD_META,
   CONDITION_OP_META,
   EDGE_TRIGGER_META,
@@ -35,6 +36,7 @@ import {
   getEdgeTriggerMeta,
   isAutoEdgeLabel,
   smartDefaultTriggerForNode,
+  type BlockUsageGuide,
   type ConditionFieldMeta,
   type ConditionOpMeta,
   type EdgeTriggerMeta,
@@ -95,6 +97,7 @@ import {
             <label class="field">MCP-серверы узла
               <p-multiselect [disabled]="!editable" [options]="mcpOptions" optionLabel="label" optionValue="value"
                 [ngModel]="node.mcpServers ?? []" (ngModelChange)="updateNode({ mcpServers: $event })"
+                [maxSelectedLabels]="2" selectedItemsLabel="Выбрано: {0}"
                 placeholder="Все доступные MCP проекта" appendTo="body" [fluid]="true" />
             </label>
           } @else {
@@ -110,6 +113,7 @@ import {
             <label class="field">Скилы узла
               <p-multiselect [disabled]="!editable" [options]="skillOptions" optionLabel="label" optionValue="value"
                 [ngModel]="node.skillIds ?? []" (ngModelChange)="updateNode({ skillIds: $event })"
+                [maxSelectedLabels]="2" selectedItemsLabel="Выбрано: {0}"
                 placeholder="Скилы по роли" appendTo="body" [fluid]="true" />
             </label>
           } @else {
@@ -307,8 +311,27 @@ import {
           <label class="field">Параллельные ветки
             <p-multiselect [disabled]="!editable" [options]="otherNodeOptions" optionLabel="label" optionValue="value"
               [ngModel]="node.branchNodeIds" (ngModelChange)="updateNode({ branchNodeIds: $event })"
-              appendTo="body" [fluid]="true" />
+              [maxSelectedLabels]="2" selectedItemsLabel="Выбрано веток: {0}"
+              placeholder="Выберите минимум 2 ветки" appendTo="body" [fluid]="true" />
           </label>
+          @if (node.branchNodeIds.length < 2) {
+            <div class="key-help-box accent">
+              Выберите минимум <strong>2 узла</strong>, которые должны запускаться одновременно.
+            </div>
+          }
+        }
+
+        @if (blockGuide(node.kind); as guide) {
+          <details class="block-preview-card">
+            <summary>Превью: как работает «{{ guide.title }}»</summary>
+            <p class="preview-summary">{{ guide.summary }}</p>
+            <pre class="preview-diagram">{{ guide.diagram.join('\n') }}</pre>
+            <ol class="preview-steps">
+              @for (step of guide.steps; track $index) {
+                <li>{{ step }}</li>
+              }
+            </ol>
+          </details>
         }
 
         @if (editable) {
@@ -403,23 +426,98 @@ import {
       box-shadow: 5px 5px 0 #1e293b;
       padding: 12px 14px;
       display: grid;
+      grid-template-columns: minmax(0, 1fr);
       gap: 10px;
       align-content: start;
       color: #1e293b;
       max-height: 620px;
       overflow-y: auto;
+      overflow-x: hidden;
+      min-width: 0;
+      width: 100%;
+      box-sizing: border-box;
     }
     .inspector-head {
       display: flex;
       align-items: center;
       justify-content: space-between;
       gap: 8px;
+      min-width: 0;
+    }
+    .inspector-head strong {
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
     }
     .field {
       display: grid;
+      grid-template-columns: minmax(0, 1fr);
       gap: 4px;
       font-size: 12px;
       font-weight: 700;
+      min-width: 0;
+      width: 100%;
+    }
+    .inspector-panel ::ng-deep p-select,
+    .inspector-panel ::ng-deep p-multiselect,
+    .inspector-panel ::ng-deep p-inputnumber,
+    .inspector-panel ::ng-deep .p-select,
+    .inspector-panel ::ng-deep .p-multiselect,
+    .inspector-panel ::ng-deep .p-inputtext,
+    .inspector-panel ::ng-deep .p-textarea {
+      width: 100%;
+      max-width: 100%;
+      min-width: 0;
+      box-sizing: border-box;
+    }
+    .inspector-panel ::ng-deep .p-select-label,
+    .inspector-panel ::ng-deep .p-multiselect-label {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      max-width: 100%;
+      min-width: 0;
+    }
+    .inspector-panel ::ng-deep .p-multiselect-label-container {
+      min-width: 0;
+      overflow: hidden;
+    }
+    .block-preview-card {
+      border: 1.5px solid #cbd5e1;
+      border-radius: 10px;
+      background: #f8fafc;
+      padding: 7px 10px;
+      font-size: 11.5px;
+      color: #334155;
+      min-width: 0;
+    }
+    .block-preview-card summary {
+      cursor: pointer;
+      font-weight: 800;
+      color: #1e293b;
+      user-select: none;
+    }
+    .preview-summary {
+      margin: 6px 0;
+      line-height: 1.4;
+    }
+    .preview-diagram {
+      margin: 6px 0;
+      padding: 6px 8px;
+      border-radius: 8px;
+      background: #0f172a;
+      color: #e2e8f0;
+      font-size: 10px;
+      line-height: 1.4;
+      overflow-x: auto;
+    }
+    .preview-steps {
+      margin: 6px 0 0;
+      padding-left: 16px;
+      display: grid;
+      gap: 3px;
+      line-height: 1.35;
     }
     .checkbox-field {
       display: flex;
@@ -440,10 +538,12 @@ import {
     }
     .link-box {
       display: grid;
+      grid-template-columns: minmax(0, 1fr);
       gap: 6px;
       padding-top: 8px;
       border-top: 2px dashed #cbd5e1;
       font-size: 12px;
+      min-width: 0;
     }
     .hint {
       margin: 0;
@@ -595,6 +695,10 @@ export class WorkflowInspectorComponent implements OnChanges {
 
   public humanKindMeta(kind: keyof typeof HUMAN_KIND_META): HumanKindMeta | undefined {
     return HUMAN_KIND_META[kind];
+  }
+
+  public blockGuide(kind: WorkflowNodeKind): BlockUsageGuide | undefined {
+    return BLOCK_USAGE_GUIDES[kind];
   }
 
   public onEdgeTriggerChange(edge: WorkflowEdge, nextTrigger: WorkflowEdgeTrigger): void {

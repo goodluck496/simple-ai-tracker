@@ -315,6 +315,131 @@ export function describeCondition(spec: WorkflowConditionSpec): string {
   return `${field} ${op.shortLabel} ${val}`;
 }
 
+export interface BlockUsageGuide {
+  kind: WorkflowNodeKind;
+  title: string;
+  badge: string;
+  color: string;
+  summary: string;
+  diagram: string[];
+  steps: string[];
+}
+
+export const BLOCK_USAGE_GUIDES: Record<WorkflowNodeKind, BlockUsageGuide> = {
+  [WorkflowNodeKind.Agent]: {
+    kind: WorkflowNodeKind.Agent,
+    title: 'ИИ-Агент',
+    badge: 'AI',
+    color: '#8b5cf6',
+    summary: 'Запускает выбранный профиль агента (Аналитик, Дизайнер, Разработчик, Ревьюер) с его моделью, MCP и скилами.',
+    diagram: [
+      '[Предыдущий блок] ──✓ Успех──▶ [ИИ-Агент] ──✓ Успех──▶ [Следующий блок]',
+      '                                    └──↺ Доработка──▶ [Разработчик]',
+    ],
+    steps: [
+      'Выберите профиль агента и при необходимости уточните промпт/MCP/лимит вызовов.',
+      'Протяните жёлтый выход к следующему блоку (триггер «Успех»).',
+      'Двойной клик по блоку агента открывает его внутренний микро-граф.',
+    ],
+  },
+  [WorkflowNodeKind.Condition]: {
+    kind: WorkflowNodeKind.Condition,
+    title: 'Условие (IF)',
+    badge: 'IF',
+    color: '#eab308',
+    summary: 'Мгновенно (0 токенов LLM) разветвляет маршрут на «Да» и «Нет» по свойствам задачи, плану или файлам.',
+    diagram: [
+      '                      ┌── ✓ Да (зелёный выход) ──▶ [Дизайнер]',
+      '[Аналитик] ──▶ [IF] ──┤',
+      '                      └── ✕ Нет (красный выход) ─▶ [Разработчик]',
+    ],
+    steps: [
+      'Выберите поле условия (например, «Затрагивает UI») и оператор («Истинно»).',
+      'Протяните зелёный порт «✓» к ветке «Да», а красный порт «✕» — к ветке «Нет».',
+      'Убедитесь, что обе ветки сходятся дальше (например, в «Разработчик»).',
+    ],
+  },
+  [WorkflowNodeKind.Check]: {
+    kind: WorkflowNodeKind.Check,
+    title: 'Проверка (Check)',
+    badge: 'CHK',
+    color: '#22c55e',
+    summary: 'Запускает консольные проверки (тесты, сборку, линтер) и проверяет чистоту Git-дерева без вызова LLM.',
+    diagram: [
+      '[Разработчик] ──▶ [Проверки] ──✓ Успех──▶ [Ревьюер]',
+      '                      └──✕ Сбой проверок (0/2)──▶ [Разработчик]',
+    ],
+    steps: [
+      'Оставьте список команд пустым (возьмутся проверки проекта) или добавьте свои команды.',
+      'Ведите линию «Успех» дальше, а линию «Ошибка проверок» — обратно к разработчику.',
+      'На обратной линии задайте лимит проходов (например, 2), чтобы не было бесконечного цикла.',
+    ],
+  },
+  [WorkflowNodeKind.Action]: {
+    kind: WorkflowNodeKind.Action,
+    title: 'Системное действие',
+    badge: 'ACT',
+    color: '#06b6d4',
+    summary: 'Детерминированная операция (0 токенов LLM): Git Commit, Squash Merge, shell-команда, MCP-вызов или HTTP-запрос.',
+    diagram: [
+      '[Ручная приёмка] ──✓ Принято──▶ [Squash Merge] ──✓──▶ [HTTP / Shell]',
+    ],
+    steps: [
+      'Выберите тип действия (например, Shell-команда, MCP-вызов, HTTP-запрос или Squash Merge).',
+      'Для shell/HTTP/MCP можно использовать шаблоны {{task.id}} и {{run.branch}}.',
+      'При желании сохраните вывод в переменную (saveOutputAs) для следующих шагов.',
+    ],
+  },
+  [WorkflowNodeKind.Human]: {
+    kind: WorkflowNodeKind.Human,
+    title: 'Ручной этап',
+    badge: 'USER',
+    color: '#f43f5e',
+    summary: 'Ставит пайплайн на паузу и ждёт вашего решения: приёмки изменений, согласования плана или ответа на вопросы.',
+    diagram: [
+      '[Ревьюер] ──▶ [Ручная приёмка] ──✓ Принято──▶ [Squash Merge]',
+    ],
+    steps: [
+      'Выберите тип паузы: «Ручная приёмка», «Согласование плана» или «Ответы на вопросы».',
+      'Подключите выход «Успех» к следующему шагу (например, слиянию ветки).',
+    ],
+  },
+  [WorkflowNodeKind.Parallel]: {
+    kind: WorkflowNodeKind.Parallel,
+    title: 'Параллель',
+    badge: 'PAR',
+    color: '#6366f1',
+    summary: 'Запускает одновременно 2 и более независимых веток (например, Ревьюер + Визуальный валидатор или 2 проверки).',
+    diagram: [
+      '                    ┌──▶ [Ветка A: Ревьюер] ──┐',
+      '[Проверки] ──▶ [PAR]┤                         ├──▶ [Слияние (Join)]',
+      '                    └──▶ [Ветка B: UI-тест] ──┘',
+    ],
+    steps: [
+      'В инспекторе выберите минимум 2 узла в поле «Параллельные ветки».',
+      'В конце этих веток поставьте блок «Слияние (Join)», чтобы дождаться их завершения.',
+    ],
+  },
+  [WorkflowNodeKind.Join]: {
+    kind: WorkflowNodeKind.Join,
+    title: 'Слияние (Join)',
+    badge: 'JOIN',
+    color: '#6366f1',
+    summary: 'Точка синхронизации после блока «Параллель»: ждёт завершения всех веток (all) или первой успешной (any).',
+    diagram: [
+      '[Ветка A] ──┐',
+      '            ├──▶ [Слияние (Join)] ──✓ Успех──▶ [Ручная приёмка]',
+      '[Ветка B] ──┘',
+    ],
+    steps: [
+      'Протяните выходы всех параллельных веток во вход блока «Слияние».',
+      'От выхода «Слияния» ведите единую трубу дальше по пайплайну.',
+    ],
+  },
+};
+
+export const BLOCK_USAGE_GUIDE_LIST: BlockUsageGuide[] = Object.values(BLOCK_USAGE_GUIDES);
+
 export function smartDefaultTriggerForNode(node: WorkflowNode | undefined, edges: readonly WorkflowEdge[]): WorkflowEdgeTrigger {
   if (!node) return WorkflowEdgeTrigger.Pass;
   const outgoing = edges.filter(e => e.from === node.id);

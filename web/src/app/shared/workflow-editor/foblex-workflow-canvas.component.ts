@@ -19,6 +19,7 @@ import type {
 import { WorkflowNodeSchematicComponent } from './workflow-node-schematic.component';
 import { WorkflowNodeEmblemComponent } from './workflow-node-emblem.component';
 import type { AgentRole } from '../../../../../shared/automation/contracts';
+import { WorkflowEdgeTrigger } from '../../../../../shared/automation/workflow-graph';
 
 /**
  * Isolated @foblex/flow canvas adapter.
@@ -103,10 +104,20 @@ export class FoblexWorkflowCanvasComponent implements OnChanges {
 
   public onCreateConnection(event: FCreateConnectionEvent): void {
     if (!this.editable || !event.targetId) return;
-    const fromNodeId = event.sourceId.replace(/^out:/, '');
+    let trigger: WorkflowEdgeTrigger | undefined;
+    let fromNodeId = event.sourceId;
+    if (fromNodeId.startsWith('out-true:')) {
+      fromNodeId = fromNodeId.slice('out-true:'.length);
+      trigger = WorkflowEdgeTrigger.True;
+    } else if (fromNodeId.startsWith('out-false:')) {
+      fromNodeId = fromNodeId.slice('out-false:'.length);
+      trigger = WorkflowEdgeTrigger.False;
+    } else {
+      fromNodeId = fromNodeId.replace(/^out:/, '');
+    }
     const toNodeId = event.targetId.replace(/^in:/, '');
     if (!fromNodeId || !toNodeId || fromNodeId === toNodeId) return;
-    this.edgeCreated.emit({ fromNodeId, toNodeId });
+    this.edgeCreated.emit({ fromNodeId, toNodeId, trigger });
   }
 
   public onSelectionChange(event: FSelectionChangeEvent): void {

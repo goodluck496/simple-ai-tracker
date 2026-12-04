@@ -43,6 +43,7 @@ export interface CanvasEdgeView {
   id: string;
   from: string;
   to: string;
+  outputPortId: string;
   label: string;
   trigger: WorkflowEdge['on'];
   triggerIcon: string;
@@ -68,6 +69,7 @@ export interface CanvasNodeMoveEvent {
 export interface CanvasEdgeCreateEvent {
   fromNodeId: string;
   toNodeId: string;
+  trigger?: WorkflowEdge['on'];
 }
 
 export interface CanvasSelectionEvent {

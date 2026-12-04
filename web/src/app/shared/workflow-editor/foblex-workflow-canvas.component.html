@@ -39,7 +39,7 @@
           [class.pipe-error]="edge.hasError"
           [class.pipe-selected]="selectedEdgeId === edge.id"
           [fConnectionId]="edge.id"
-          [fOutputId]="'out:' + edge.from"
+          [fOutputId]="edge.outputPortId"
           [fInputId]="'in:' + edge.to"
           fType="bezier"
           fBehavior="fixed">
@@ -88,8 +88,19 @@
 
           <div class="port port-in" fNodeInput [fInputId]="'in:' + node.id" fInputConnectableSide="left"
             title="Входной канал"></div>
-          <div class="port port-out" fNodeOutput [fOutputId]="'out:' + node.id" fOutputConnectableSide="right"
-            [fOutputMultiple]="true" title="Выходной канал (потяните к другому блоку)"></div>
+          @if (node.kind === 'condition') {
+            <div class="port port-out port-out-true" fNodeOutput [fOutputId]="'out-true:' + node.id" fOutputConnectableSide="right"
+              [fOutputMultiple]="true" title="Выход «Да» (true) — потяните к следующему блоку">
+              <span class="port-tag">✓</span>
+            </div>
+            <div class="port port-out port-out-false" fNodeOutput [fOutputId]="'out-false:' + node.id" fOutputConnectableSide="right"
+              [fOutputMultiple]="true" title="Выход «Нет» (false) — потяните к следующему блоку">
+              <span class="port-tag">✕</span>
+            </div>
+          } @else {
+            <div class="port port-out" fNodeOutput [fOutputId]="'out:' + node.id" fOutputConnectableSide="right"
+              [fOutputMultiple]="true" title="Выходной канал (потяните к другому блоку)"></div>
+          }
 
           <div class="node-header">
             <sat-workflow-node-emblem [kind]="node.kind" [role]="roleOf(node)" [action]="actionOf(node)"

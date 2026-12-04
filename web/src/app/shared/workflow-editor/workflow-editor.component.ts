@@ -1,6 +1,7 @@
 import { Component, HostListener, Input, OnChanges, OnDestroy, OnInit } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { ButtonModule } from 'primeng/button';
+import { DialogModule } from 'primeng/dialog';
 import { SelectModule } from 'primeng/select';
 import {
   AgentRole,
@@ -28,6 +29,7 @@ import { WorkflowGraphValidator, type WorkflowValidationIssue } from '../../../.
 import { FoblexWorkflowCanvasComponent } from './foblex-workflow-canvas.component';
 import { WorkflowInspectorComponent } from './workflow-inspector.component';
 import {
+  BLOCK_USAGE_GUIDE_LIST,
   HUMAN_KIND_META,
   describeCondition,
   getEdgeTriggerMeta,
@@ -49,7 +51,7 @@ import type {
 @Component({
   selector: 'sat-workflow-editor',
   standalone: true,
-  imports: [FormsModule, ButtonModule, SelectModule, FoblexWorkflowCanvasComponent, WorkflowInspectorComponent],
+  imports: [FormsModule, ButtonModule, DialogModule, SelectModule, FoblexWorkflowCanvasComponent, WorkflowInspectorComponent],
   templateUrl: './workflow-editor.component.html',
   styleUrl: './workflow-editor.component.scss',
 })
@@ -68,10 +70,14 @@ export class WorkflowEditorComponent implements OnInit, OnChanges, OnDestroy {
   public fullscreen = false;
   public layoutRevision = 0;
   public isDirty = false;
+  public showBlockGuide = false;
+  public readonly blockUsageGuides = BLOCK_USAGE_GUIDE_LIST;
   private draftGraph: WorkflowGraph | null = null;
+  private newlyAddedNodeIds = new Set<string>();
 
   public currentGraph!: WorkflowGraph;
   public issues: WorkflowValidationIssue[] = [];
+  public visibleBannerIssues: WorkflowValidationIssue[] = [];
   public canvasNodes: CanvasNodeView[] = [];
   public canvasEdges: CanvasEdgeView[] = [];
 
@@ -150,6 +156,13 @@ export class WorkflowEditorComponent implements OnInit, OnChanges, OnDestroy {
     if (!this.editable) return;
     this.saveActiveGraph(next);
     this.rebuildView();
+    // Clear freshly-added grace flag once the node becomes valid.
+    for (const id of [...this.newlyAddedNodeIds]) {
+      if (!this.issues.some(i => i.nodeId === id)) {
+        this.newlyAddedNodeIds.delete(id);
+      }
+    }
+    this.refreshVisibleBannerIssues();
   }
 
   public onNodeMoved(event: CanvasNodeMoveEvent): void {
@@ -173,7 +186,7 @@ export class WorkflowEditorComponent implements OnInit, OnChanges, OnDestroy {
     const graph = this.ensureActiveGraph();
     const id = `edge-${Date.now().toString(36)}-${Math.floor(Math.random() * 1000)}`;
     const sourceNode = graph.nodes.find(n => n.id === event.fromNodeId);
-    const trigger = smartDefaultTriggerForNode(sourceNode, graph.edges);
+    const trigger = event.trigger ?? smartDefaultTriggerForNode(sourceNode, graph.edges);
     const meta = getEdgeTriggerMeta(trigger);
     const newEdge: WorkflowEdge = {
       id,
@@ -229,6 +242,9 @@ export class WorkflowEditorComponent implements OnInit, OnChanges, OnDestroy {
 
   public commitDraft(): void {
     if (!this.editable || !this.draftGraph) return;
+    this.newlyAddedNodeIds.clear();
+    this.refreshVisibleBannerIssues();
+    if (this.issues.length > 0) return;
     this.settings.workflowGraph = structuredClone(this.draftGraph);
     this.draftGraph = null;
     this.isDirty = false;
@@ -238,6 +254,7 @@ export class WorkflowEditorComponent implements OnInit, OnChanges, OnDestroy {
   public discardDraft(): void {
     this.draftGraph = null;
     this.isDirty = false;
+    this.newlyAddedNodeIds.clear();
     this.drillStack = [];
     this.planProgressSummary = '';
     this.selectedNodeId = null;
@@ -269,16 +286,50 @@ export class WorkflowEditorComponent implements OnInit, OnChanges, OnDestroy {
     if (!this.editable) return;
     const graph = this.ensureActiveGraph();
     const id = `${this.addKindChoice}-${Date.now().toString(36).slice(-4)}`;
-    const idx = graph.nodes.length;
-    const row = Math.floor(idx / 3);
-    const col = idx % 3;
-    const pos = { x: 70 + col * 340, y: 90 + row * 230 };
+    const pos = this.pickVisibleNodePosition(graph);
     const created = this.createDefaultNode(id, this.addKindChoice, pos);
+    this.newlyAddedNodeIds.add(id);
     this.saveActiveGraph({ ...graph, nodes: [...graph.nodes, created] });
     this.selectedNodeId = id;
     this.selectedEdgeId = null;
     this.layoutRevision++;
     this.rebuildView();
+  }
+
+  private pickVisibleNodePosition(graph: WorkflowGraph): { x: number; y: number } {
+    const selected = graph.nodes.find(n => n.id === this.selectedNodeId);
+    let baseX: number;
+    let baseY: number;
+    if (selected?.position) {
+      baseX = selected.position.x + 260;
+      baseY = selected.position.y + 30;
+    } else if (graph.nodes.length > 0) {
+      const xs = graph.nodes.map(n => n.position?.x ?? 70);
+      const ys = graph.nodes.map(n => n.position?.y ?? 90);
+      baseX = Math.min(...xs) + 180;
+      baseY = Math.min(...ys) + 130;
+    } else {
+      baseX = 100;
+      baseY = 100;
+    }
+
+    let x = Math.round(baseX);
+    let y = Math.round(baseY);
+    for (let attempt = 0; attempt < 12; attempt++) {
+      const occupied = graph.nodes.some(n => {
+        const nx = n.position?.x ?? 0;
+        const ny = n.position?.y ?? 0;
+        return Math.abs(nx - x) < 70 && Math.abs(ny - y) < 60;
+      });
+      if (!occupied) break;
+      x += 36;
+      y += 36;
+    }
+    return { x, y };
+  }
+
+  private refreshVisibleBannerIssues(): void {
+    this.visibleBannerIssues = this.issues.filter(i => !i.nodeId || !this.newlyAddedNodeIds.has(i.nodeId));
   }
 
   public deleteNode(nodeId: string): void {
@@ -469,6 +520,10 @@ export class WorkflowEditorComponent implements OnInit, OnChanges, OnDestroy {
 
     this.canvasEdges = this.currentGraph.edges.map(edge => {
       const meta = getEdgeTriggerMeta(edge.on);
+      const fromNode = this.currentGraph.nodes.find(n => n.id === edge.from);
+      const outputPortId = fromNode?.kind === WorkflowNodeKind.Condition
+        ? (edge.on === WorkflowEdgeTrigger.False ? `out-false:${edge.from}` : `out-true:${edge.from}`)
+        : `out:${edge.from}`;
       const isRetry = edge.on === WorkflowEdgeTrigger.ChangesRequested || edge.on === WorkflowEdgeTrigger.CheckFailed;
       const isActive = state?.activeEdgeId === edge.id
         || (!!state?.activeNodeId && edge.to === state.activeNodeId
@@ -484,6 +539,7 @@ export class WorkflowEditorComponent implements OnInit, OnChanges, OnDestroy {
         id: edge.id,
         from: edge.from,
         to: edge.to,
+        outputPortId,
         label: displayLabel,
         trigger: edge.on,
         triggerIcon: meta.icon,
@@ -500,6 +556,7 @@ export class WorkflowEditorComponent implements OnInit, OnChanges, OnDestroy {
         edge,
       };
     });
+    this.refreshVisibleBannerIssues();
   }
 
   private ensureExplicitGraph(): WorkflowGraph {
