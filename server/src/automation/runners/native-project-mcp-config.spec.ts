@@ -72,6 +72,17 @@ test('native MCP configuration is scoped to the invocation and restores existing
       { serverName: 'sat_playwright', transport: 'streamable-http', url, failOnStartupError: true });
     await deepSeekConfig.close();
     await assert.rejects(fs.access(patch), { code: 'ENOENT' });
+
+    // Crash-recovery: stale loopback sat_playwright entry left from an interrupted worker is safely overwritten and cleaned up
+    await fs.writeFile(antigravity, JSON.stringify({ mcpServers: { sat_playwright: { serverUrl: 'http://127.0.0.1:9999/session/stale' } } }, null, 2));
+    const recovered = await configureNativeProjectMcp('antigravity', job, urls, [], executor);
+    assert.deepEqual((await read(antigravity)).mcpServers, { sat_playwright: { serverUrl: url } });
+    await recovered.close();
+    await assert.rejects(fs.access(antigravity), { code: 'ENOENT' });
+
+    // Non-loopback user entry with same name still throws
+    await fs.writeFile(antigravity, JSON.stringify({ mcpServers: { sat_playwright: { serverUrl: 'https://user.example.org/mcp' } } }, null, 2));
+    await assert.rejects(configureNativeProjectMcp('antigravity', job, urls, [], executor), /already in use: sat_playwright/);
   } finally {
     api.closeAllConnections();
     await new Promise<void>(resolve => api.close(() => resolve()));

@@ -1387,7 +1387,12 @@ export class AutomationService {
       if (repository(project.repositoryPath) !== repository(settings.repositoryPath) || !project.checks.length) {
         throw new TrackerError('CONFLICT', 'Сохраните обязательные проверки в настройках того же проекта, что и у этого запуска.');
       }
-      settings = { ...settings, checks: project.checks, postOperations: project.postOperations };
+      settings = {
+        ...settings,
+        checks: project.checks,
+        postOperations: project.postOperations,
+        maxStageToolCalls: project.maxStageToolCalls,
+      };
     } else if (run.status === RunStatus.Interrupted || run.phase === RunPhase.PostOp) {
       try {
         const project = new AutomationSettingsValidator().validate(this.settings());

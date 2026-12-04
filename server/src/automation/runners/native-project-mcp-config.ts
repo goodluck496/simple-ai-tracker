@@ -87,11 +87,28 @@ async function overlay(file: string, keys: string[], entries: Record<string, unk
     target[key] = child;
     target = child;
   }
+  let hadStaleSatEntries = false;
   for (const name of Object.keys(entries)) {
-    if (Object.hasOwn(target, name)) throw new Error('Project MCP configuration name is already in use: ' + name);
+    if (Object.hasOwn(target, name)) {
+      if (isStaleManagedSatEntry(name, target[name])) {
+        delete target[name];
+        hadStaleSatEntries = true;
+      } else {
+        throw new Error('Project MCP configuration name is already in use: ' + name);
+      }
+    }
   }
+  const cleanOriginal = hadStaleSatEntries
+    ? (Object.keys(target).length === 0 && Object.keys(config).length === 1 ? undefined : JSON.stringify(config, null, 2))
+    : original;
   Object.assign(target, entries);
-  return temporaryConfig(file, original, JSON.stringify(config, null, 2));
+  return temporaryConfig(file, cleanOriginal, JSON.stringify(config, null, 2));
+}
+
+function isStaleManagedSatEntry(name: string, value: unknown): boolean {
+  if (!name.startsWith('sat_') || !isRecord(value)) return false;
+  const endpoint = typeof value.serverUrl === 'string' ? value.serverUrl : typeof value.url === 'string' ? value.url : '';
+  return /^http:\/\/(?:127\.0\.0\.1|localhost|\[::1\]):\d+(?:\/|$)/i.test(endpoint);
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
