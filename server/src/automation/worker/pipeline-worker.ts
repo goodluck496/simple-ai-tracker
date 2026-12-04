@@ -373,6 +373,7 @@ export class PipelineWorker {
           + `\nSelected execution stages: ${PipelinePolicy.roles(run.settings).join(' → ')}. No missing roles may be added. `
           + (profile.role === AgentRole.Analyst && planProposal?.feedback ? '\nRevise your previous planProposal using its review feedback and the latest task requirements. Return a complete replacement plan for another review.\n' : '')
           + (profile.role === AgentRole.Analyst && !(run.decompositionAllowed ?? PipelinePolicy.canDecompose(run.settings)) ? 'Return decomposition: []; describe proposed subtasks in plan text if useful, without dispatching other roles.\n' : '')
+          + '\nWorker execution context: You are running inside an automated Simple AI Tracker worker. The complete, up-to-date task card, requirements, plan, answered questions, and relations are ALREADY supplied in this prompt and in .sat/work-order.json. Do NOT return blocked solely because tracker MCP tools (such as tracker_get_task) are absent or unavailable in this isolated runner session; rely on the worker-supplied handoff packet and return your structured JSON verdict.\n'
           + WorkflowNodeContext.formatPromptSection(wfNode);
         let outcome: AgentOutcome;
         const checksEvidence: StageEvidence['checks'] = saved?.checks ? [...saved.checks]
