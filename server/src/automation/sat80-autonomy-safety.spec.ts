@@ -186,4 +186,148 @@ describe('SAT-80: Autonomy safety (Circuit Breaker, daily caps, watchdog)', () =
       app.close();
     }
   });
+
+  it('SAT-81: expireLeases() automatically triggers watchdog on queue(false) and claim() for stalled running runs', () => {
+    let currentMs = Date.parse('2026-12-04T02:00:00.000Z');
+    const clock = { now: () => new Date(currentMs).toISOString() };
+    const app = createContainer({ config: { dbPath: ':memory:' }, logger: new SilentLogger(), clock });
+    try {
+      app.automationService.configure(safetySettings({
+        watchdogStaleMinutes: 10,
+        watchdogMaxRecoveries: 1,
+      }));
+
+      const t = app.taskService.createTask({ title: 'Автоматический перехват зависшего запуска', actor: 'user' });
+      app.taskService.attachPlan({ id: t.id, planContent: '# Plan', actor: 'agent' });
+      const run = app.automationService.enqueue(t.id, undefined, false);
+      const firstClaim = app.automationService.claim('w-night-1')!;
+      assert.equal(firstClaim.id, run.id);
+      assert.equal(firstClaim.status, RunStatus.Running);
+
+      // 15 minutes of silence (exceeds both 90s lease and 10m watchdog threshold):
+      // first operation is queue(false) without calling runWatchdog() explicitly.
+      currentMs += 15 * 60_000;
+      const snapshot1 = app.automationService.queue(false);
+      assert.equal(snapshot1.items.length, 1);
+      assert.equal(snapshot1.items[0].id, run.id);
+      assert.equal(snapshot1.items[0].status, RunStatus.Queued);
+
+      // Repeated poll at the same timestamp must not consume another recovery attempt
+      const snapshot2 = app.automationService.queue(false);
+      assert.equal(snapshot2.items.length, 1);
+      assert.equal(snapshot2.items[0].id, run.id);
+      assert.equal(snapshot2.items[0].status, RunStatus.Queued);
+
+      const detailAfterRequeue = app.automationService.detail(run.id);
+      assert.equal(detailAfterRequeue.run.status, RunStatus.Queued);
+      assert.equal(detailAfterRequeue.run.leaseToken, null);
+      assert.equal(detailAfterRequeue.run.leaseUntil, null);
+      assert.equal(detailAfterRequeue.run.watchdogRecoveries, 1);
+      assert.equal(detailAfterRequeue.events.filter(e => e.kind === 'watchdog_requeue').length, 1);
+
+      // Another worker claims the requeued run and gets a fresh lease
+      const secondClaim = app.automationService.claim('w-night-2')!;
+      assert.equal(secondClaim.id, run.id);
+      assert.equal(secondClaim.status, RunStatus.Running);
+      assert.ok(secondClaim.leaseToken);
+      assert.notEqual(secondClaim.leaseToken, firstClaim.leaseToken);
+
+      // Advance another 15 minutes: first operation is claim('w-poll'), which must fail the exhausted run and return null
+      currentMs += 15 * 60_000;
+      const pollResult = app.automationService.claim('w-poll');
+      assert.equal(pollResult, null);
+
+      const detailAfterFail = app.automationService.detail(run.id);
+      assert.equal(detailAfterFail.run.status, RunStatus.Failed);
+      assert.equal(detailAfterFail.run.workflowState?.nodeStatus, WorkflowNodeStatus.Failed);
+      assert.equal(detailAfterFail.events.filter(e => e.kind === 'watchdog_failed').length, 1);
+    } finally {
+      app.close();
+    }
+  });
+
+  it('SAT-81: integrating run with expired lease transitions to merge_blocked instead of automatic watchdog requeue, and disabled/sub-threshold running runs transition to interrupted', () => {
+    let currentMs = Date.parse('2026-12-04T04:00:00.000Z');
+    const clock = { now: () => new Date(currentMs).toISOString() };
+    const app = createContainer({ config: { dbPath: ':memory:' }, logger: new SilentLogger(), clock });
+    try {
+      app.automationService.configure({
+        ...safetySettings({
+          watchdogStaleMinutes: 10,
+          watchdogMaxRecoveries: 2,
+        }),
+        baseBranch: 'master',
+      });
+
+      // 1. Integrating run with expired lease AND silence > watchdogStaleMinutes -> merge_blocked (not requeued)
+      const tInt = app.taskService.createTask({ title: 'Интеграция с истёкшим lease', actor: 'user' });
+      app.taskService.attachPlan({ id: tInt.id, planContent: '# Plan', actor: 'agent' });
+      const intRun = app.automationService.enqueue(tInt.id, undefined, false);
+      let token = app.automationService.claim('w-dev')!.leaseToken!;
+      app.automationService.checkout(intRun.id, token, {
+        repositoryRoot: '/fixture',
+        worktreePath: '/fixture-wt',
+        baseSha: 'b'.repeat(40),
+        dependencyMode: 'isolated',
+      });
+      for (let i = 0; i < 2; i++) {
+        const attempt = app.automationService.beginStage(intRun.id, token);
+        app.automationService.usage(intRun.id, token, attempt, undefined, true);
+        app.automationService.completeStage(
+          intRun.id,
+          token,
+          { verdict: 'pass', summary: 'ok', commitMessage: `[#${tInt.id}] - Выполнена проверка этапа, чтобы подготовить интеграцию` },
+          `sat/${intRun.id}`,
+          'a'.repeat(40),
+        );
+      }
+      assert.equal(app.automationService.detail(intRun.id).run.status, RunStatus.Review);
+      app.automationService.reviewTask(tInt.id, 'accept');
+      const integratingClaim = app.automationService.claim('w-int')!;
+      assert.equal(integratingClaim.status, RunStatus.Integrating);
+      app.automationService.integration(intRun.id, integratingClaim.leaseToken!, {
+        state: 'preparing',
+        sourceSha: 'a'.repeat(40),
+        baseSha: 'b'.repeat(40),
+        targetBranch: 'master',
+        worktreePath: '/fixture-int',
+        attempt: 1,
+      });
+
+      currentMs += 15 * 60_000;
+      const activeQueue = app.automationService.queue(false);
+      assert.equal(activeQueue.items.find(item => item.id === intRun.id), undefined);
+
+      const intDetail = app.automationService.detail(intRun.id);
+      assert.equal(intDetail.run.status, RunStatus.MergeBlocked);
+      assert.equal(intDetail.run.integration?.state, 'blocked');
+      assert.equal(intDetail.events.filter(e => e.kind === 'watchdog_requeue').length, 0);
+
+      // 2. Running run with expired lease (< 10m watchdog threshold) -> interrupted
+      const tShort = app.taskService.createTask({ title: 'Короткий обрыв lease', actor: 'user' });
+      app.taskService.attachPlan({ id: tShort.id, planContent: '# Plan', actor: 'agent' });
+      const shortRun = app.automationService.enqueue(tShort.id, undefined, false);
+      app.automationService.claim('w-short');
+      currentMs += 2 * 60_000; // > 90s lease, < 10m watchdog
+      app.automationService.queue(false);
+      assert.equal(app.automationService.detail(shortRun.id).run.status, RunStatus.Interrupted);
+
+      // 3. Disabled watchdog (watchdogStaleMinutes = 0) -> expired running run becomes interrupted even after 15m
+      app.automationService.configure(safetySettings({
+        watchdogStaleMinutes: 0,
+        watchdogMaxRecoveries: 2,
+      }));
+      const tDisabled = app.taskService.createTask({ title: 'Выключенный watchdog', actor: 'user' });
+      app.taskService.attachPlan({ id: tDisabled.id, planContent: '# Plan', actor: 'agent' });
+      const disabledRun = app.automationService.enqueue(tDisabled.id, undefined, false);
+      app.automationService.claim('w-disabled');
+      currentMs += 15 * 60_000;
+      app.automationService.queue(false);
+      const disabledDetail = app.automationService.detail(disabledRun.id);
+      assert.equal(disabledDetail.run.status, RunStatus.Interrupted);
+      assert.equal(disabledDetail.events.filter(e => e.kind === 'watchdog_requeue').length, 0);
+    } finally {
+      app.close();
+    }
+  });
 });

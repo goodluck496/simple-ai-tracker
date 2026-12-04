@@ -115,14 +115,19 @@ export class AutomationService {
   /**
    * Scans running/integrating runs without heartbeat/progress longer than watchdogStaleMinutes
    * and either re-queues them for automatic retry or fails them if max recoveries are exceeded.
+   * In automatic mode (called from expireLeases), only Running runs are inspected so Integrating
+   * runs preserve lease-expiry transition to MergeBlocked.
    */
-  public runWatchdog(): { requeued: string[]; failed: string[] } {
+  public runWatchdog(automatic = false): { requeued: string[]; failed: string[] } {
     const settings = this.settings();
     const staleMinutes = settings.autonomySafety?.watchdogStaleMinutes ?? 0;
     if (staleMinutes <= 0) return { requeued: [], failed: [] };
     const maxRecoveries = settings.autonomySafety?.watchdogMaxRecoveries ?? 1;
     const now = this.clock.now();
-    const stale = AutonomyGuard.findStaleRuns(this.runs.list(), staleMinutes, now);
+    const candidates = automatic
+      ? this.runs.running().filter(run => run.status === RunStatus.Running)
+      : this.runs.list();
+    const stale = AutonomyGuard.findStaleRuns(candidates, staleMinutes, now);
     const requeued: string[] = [];
     const failed: string[] = [];
 
@@ -1882,6 +1887,9 @@ export class AutomationService {
     this.runs.save(updated); return updated;
   }
   private expireLeases(): void {
+    if ((this.settings().autonomySafety?.watchdogStaleMinutes ?? 0) > 0) {
+      this.runWatchdog(true);
+    }
     const now = this.clock.now();
     for (const run of this.runs.running()) {
       if ((run.status === RunStatus.Running || run.status === RunStatus.Integrating) && run.leaseUntil && run.leaseUntil < now) {
