@@ -1,4 +1,5 @@
-<div class="cartoon-stage" [class.readonly]="!editable" [class.fullscreen]="fullscreen">
+<div #stageEl class="cartoon-stage" [class.readonly]="!editable" [class.fullscreen]="fullscreen"
+  (contextmenu)="onCanvasContextMenu($event)">
   <div class="canvas-controls">
     <span class="zoom-readout">{{ zoomPercent }}%</span>
     <button pButton type="button" size="small" severity="secondary" [rounded]="true" icon="pi pi-minus"
@@ -15,7 +16,7 @@
   </div>
 
   <div class="canvas-hint">
-    Колесо — масштаб · Фон — сдвиг · Жёлтый порт → связь · <span class="legend-dot tone-true">✓ Да</span> · <span class="legend-dot tone-false">✕ Нет</span> · <span class="legend-dot tone-retry">↺ Доработка</span> · Клик по трубе — триггер
+    ПКМ — меню создания · Колесо — масштаб · Жёлтый порт → связь · <span class="legend-dot tone-true">✓ Да</span> · <span class="legend-dot tone-false">✕ Нет</span> · <span class="legend-dot tone-retry">↺ Доработка</span>
   </div>
 
   <f-flow fDraggable (fLoaded)="onLoaded()" (fCreateConnection)="onCreateConnection($event)"
@@ -44,7 +45,8 @@
           fType="bezier"
           fBehavior="fixed">
 
-          <div fConnectionContent [position]="0.5" class="pipe-badge-wrap" [title]="edge.tooltip" (click)="selectEdge(edge.id, $event)">
+          <div fConnectionContent [position]="0.5" class="pipe-badge-wrap" [title]="edge.tooltip"
+            (click)="selectEdge(edge.id, $event)" (contextmenu)="onEdgeContextMenu(edge.id, $event)">
             <span class="pipe-badge" [attr.data-tone]="edge.triggerTone" [class.active]="edge.isActive" [class.retry]="edge.isRetry" [class.error]="edge.hasError">
               @if (edge.isActive) {
                 <span class="impulse-dot" aria-hidden="true"></span>
@@ -84,6 +86,7 @@
           (mouseenter)="hoveredNodeId = node.id"
           (mouseleave)="hoveredNodeId === node.id && (hoveredNodeId = null)"
           (click)="selectNode(node.id)"
+          (contextmenu)="onNodeContextMenu(node.id, $event)"
           (dblclick)="node.kind === 'agent' && nodeDrillDown.emit(node.id)">
 
           <div class="port port-in" fNodeInput [fInputId]="'in:' + node.id" fInputConnectableSide="left"

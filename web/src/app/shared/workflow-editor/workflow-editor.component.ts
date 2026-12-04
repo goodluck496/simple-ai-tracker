@@ -1,6 +1,8 @@
-import { Component, HostListener, Input, OnChanges, OnDestroy, OnInit } from '@angular/core';
+import { Component, HostListener, Input, OnChanges, OnDestroy, OnInit, ViewChild } from '@angular/core';
 import { FormsModule } from '@angular/forms';
+import type { MenuItem } from 'primeng/api';
 import { ButtonModule } from 'primeng/button';
+import { ContextMenu, ContextMenuModule } from 'primeng/contextmenu';
 import { DialogModule } from 'primeng/dialog';
 import { SelectModule } from 'primeng/select';
 import {
@@ -36,10 +38,12 @@ import {
   smartDefaultTriggerForNode,
 } from './workflow-labels';
 import type {
+  CanvasContextMenuEvent,
   CanvasEdgeCreateEvent,
   CanvasEdgeView,
   CanvasNodeMoveEvent,
   CanvasNodeView,
+  CanvasPoint,
   CanvasSelectionEvent,
 } from './workflow-canvas.model';
 
@@ -51,7 +55,7 @@ import type {
 @Component({
   selector: 'sat-workflow-editor',
   standalone: true,
-  imports: [FormsModule, ButtonModule, DialogModule, SelectModule, FoblexWorkflowCanvasComponent, WorkflowInspectorComponent],
+  imports: [FormsModule, ButtonModule, ContextMenuModule, DialogModule, SelectModule, FoblexWorkflowCanvasComponent, WorkflowInspectorComponent],
   templateUrl: './workflow-editor.component.html',
   styleUrl: './workflow-editor.component.scss',
 })
@@ -60,8 +64,11 @@ export class WorkflowEditorComponent implements OnInit, OnChanges, OnDestroy {
   @Input() public run?: AgentRun;
   @Input() public editable = false;
 
+  @ViewChild('canvasContextMenu') public canvasContextMenu?: ContextMenu;
+
   public selectedNodeId: string | null = null;
   public selectedEdgeId: string | null = null;
+  public contextMenuItems: MenuItem[] = [];
   public drillStack: { nodeId: string; label: string }[] = [];
   public readonly maxDrillDepth = 3;
   public planProgressSummary = '';
@@ -282,12 +289,14 @@ export class WorkflowEditorComponent implements OnInit, OnChanges, OnDestroy {
     this.rebuildView();
   }
 
-  public addNode(): void {
+  public addNode(kind: WorkflowNodeKind = this.addKindChoice, explicitPos?: CanvasPoint): void {
     if (!this.editable) return;
     const graph = this.ensureActiveGraph();
-    const id = `${this.addKindChoice}-${Date.now().toString(36).slice(-4)}`;
-    const pos = this.pickVisibleNodePosition(graph);
-    const created = this.createDefaultNode(id, this.addKindChoice, pos);
+    const id = `${kind}-${Date.now().toString(36).slice(-4)}`;
+    const pos = explicitPos
+      ? this.avoidOverlap(graph, explicitPos)
+      : this.pickVisibleNodePosition(graph);
+    const created = this.createDefaultNode(id, kind, pos);
     this.newlyAddedNodeIds.add(id);
     this.saveActiveGraph({ ...graph, nodes: [...graph.nodes, created] });
     this.selectedNodeId = id;
@@ -296,25 +305,212 @@ export class WorkflowEditorComponent implements OnInit, OnChanges, OnDestroy {
     this.rebuildView();
   }
 
-  private pickVisibleNodePosition(graph: WorkflowGraph): { x: number; y: number } {
+  public addNodeAfter(sourceNodeId: string, kind: WorkflowNodeKind): void {
+    if (!this.editable) return;
+    const graph = this.ensureActiveGraph();
+    const sourceNode = graph.nodes.find(n => n.id === sourceNodeId);
+    if (!sourceNode) return;
+    const id = `${kind}-${Date.now().toString(36).slice(-4)}`;
+    const basePos: CanvasPoint = {
+      x: (sourceNode.position?.x ?? 100) + 280,
+      y: (sourceNode.position?.y ?? 100) + 20,
+    };
+    const pos = this.avoidOverlap(graph, basePos);
+    const created = this.createDefaultNode(id, kind, pos);
+    const trigger = smartDefaultTriggerForNode(sourceNode, graph.edges);
+    const meta = getEdgeTriggerMeta(trigger);
+    const newEdge: WorkflowEdge = {
+      id: `edge-${Date.now().toString(36)}-${Math.floor(Math.random() * 1000)}`,
+      from: sourceNodeId,
+      to: id,
+      on: trigger,
+      label: meta.defaultPipeLabel,
+    };
+    this.newlyAddedNodeIds.add(id);
+    this.saveActiveGraph({
+      ...graph,
+      nodes: [...graph.nodes, created],
+      edges: [...graph.edges, newEdge],
+    });
+    this.selectedNodeId = id;
+    this.selectedEdgeId = null;
+    this.layoutRevision++;
+    this.rebuildView();
+  }
+
+  public insertNodeOnEdge(edgeId: string, kind: WorkflowNodeKind): void {
+    if (!this.editable) return;
+    const graph = this.ensureActiveGraph();
+    const edge = graph.edges.find(e => e.id === edgeId);
+    if (!edge) return;
+    const fromNode = graph.nodes.find(n => n.id === edge.from);
+    const toNode = graph.nodes.find(n => n.id === edge.to);
+    const midPos: CanvasPoint = fromNode?.position && toNode?.position
+      ? {
+          x: Math.round((fromNode.position.x + toNode.position.x) / 2),
+          y: Math.round((fromNode.position.y + toNode.position.y) / 2),
+        }
+      : this.pickVisibleNodePosition(graph);
+    const id = `${kind}-${Date.now().toString(36).slice(-4)}`;
+    const pos = this.avoidOverlap(graph, midPos);
+    const created = this.createDefaultNode(id, kind, pos);
+
+    const outTrigger = smartDefaultTriggerForNode(created, []);
+    const outMeta = getEdgeTriggerMeta(outTrigger);
+    const firstHalf: WorkflowEdge = { ...edge, to: id };
+    const secondHalf: WorkflowEdge = {
+      id: `edge-${Date.now().toString(36)}-${Math.floor(Math.random() * 1000)}`,
+      from: id,
+      to: edge.to,
+      on: outTrigger,
+      label: outMeta.defaultPipeLabel,
+    };
+
+    this.newlyAddedNodeIds.add(id);
+    this.saveActiveGraph({
+      ...graph,
+      nodes: [...graph.nodes, created],
+      edges: graph.edges.flatMap(e => e.id === edgeId ? [firstHalf, secondHalf] : [e]),
+    });
+    this.selectedNodeId = id;
+    this.selectedEdgeId = null;
+    this.layoutRevision++;
+    this.rebuildView();
+  }
+
+  public onCanvasContextMenu(event: CanvasContextMenuEvent): void {
+    if (!this.editable) return;
+
+    const buildKindItems = (handler: (kind: WorkflowNodeKind) => void): MenuItem[] =>
+      this.addNodeOptions.map(opt => ({
+        label: opt.label,
+        icon: opt.icon,
+        command: () => handler(opt.value),
+      }));
+
+    if (event.targetKind === 'node' && event.nodeId) {
+      const node = this.currentGraph.nodes.find(n => n.id === event.nodeId);
+      if (!node) return;
+      const isEntry = this.currentGraph.entryNodeId === node.id;
+      const items: MenuItem[] = [
+        {
+          label: 'Добавить и связать после блока',
+          icon: 'pi pi-arrow-right',
+          items: buildKindItems(kind => this.addNodeAfter(node.id, kind)),
+        },
+        {
+          label: 'Добавить блок рядом (без связи)',
+          icon: 'pi pi-plus',
+          items: buildKindItems(kind => this.addNode(kind, {
+            x: (node.position?.x ?? 100) + 260,
+            y: (node.position?.y ?? 100) + 50,
+          })),
+        },
+      ];
+      if (node.kind === WorkflowNodeKind.Agent && this.drillStack.length < this.maxDrillDepth) {
+        items.push({ separator: true }, {
+          label: 'Открыть микро-граф агента',
+          icon: 'pi pi-sitemap',
+          command: () => this.openSubGraph(node.id),
+        });
+      }
+      if (!isEntry) {
+        items.push(
+          { separator: true },
+          {
+            label: 'Сделать стартовым узлом',
+            icon: 'pi pi-flag',
+            command: () => this.setEntry(node.id),
+          },
+          {
+            label: 'Удалить блок',
+            icon: 'pi pi-trash',
+            command: () => this.deleteNode(node.id),
+          },
+        );
+      }
+      this.contextMenuItems = items;
+    } else if (event.targetKind === 'edge' && event.edgeId) {
+      const edgeId = event.edgeId;
+      this.contextMenuItems = [
+        {
+          label: 'Вставить блок в эту трубу',
+          icon: 'pi pi-plus-circle',
+          items: buildKindItems(kind => this.insertNodeOnEdge(edgeId, kind)),
+        },
+        {
+          label: 'Добавить блок рядом с трубой',
+          icon: 'pi pi-plus',
+          items: buildKindItems(kind => this.addNode(kind, {
+            x: event.canvasPosition.x - 108,
+            y: event.canvasPosition.y - 45,
+          })),
+        },
+        { separator: true },
+        {
+          label: 'Удалить переход',
+          icon: 'pi pi-trash',
+          command: () => this.deleteEdge(edgeId),
+        },
+      ];
+    } else {
+      const clickPos: CanvasPoint = {
+        x: event.canvasPosition.x - 108,
+        y: event.canvasPosition.y - 45,
+      };
+      this.contextMenuItems = [
+        {
+          label: 'Добавить блок здесь',
+          icon: 'pi pi-plus',
+          items: buildKindItems(kind => this.addNode(kind, clickPos)),
+        },
+        { separator: true },
+        {
+          label: 'Авто-раскладка графа',
+          icon: 'pi pi-th-large',
+          command: () => this.autoLayout(),
+        },
+        {
+          label: 'Как работают блоки',
+          icon: 'pi pi-question-circle',
+          command: () => { this.showBlockGuide = true; },
+        },
+      ];
+    }
+
+    this.canvasContextMenu?.show(event.originalEvent);
+  }
+
+  private pickVisibleNodePosition(graph: WorkflowGraph): CanvasPoint {
     const selected = graph.nodes.find(n => n.id === this.selectedNodeId);
-    let baseX: number;
-    let baseY: number;
+    let base: CanvasPoint;
     if (selected?.position) {
-      baseX = selected.position.x + 260;
-      baseY = selected.position.y + 30;
+      base = { x: selected.position.x + 260, y: selected.position.y + 30 };
+    } else if (this.selectedEdgeId) {
+      const edge = graph.edges.find(e => e.id === this.selectedEdgeId);
+      const from = edge ? graph.nodes.find(n => n.id === edge.from) : undefined;
+      const to = edge ? graph.nodes.find(n => n.id === edge.to) : undefined;
+      if (from?.position && to?.position) {
+        base = {
+          x: Math.round((from.position.x + to.position.x) / 2),
+          y: Math.round((from.position.y + to.position.y) / 2) - 40,
+        };
+      } else {
+        base = { x: 180, y: 140 };
+      }
     } else if (graph.nodes.length > 0) {
       const xs = graph.nodes.map(n => n.position?.x ?? 70);
       const ys = graph.nodes.map(n => n.position?.y ?? 90);
-      baseX = Math.min(...xs) + 180;
-      baseY = Math.min(...ys) + 130;
+      base = { x: Math.min(...xs) + 180, y: Math.min(...ys) + 130 };
     } else {
-      baseX = 100;
-      baseY = 100;
+      base = { x: 100, y: 100 };
     }
+    return this.avoidOverlap(graph, base);
+  }
 
-    let x = Math.round(baseX);
-    let y = Math.round(baseY);
+  private avoidOverlap(graph: WorkflowGraph, base: CanvasPoint): CanvasPoint {
+    let x = Math.round(base.x);
+    let y = Math.round(base.y);
     for (let attempt = 0; attempt < 12; attempt++) {
       const occupied = graph.nodes.some(n => {
         const nx = n.position?.x ?? 0;

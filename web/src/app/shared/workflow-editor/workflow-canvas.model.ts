@@ -77,6 +77,14 @@ export interface CanvasSelectionEvent {
   edgeId: string | null;
 }
 
+export interface CanvasContextMenuEvent {
+  originalEvent: MouseEvent;
+  targetKind: 'canvas' | 'node' | 'edge';
+  nodeId?: string;
+  edgeId?: string;
+  canvasPosition: CanvasPoint;
+}
+
 export interface CanvasGuardrailSummary {
   issues: WorkflowValidationIssue[];
   byNode: Map<string, WorkflowValidationIssue[]>;

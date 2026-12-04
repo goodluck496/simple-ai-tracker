@@ -113,7 +113,8 @@
       (edgeCreated)="onEdgeCreated($event)"
       (selectionChange)="onSelectionChange($event)"
       (toggleFullscreen)="toggleFullscreen()"
-      (nodeDrillDown)="drillStack.length < maxDrillDepth && openSubGraph($event)" />
+      (nodeDrillDown)="drillStack.length < maxDrillDepth && openSubGraph($event)"
+      (contextMenuRequest)="onCanvasContextMenu($event)" />
 
     <sat-workflow-inspector
       [graph]="currentGraph"
@@ -130,6 +131,8 @@
       (createEdge)="createEdgeFromInspector($event)" />
   </div>
 </div>
+
+<p-contextmenu #canvasContextMenu [model]="contextMenuItems" appendTo="body" />
 
 <p-dialog [(visible)]="showBlockGuide" [modal]="true" [dismissableMask]="true" [draggable]="false"
   header="Как пользоваться блоками графа" [style]="{ width: 'min(920px, 94vw)' }" appendTo="body">

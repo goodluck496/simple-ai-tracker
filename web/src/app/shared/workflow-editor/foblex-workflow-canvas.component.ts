@@ -1,4 +1,4 @@
-import { Component, EventEmitter, Input, OnChanges, Output, SimpleChanges, ViewChild } from '@angular/core';
+import { Component, ElementRef, EventEmitter, Input, OnChanges, Output, SimpleChanges, ViewChild } from '@angular/core';
 import {
   FCanvasComponent,
   FFlowComponent,
@@ -9,6 +9,7 @@ import {
 } from '@foblex/flow';
 import { ButtonModule } from 'primeng/button';
 import type {
+  CanvasContextMenuEvent,
   CanvasEdgeCreateEvent,
   CanvasEdgeView,
   CanvasNodeMoveEvent,
@@ -34,6 +35,7 @@ import { WorkflowEdgeTrigger } from '../../../../../shared/automation/workflow-g
   styleUrl: './foblex-workflow-canvas.component.scss',
 })
 export class FoblexWorkflowCanvasComponent implements OnChanges {
+  @ViewChild('stageEl') public stageEl?: ElementRef<HTMLDivElement>;
   @ViewChild(FFlowComponent) public flow?: FFlowComponent;
   @ViewChild(FCanvasComponent) public canvas?: FCanvasComponent;
 
@@ -50,9 +52,11 @@ export class FoblexWorkflowCanvasComponent implements OnChanges {
   @Output() public readonly selectionChange = new EventEmitter<CanvasSelectionEvent>();
   @Output() public readonly toggleFullscreen = new EventEmitter<void>();
   @Output() public readonly nodeDrillDown = new EventEmitter<string>();
+  @Output() public readonly contextMenuRequest = new EventEmitter<CanvasContextMenuEvent>();
 
   public hoveredNodeId: string | null = null;
   public currentScale = 1;
+  private currentPosition: CanvasPoint = { x: 0, y: 0 };
 
   public ngOnChanges(changes: SimpleChanges): void {
     if (changes['layoutRevision'] && !changes['layoutRevision'].firstChange) {
@@ -73,6 +77,9 @@ export class FoblexWorkflowCanvasComponent implements OnChanges {
   public onCanvasChange(event: FCanvasChangeEvent): void {
     if (Number.isFinite(event.scale) && event.scale > 0) {
       this.currentScale = event.scale;
+    }
+    if (event.position && Number.isFinite(event.position.x) && Number.isFinite(event.position.y)) {
+      this.currentPosition = { x: event.position.x, y: event.position.y };
     }
   }
 
@@ -133,6 +140,53 @@ export class FoblexWorkflowCanvasComponent implements OnChanges {
   public selectEdge(edgeId: string, event: MouseEvent): void {
     event.stopPropagation();
     this.selectionChange.emit({ nodeId: null, edgeId });
+  }
+
+  public onCanvasContextMenu(event: MouseEvent): void {
+    if (!this.editable) return;
+    event.preventDefault();
+    this.contextMenuRequest.emit({
+      originalEvent: event,
+      targetKind: 'canvas',
+      canvasPosition: this.toCanvasPoint(event),
+    });
+  }
+
+  public onNodeContextMenu(nodeId: string, event: MouseEvent): void {
+    if (!this.editable) return;
+    event.preventDefault();
+    event.stopPropagation();
+    this.selectionChange.emit({ nodeId, edgeId: null });
+    this.contextMenuRequest.emit({
+      originalEvent: event,
+      targetKind: 'node',
+      nodeId,
+      canvasPosition: this.toCanvasPoint(event),
+    });
+  }
+
+  public onEdgeContextMenu(edgeId: string, event: MouseEvent): void {
+    if (!this.editable) return;
+    event.preventDefault();
+    event.stopPropagation();
+    this.selectionChange.emit({ nodeId: null, edgeId });
+    this.contextMenuRequest.emit({
+      originalEvent: event,
+      targetKind: 'edge',
+      edgeId,
+      canvasPosition: this.toCanvasPoint(event),
+    });
+  }
+
+  private toCanvasPoint(event: MouseEvent): CanvasPoint {
+    const rect = this.stageEl?.nativeElement.getBoundingClientRect();
+    if (!rect || !this.currentScale) {
+      return { x: 120, y: 120 };
+    }
+    return {
+      x: Math.round((event.clientX - rect.left - this.currentPosition.x) / this.currentScale),
+      y: Math.round((event.clientY - rect.top - this.currentPosition.y) / this.currentScale),
+    };
   }
 
   public get zoomPercent(): number {
