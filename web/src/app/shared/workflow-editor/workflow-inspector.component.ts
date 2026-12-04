@@ -1,7 +1,9 @@
-import { Component, EventEmitter, Input, Output } from '@angular/core';
+import { Component, EventEmitter, Input, Output, inject } from '@angular/core';
 import { FormsModule } from '@angular/forms';
+import { ConfirmationService } from 'primeng/api';
 import { ButtonModule } from 'primeng/button';
 import { CheckboxModule } from 'primeng/checkbox';
+import { ConfirmPopupModule } from 'primeng/confirmpopup';
 import { InputNumberModule } from 'primeng/inputnumber';
 import { InputTextModule } from 'primeng/inputtext';
 import { MultiSelectModule } from 'primeng/multiselect';
@@ -38,20 +40,23 @@ import {
     FormsModule,
     ButtonModule,
     CheckboxModule,
+    ConfirmPopupModule,
     InputNumberModule,
     InputTextModule,
     MultiSelectModule,
     SelectModule,
     TextareaModule,
   ],
+  providers: [ConfirmationService],
   template: `
+    <p-confirmpopup />
     <aside class="inspector-panel" aria-label="Инспектор элемента графа">
       @if (selectedNode; as node) {
         <div class="inspector-head">
           <strong>Узел: {{ node.label }}</strong>
           @if (editable && graph.entryNodeId !== node.id) {
             <button pButton type="button" size="small" severity="danger" [text]="true" icon="pi pi-trash"
-              title="Удалить узел" (click)="deleteNode.emit(node.id)"></button>
+              title="Удалить узел" (click)="confirmDeleteNode($event, node)"></button>
           }
         </div>
 
@@ -211,7 +216,7 @@ import {
             <strong>Переход: {{ edge.label || edge.on }}</strong>
             @if (editable) {
               <button pButton type="button" size="small" severity="danger" [text]="true" icon="pi pi-trash"
-                title="Удалить переход" (click)="deleteEdge.emit(edge.id)"></button>
+                title="Удалить переход" (click)="confirmDeleteEdge($event, edge)"></button>
             }
           </div>
 
@@ -307,6 +312,8 @@ import {
   `],
 })
 export class WorkflowInspectorComponent {
+  private readonly confirm = inject(ConfirmationService);
+
   @Input({ required: true }) public graph!: WorkflowGraph;
   @Input({ required: true }) public settings!: AutomationSettings;
   @Input() public editable = false;
@@ -340,6 +347,32 @@ export class WorkflowInspectorComponent {
 
   public get selectedEdge(): WorkflowEdge | undefined {
     return this.graph.edges.find(e => e.id === this.selectedEdgeId);
+  }
+
+  public confirmDeleteNode(event: Event, node: WorkflowNode): void {
+    this.confirm.confirm({
+      target: event.currentTarget as EventTarget,
+      message: `Удалить блок «${node.label}» и все связанные переходы?`,
+      icon: 'pi pi-exclamation-triangle',
+      acceptLabel: 'Удалить',
+      rejectLabel: 'Отмена',
+      acceptButtonProps: { severity: 'danger', size: 'small' },
+      rejectButtonProps: { severity: 'secondary', outlined: true, size: 'small' },
+      accept: () => this.deleteNode.emit(node.id),
+    });
+  }
+
+  public confirmDeleteEdge(event: Event, edge: WorkflowEdge): void {
+    this.confirm.confirm({
+      target: event.currentTarget as EventTarget,
+      message: `Удалить переход «${edge.label || edge.on}»?`,
+      icon: 'pi pi-exclamation-triangle',
+      acceptLabel: 'Удалить',
+      rejectLabel: 'Отмена',
+      acceptButtonProps: { severity: 'danger', size: 'small' },
+      rejectButtonProps: { severity: 'secondary', outlined: true, size: 'small' },
+      accept: () => this.deleteEdge.emit(edge.id),
+    });
   }
 
   public get agentOptions() {

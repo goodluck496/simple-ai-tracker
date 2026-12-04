@@ -1,3 +1,4 @@
+<p-confirmpopup />
 <div class="panel-layout" [class.sidebar-collapsed]="sidebarCollapsed">
   <!-- LEFT SIDEBAR: НАВИГАЦИЯ И УПРАВЛЕНИЕ -->
   <aside class="panel-sidebar" [class.collapsed]="sidebarCollapsed" aria-label="Навигация настроек">
@@ -343,7 +344,7 @@
                         <i class="pi pi-user"></i>
                         <strong>{{ profileName(agent) }}</strong>
                       </div>
-                      <button pButton severity="secondary" [text]="true" size="small" icon="pi pi-trash" (click)="removeAgent(agent.id)" title="Убрать агента"></button>
+                      <button pButton severity="secondary" [text]="true" size="small" icon="pi pi-trash" (click)="confirmRemoveAgent($event, agent)" title="Убрать агента"></button>
                     </div>
 
                     <div class="agent-fields-grid">

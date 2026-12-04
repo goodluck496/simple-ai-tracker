@@ -6,7 +6,8 @@ import { CdkScrollable } from '@angular/cdk/scrolling';
 import { FormsModule, ReactiveFormsModule, FormControl } from '@angular/forms';
 import { HttpClient } from '@angular/common/http';
 import { exhaustMap, filter, firstValueFrom, last, lastValueFrom, switchMap, takeWhile, tap, timeout, timer, TimeoutError } from 'rxjs';
-import type { TreeNode } from 'primeng/api';
+import { ConfirmationService, type TreeNode } from 'primeng/api';
+import { ConfirmPopupModule } from 'primeng/confirmpopup';
 import { TreeModule } from 'primeng/tree';
 import { SelectModule } from 'primeng/select';
 import { ButtonModule } from 'primeng/button';
@@ -50,9 +51,11 @@ import { TaskAutomationReadiness, TASK_STATUS_TITLES, TASK_SELECTION_LIMIT, type
 import { ModelCatalogKey, type ModelOption } from '../../../../../shared/automation/model-catalog';
 
 @Component({ selector: 'sat-automation-panel', standalone: true,
-  imports: [NgTemplateOutlet, TreeModule, FormsModule, ReactiveFormsModule, SelectModule, ButtonModule, CheckboxModule, InputTextModule, TabsModule, AccordionModule, DialogModule, MultiSelectModule, TooltipModule, PanelModule, TextareaModule, MessageModule, ToggleSwitchModule, PipelineFlowComponent, AutonomySettingsComponent, SkillLibraryComponent, ProjectMcpComponent, CdkScrollable],
+  imports: [NgTemplateOutlet, TreeModule, ConfirmPopupModule, FormsModule, ReactiveFormsModule, SelectModule, ButtonModule, CheckboxModule, InputTextModule, TabsModule, AccordionModule, DialogModule, MultiSelectModule, TooltipModule, PanelModule, TextareaModule, MessageModule, ToggleSwitchModule, PipelineFlowComponent, AutonomySettingsComponent, SkillLibraryComponent, ProjectMcpComponent, CdkScrollable],
+  providers: [ConfirmationService],
   templateUrl: './automation-panel.component.html', styleUrl: './automation-panel.component.scss' })
 export class AutomationPanelComponent implements OnInit {
+  private readonly confirm = inject(ConfirmationService);
   public readonly mcpCatalog = MCP_CATALOG;
   public library: SkillSummary[] = [];
   public baseTeam?: BaseTeamState;
@@ -1022,6 +1025,19 @@ export class AutomationPanelComponent implements OnInit {
     if (preset) agent.runner = preset.runner;
     else if (agent.runner === RunnerId.ModelApi) agent.runner = RunnerId.Codex;
   }
+  public confirmRemoveAgent(event: Event, agent: AgentProfile): void {
+    this.confirm.confirm({
+      target: event.currentTarget as EventTarget,
+      message: `Удалить агента «${this.profileName(agent)}» из команды?`,
+      icon: 'pi pi-exclamation-triangle',
+      acceptLabel: 'Удалить',
+      rejectLabel: 'Отмена',
+      acceptButtonProps: { severity: 'danger', size: 'small' },
+      rejectButtonProps: { severity: 'secondary', outlined: true, size: 'small' },
+      accept: () => this.removeAgent(agent.id),
+    });
+  }
+
   public removeAgent(id: string): void { this.settings.routingProfileIds = this.settings.routingProfileIds?.filter(profileId => profileId !== id); this.settings.agents = this.settings.agents.filter((entry) => entry.id !== id); this.toggleStage(id, false); }
   public moveStage(index: number, target: number): void {
     if (index < 0 || index >= this.settings.pipeline.length || target < 0 || target >= this.settings.pipeline.length) return;

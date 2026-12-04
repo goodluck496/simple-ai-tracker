@@ -18,7 +18,7 @@ import { agentProfileName, DEFAULT_ROLE_INSTRUCTIONS } from '../../../../../shar
 @Component({
   selector: 'sat-pipeline-flow',
   standalone: true,
-  imports: [TaskRoutingComponent, WorkflowEditorComponent, FormsModule, ButtonModule, InputNumberModule, PanelModule, SelectModule, SelectButtonModule, StepperModule, CdkDrag, CdkDragHandle, CdkDragPreview, CdkDropList],
+  imports: [TaskRoutingComponent, WorkflowEditorComponent, PanelModule],
   templateUrl: './pipeline-flow.component.html',
   styleUrl: './pipeline-flow.component.scss',
 })

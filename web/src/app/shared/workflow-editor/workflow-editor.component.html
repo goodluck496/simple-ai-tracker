@@ -2,19 +2,26 @@
   <div class="fullscreen-backdrop" (click)="toggleFullscreen()"></div>
 }
 <div class="workflow-editor" [class.is-fullscreen]="fullscreen">
-  @if (drillAgentNodeId) {
+  @if (drillStack.length) {
     <div class="drill-breadcrumbs">
       <button pButton type="button" size="small" severity="secondary" [outlined]="true"
-        icon="pi pi-arrow-left" label="Назад к графу команды" (click)="exitSubGraph()"></button>
-      <span class="crumb-sep">→</span>
-      <strong class="crumb-current">Микро-граф агента: {{ drillAgentLabel }}</strong>
+        icon="pi pi-arrow-left" label="Граф команды" (click)="navigateToCrumb(0)"></button>
+      @for (crumb of drillStack; track crumb.nodeId; let idx = $index; let last = $last) {
+        <span class="crumb-sep">→</span>
+        @if (!last) {
+          <button pButton type="button" size="small" severity="secondary" [text]="true"
+            [label]="crumb.label" (click)="navigateToCrumb(idx + 1)"></button>
+        } @else {
+          <strong class="crumb-current">{{ idx === 0 ? 'Микро-граф агента' : 'Субагент' }}: {{ crumb.label }}</strong>
+        }
+      }
       @if (planProgressSummary) {
         <span class="plan-pill">{{ planProgressSummary }}</span>
       }
     </div>
   }
   <div class="editor-toolbar">
-    @if (editable && !drillAgentNodeId) {
+    @if (editable && !drillStack.length) {
       <div class="toolbar-group">
         <p-select [options]="presetOptions" optionLabel="label" optionValue="value"
           [(ngModel)]="presetChoice" placeholder="Выбрать пресет графа" appendTo="body" />
@@ -87,13 +94,13 @@
       (edgeCreated)="onEdgeCreated($event)"
       (selectionChange)="onSelectionChange($event)"
       (toggleFullscreen)="toggleFullscreen()"
-      (nodeDrillDown)="!drillAgentNodeId && openSubGraph($event)" />
+      (nodeDrillDown)="drillStack.length < maxDrillDepth && openSubGraph($event)" />
 
     <sat-workflow-inspector
       [graph]="currentGraph"
       [settings]="settings"
       [editable]="editable"
-      [allowDrillDown]="!drillAgentNodeId"
+      [allowDrillDown]="drillStack.length < maxDrillDepth"
       [selectedNodeId]="selectedNodeId"
       [selectedEdgeId]="selectedEdgeId"
       (graphChange)="onGraphChange($event)"

@@ -54,8 +54,8 @@ export class WorkflowEditorComponent implements OnInit, OnChanges, OnDestroy {
 
   public selectedNodeId: string | null = null;
   public selectedEdgeId: string | null = null;
-  public drillAgentNodeId: string | null = null;
-  public drillAgentLabel = '';
+  public drillStack: { nodeId: string; label: string }[] = [];
+  public readonly maxDrillDepth = 3;
   public planProgressSummary = '';
   public presetChoice = '';
   public addKindChoice: WorkflowNodeKind = WorkflowNodeKind.Agent;
@@ -105,12 +105,21 @@ export class WorkflowEditorComponent implements OnInit, OnChanges, OnDestroy {
   }
 
   public openSubGraph(nodeId: string): void {
-    const macro = WorkflowEngine.resolveGraph(this.settings);
-    const node = macro.nodes.find(n => n.id === nodeId);
+    if (this.drillStack.length >= this.maxDrillDepth) return;
+    const node = this.currentGraph?.nodes.find(n => n.id === nodeId);
     if (!node || node.kind !== WorkflowNodeKind.Agent) return;
     this.stopSimulation();
-    this.drillAgentNodeId = node.id;
-    this.drillAgentLabel = node.label;
+    this.drillStack = [...this.drillStack, { nodeId: node.id, label: node.label }];
+    this.selectedNodeId = null;
+    this.selectedEdgeId = null;
+    this.layoutRevision++;
+    this.rebuildView();
+  }
+
+  public navigateToCrumb(depth: number): void {
+    this.stopSimulation();
+    this.drillStack = this.drillStack.slice(0, Math.max(0, depth));
+    if (!this.drillStack.length) this.planProgressSummary = '';
     this.selectedNodeId = null;
     this.selectedEdgeId = null;
     this.layoutRevision++;
@@ -118,19 +127,12 @@ export class WorkflowEditorComponent implements OnInit, OnChanges, OnDestroy {
   }
 
   public exitSubGraph(): void {
-    this.stopSimulation();
-    this.drillAgentNodeId = null;
-    this.drillAgentLabel = '';
-    this.planProgressSummary = '';
-    this.selectedNodeId = null;
-    this.selectedEdgeId = null;
-    this.layoutRevision++;
-    this.rebuildView();
+    this.navigateToCrumb(Math.max(0, this.drillStack.length - 1));
   }
 
   public get activeRunState(): WorkflowRunState | undefined {
     if (this.simulating) return this.simState;
-    if (this.drillAgentNodeId) return this.subGraphRunState;
+    if (this.drillStack.length) return this.subGraphRunState;
     return this.run?.workflowState;
   }
 
@@ -203,8 +205,8 @@ export class WorkflowEditorComponent implements OnInit, OnChanges, OnDestroy {
     if (!this.editable || !this.presetChoice) return;
     const preset = WORKFLOW_PRESETS.find(p => p.id === this.presetChoice);
     if (!preset) return;
-    this.drillAgentNodeId = null;
-    this.drillAgentLabel = '';
+    this.drillStack = [];
+    this.planProgressSummary = '';
     this.settings.workflowGraph = preset.build(this.settings);
     this.selectedNodeId = this.settings.workflowGraph.entryNodeId;
     this.selectedEdgeId = null;
@@ -343,42 +345,55 @@ export class WorkflowEditorComponent implements OnInit, OnChanges, OnDestroy {
     this.subGraphRunState = undefined;
     this.planProgressSummary = '';
 
-    if (this.drillAgentNodeId) {
-      const parentNode = macro.nodes.find(n => n.id === this.drillAgentNodeId);
-      if (parentNode && parentNode.kind === WorkflowNodeKind.Agent) {
+    if (this.drillStack.length) {
+      let graphCursor: WorkflowGraph = macro;
+      let validDepth = 0;
+      for (let i = 0; i < this.drillStack.length; i++) {
+        const entry = this.drillStack[i];
+        const parentNode = graphCursor.nodes.find(n => n.id === entry.nodeId);
+        if (!parentNode || parentNode.kind !== WorkflowNodeKind.Agent) break;
+        entry.label = parentNode.label;
         const baseSub = parentNode.subGraph ?? AgentPlaybooks.defaultForRole(parentNode.role, parentNode.profileId);
-        const planText = this.run?.planProposal?.plan
-          ?? (this.run?.stageMemory?.note?.implementationPlan?.length
-            ? this.run.stageMemory.note.implementationPlan.map((step, i) => `${i + 1}. ${step}`).join('\n')
-            : undefined);
-        const completed = this.run?.stageMemory?.note?.completedSteps ?? [];
-        const isRunningThisAgent = this.run?.workflowState?.activeNodeId === parentNode.id
-          && (this.run.workflowState.nodeStatus === WorkflowNodeStatus.Pulsing || this.run.workflowState.nodeStatus === WorkflowNodeStatus.Retrying);
-        const expanded = AgentPlaybooks.expandPlanSteps(baseSub, planText, completed, isRunningThisAgent);
-        this.currentGraph = expanded.graph;
-        const wf = this.run?.workflowState;
-        this.subGraphRunState = (isRunningThisAgent && wf?.activeSubNodeId)
-          ? {
-              activeNodeId: wf.activeSubNodeId,
-              activeEdgeId: expanded.state?.activeEdgeId ?? null,
-              nodeStatus: wf.subNodeStatus ?? WorkflowNodeStatus.Pulsing,
-              nodeProgressPercent: wf.subNodeProgressPercent ?? expanded.state?.nodeProgressPercent ?? 35,
-              edgeTraversals: expanded.state?.edgeTraversals ?? {},
-              trace: wf.subTrace?.length ? wf.subTrace : (expanded.state?.trace ?? []),
+        if (i === 0) {
+          const planText = this.run?.planProposal?.plan
+            ?? (this.run?.stageMemory?.note?.implementationPlan?.length
+              ? this.run.stageMemory.note.implementationPlan.map((step, idx) => `${idx + 1}. ${step}`).join('\n')
+              : undefined);
+          const completed = this.run?.stageMemory?.note?.completedSteps ?? [];
+          const isRunningThisAgent = this.run?.workflowState?.activeNodeId === parentNode.id
+            && (this.run.workflowState.nodeStatus === WorkflowNodeStatus.Pulsing || this.run.workflowState.nodeStatus === WorkflowNodeStatus.Retrying);
+          const expanded = AgentPlaybooks.expandPlanSteps(baseSub, planText, completed, isRunningThisAgent);
+          graphCursor = expanded.graph;
+          if (this.drillStack.length === 1) {
+            const wf = this.run?.workflowState;
+            this.subGraphRunState = (isRunningThisAgent && wf?.activeSubNodeId)
+              ? {
+                  activeNodeId: wf.activeSubNodeId,
+                  activeEdgeId: expanded.state?.activeEdgeId ?? null,
+                  nodeStatus: wf.subNodeStatus ?? WorkflowNodeStatus.Pulsing,
+                  nodeProgressPercent: wf.subNodeProgressPercent ?? expanded.state?.nodeProgressPercent ?? 35,
+                  edgeTraversals: expanded.state?.edgeTraversals ?? {},
+                  trace: wf.subTrace?.length ? wf.subTrace : (expanded.state?.trace ?? []),
+                }
+              : expanded.state;
+            if (expanded.planStepCount > 0) {
+              this.planProgressSummary = `Шаги плана: ${expanded.completedStepCount} / ${expanded.planStepCount}`;
             }
-          : expanded.state;
-        if (expanded.planStepCount > 0) {
-          this.planProgressSummary = `Шаги плана: ${expanded.completedStepCount} / ${expanded.planStepCount}`;
+          }
+        } else {
+          graphCursor = baseSub;
         }
-      } else {
-        this.drillAgentNodeId = null;
-        this.currentGraph = macro;
+        validDepth++;
       }
+      if (validDepth < this.drillStack.length) {
+        this.drillStack = this.drillStack.slice(0, validDepth);
+      }
+      this.currentGraph = graphCursor;
     } else {
       this.currentGraph = macro;
     }
 
-    this.issues = this.drillAgentNodeId ? [] : WorkflowGraphValidator.validate(this.currentGraph, this.settings);
+    this.issues = this.drillStack.length ? [] : WorkflowGraphValidator.validate(this.currentGraph, this.settings);
     const state = this.activeRunState;
     const passedNodes = new Set(
       (state?.trace ?? []).filter(t => t.status === WorkflowNodeStatus.Passed).map(t => t.nodeId),
@@ -454,30 +469,37 @@ export class WorkflowEditorComponent implements OnInit, OnChanges, OnDestroy {
   }
 
   private ensureActiveGraph(): WorkflowGraph {
-    if (!this.drillAgentNodeId) return this.ensureExplicitGraph();
-    const macro = this.ensureExplicitGraph();
-    const node = macro.nodes.find(n => n.id === this.drillAgentNodeId);
-    if (node && node.kind === WorkflowNodeKind.Agent) {
+    let cursor = this.ensureExplicitGraph();
+    for (const entry of this.drillStack) {
+      const node = cursor.nodes.find(n => n.id === entry.nodeId);
+      if (!node || node.kind !== WorkflowNodeKind.Agent) break;
       if (!node.subGraph) {
         node.subGraph = structuredClone(AgentPlaybooks.defaultForRole(node.role, node.profileId));
       }
-      return node.subGraph;
+      cursor = node.subGraph;
     }
-    return macro;
+    return cursor;
   }
 
   private saveActiveGraph(next: WorkflowGraph): void {
-    if (!this.drillAgentNodeId) {
+    if (!this.drillStack.length) {
       this.settings.workflowGraph = next;
       return;
     }
-    const macro = this.ensureExplicitGraph();
-    this.settings.workflowGraph = {
-      ...macro,
-      nodes: macro.nodes.map(n =>
-        n.id === this.drillAgentNodeId && n.kind === WorkflowNodeKind.Agent ? { ...n, subGraph: next } : n,
-      ),
+    const replaceAt = (graph: WorkflowGraph, depth: number): WorkflowGraph => {
+      const targetId = this.drillStack[depth].nodeId;
+      return {
+        ...graph,
+        nodes: graph.nodes.map(n => {
+          if (n.id !== targetId || n.kind !== WorkflowNodeKind.Agent) return n;
+          if (depth === this.drillStack.length - 1) return { ...n, subGraph: next };
+          const child = n.subGraph ?? structuredClone(AgentPlaybooks.defaultForRole(n.role, n.profileId));
+          return { ...n, subGraph: replaceAt(child, depth + 1) };
+        }),
+      };
     };
+    const macro = this.ensureExplicitGraph();
+    this.settings.workflowGraph = replaceAt(macro, 0);
   }
 
   private createDefaultNode(id: string, kind: WorkflowNodeKind, position: { x: number; y: number }): WorkflowNode {
