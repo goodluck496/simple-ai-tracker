@@ -24,6 +24,11 @@ const DEPRECATED_AGY_MODELS = {
 
 const args = process.argv.slice(2);
 const jsonMode = args.includes('--json');
+const warnOnly = args.includes('--warn-only');
+if (process.env.SAT_SKIP_WORKSPACE_AUDIT === '1') {
+  console.log('⏭️  Аудит проектов пропущен (SAT_SKIP_WORKSPACE_AUDIT=1).');
+  process.exit(0);
+}
 const dirIdx = args.indexOf('--dir');
 const dataDir = path.resolve(dirIdx >= 0 && args[dirIdx + 1] ? args[dirIdx + 1] : (process.env.SAT_DATA_DIR || 'data'));
 
@@ -133,8 +138,12 @@ function auditDbFile(filePath) {
 }
 
 if (!fs.existsSync(dataDir)) {
-  console.error(`Директория баз данных не найдена: ${dataDir}`);
-  process.exit(1);
+  if (jsonMode) {
+    console.log(JSON.stringify({ dataDir, checkedAt: new Date().toISOString(), ok: true, workspaces: [] }, null, 2));
+  } else {
+    console.log(`⚪ Директория баз данных ещё не создана (${dataDir}) — аудит пропущен.`);
+  }
+  process.exit(0);
 }
 
 const dbFiles = fs.readdirSync(dataDir)
@@ -156,7 +165,11 @@ if (jsonMode) {
       console.log(`    ${issue.severity === 'error' ? '❌' : '⚠️'} [${issue.code}] ${issue.message}`);
     }
   }
-  console.log('');
+  if (hasErrors) {
+    console.log('\n⛔ Запуск остановлен из-за ошибок конфигурации проектов. Исправьте их или задайте SAT_SKIP_WORKSPACE_AUDIT=1 для принудительного запуска.\n');
+  } else {
+    console.log('');
+  }
 }
 
-process.exit(hasErrors ? 1 : 0);
+process.exit(hasErrors && !warnOnly ? 1 : 0);

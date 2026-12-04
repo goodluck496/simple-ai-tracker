@@ -8,13 +8,13 @@
     "node": ">=22.5.0"
   },
   "scripts": {
-    "docker:run": "npm run worker:stop && docker compose up -d --build && node scripts/worker-service.mjs start --docker",
+    "docker:run": "npm run audit:workspaces && npm run worker:stop && docker compose up -d --build && node scripts/worker-service.mjs start --docker",
     "build": "npm run build:server && npm run build:web",
     "build:server": "node scripts/build-server.mjs",
     "build:web": "ng build",
-    "start": "node dist/server/api.mjs",
+    "start": "npm run audit:workspaces && node dist/server/api.mjs",
     "start:with-build": "npm run build && npm run start",
-    "dev:api": "npm run build:server && node --watch dist/server/api.mjs",
+    "dev:api": "npm run audit:workspaces && npm run build:server && node --watch dist/server/api.mjs",
     "serve:web": "ng serve --proxy-config web/proxy.conf.json",
     "mcp": "node dist/server/mcp.mjs",
     "worker": "node scripts/worker.mjs",
