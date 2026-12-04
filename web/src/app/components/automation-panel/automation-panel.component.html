@@ -335,94 +335,171 @@
               </div>
               <p class="card-hint">Каждый агент имеет роль, подключение, исполнитель и модель. Настройте инструкции и правила проекта.</p>
             </div>
-            <div class="card-body">
-              <div class="agents-stack">
-                @for (agent of settings.agents; track agent.id; let i = $index) {
-                  <div class="agent-config-card" [attr.aria-label]="'Агент: ' + profileName(agent)">
-                    <div class="agent-card-header">
-                      <div class="agent-role-badge">
-                        <i class="pi pi-user"></i>
-                        <strong>{{ profileName(agent) }}</strong>
-                      </div>
-                      <button pButton severity="secondary" [text]="true" size="small" icon="pi pi-trash" (click)="confirmRemoveAgent($event, agent)" title="Убрать агента"></button>
-                    </div>
-
-                    <div class="agent-fields-grid">
-                      <label class="profile-name-field">
-                        <span>Название профиля</span>
-                        <input pInputText [(ngModel)]="agent.name" [maxlength]="profileNameLimit" [placeholder]="profileName(agent)" />
-                      </label>
-                      <label>
-                        <span>Роль</span>
-                        <p-select [options]="roleOptions" optionLabel="label" optionValue="value" [ngModel]="agent.role" (ngModelChange)="changeRole(agent, $event)" appendTo="body" />
-                      </label>
-                      <label>
-                        <span>Исполнитель</span>
-                        <p-select [options]="runnerOptions(agent)" optionLabel="label" optionValue="value" [(ngModel)]="agent.runner" ariaLabel="Исполнитель агента" appendTo="body" />
-                      </label>
-                      <label>
-                        <span>Подключение</span>
-                        <p-select [options]="connectionOptions" optionLabel="label" optionValue="value" [(ngModel)]="agent.connectionId" (onChange)="selectConnection(agent)" [filter]="true" filterPlaceholder="Поиск подключения" ariaLabel="Подключение агента" appendTo="body" />
-                      </label>
-                      <label class="grow-field">
-                        <span>Модель</span>
-                        @if (manualModels.has(agent.id)) {
-                          <input pInputText [formControl]="modelControl(agent)" placeholder="ID модели" />
-                        } @else {
-                          <p-select [options]="modelOptions(agent)" optionLabel="label" optionValue="id" [formControl]="modelControl(agent)"
-                            [filter]="true" filterBy="label,id" filterPlaceholder="Поиск модели" placeholder="Выберите модель" ariaLabel="Модель агента" appendTo="body" />
-                        }
-                      </label>
-                    </div>
-
-                    <div class="agent-fields-grid">
-                      @if (settings.skillBindings?.length) {
-                        <label>Навыки роли<p-multiSelect [options]="roleResources.connected" optionLabel="name" optionValue="id" [filter]="true" [ngModel]="roleResources.skills.get(agent.role)"
-                          (ngModelChange)="assignSkills(agent.role, $event)" [disabled]="settingsScope === 'task'" ariaLabel="Навыки роли" placeholder="Выбрать навыки" appendTo="body" /></label>
-                      }
-                      @if (roleResources.assignableMcp.length) {
-                        <label>MCP роли<p-multiSelect [options]="roleResources.assignableMcp" optionLabel="name" optionValue="name" [filter]="true" [ngModel]="roleResources.mcp.get(agent.role)"
-                          (ngModelChange)="assignMcp(agent.role, $event)" [disabled]="settingsScope === 'task'" ariaLabel="MCP роли" placeholder="Выбрать MCP" appendTo="body" /></label>
-                      }
-                    </div>
-                    <div class="agent-model-tools">
-                      <button pButton severity="secondary" size="small" type="button" icon="pi pi-refresh" (click)="loadModels(agent)" [disabled]="!host.online || projectBusy || !agent.connectionId" [title]="modelButtonTitle(agent)">Обновить модели</button>
-                      <button pButton severity="secondary" [text]="true" size="small" type="button" (click)="toggleManualModel(agent)">{{ manualModels.has(agent.id) ? 'Выбрать из списка' : 'Указать ID вручную' }}</button>
-                      <span class="model-status-text">{{ modelMessage(agent) }}</span>
-                    </div>
-
-                    <p-accordion>
-                      <p-accordion-panel value="instructions">
-                        <p-accordion-header>Инструкции роли</p-accordion-header>
-                        <p-accordion-content>
-                          <textarea pTextarea rows="4" [(ngModel)]="agent.instructions" class="instructions-textarea" placeholder="Правила и системный промпт роли..."></textarea>
-                          <div class="instructions-actions">
-                            <button pButton severity="secondary" size="small" type="button" (click)="resetInstructions(agent)">Вставить базовую инструкцию</button>
+            <div class="card-body team-master-detail">
+              @if (settings.agents.length) {
+                <div class="team-table-scroll">
+                  <p-table
+                    [value]="settings.agents"
+                    dataKey="id"
+                    selectionMode="single"
+                    [metaKeySelection]="true"
+                    [selection]="selectedAgent"
+                    (selectionChange)="onAgentSelectionChange($event)"
+                    (onRowSelect)="onAgentSelectionChange($event.data)"
+                    [rowHover]="true"
+                    size="small"
+                    styleClass="p-datatable-sm team-agents-table">
+                    <ng-template #header>
+                      <tr>
+                        <th scope="col" class="col-profile">Название профиля</th>
+                        <th scope="col" class="col-role">Роль</th>
+                        <th scope="col" class="col-runner">Исполнитель</th>
+                        <th scope="col" class="col-connection">Подключение</th>
+                        <th scope="col" class="col-model">Модель</th>
+                        <th scope="col" class="col-resources">Навыки/MCP</th>
+                        <th scope="col" class="col-actions"><span class="sr-only">Действия</span></th>
+                      </tr>
+                    </ng-template>
+                    <ng-template #body let-row let-rowIndex="rowIndex">
+                      <tr [pSelectableRow]="row" [pSelectableRowIndex]="rowIndex"
+                        (click)="selectAgent(row.id)"
+                        [class.team-row-active]="selectedAgent?.id === row.id"
+                        [attr.aria-label]="'Профиль агента: ' + profileName(row)">
+                        <td class="col-profile">
+                          <span class="team-cell-primary" [title]="profileName(row)">{{ profileName(row) }}</span>
+                        </td>
+                        <td class="col-role">
+                          <span class="team-cell-text" [title]="roleLabel(row.role)">{{ roleLabel(row.role) }}</span>
+                        </td>
+                        <td class="col-runner">
+                          <span class="team-cell-text" [title]="runnerLabel(row.runner)">{{ runnerLabel(row.runner) }}</span>
+                        </td>
+                        <td class="col-connection">
+                          @if (row.connectionId) {
+                            <span class="team-cell-text" [title]="connectionLabel(row.connectionId)">{{ connectionLabel(row.connectionId) }}</span>
+                          } @else {
+                            <span class="team-cell-empty">Не выбрано</span>
+                          }
+                        </td>
+                        <td class="col-model">
+                          @if (row.model) {
+                            <span class="team-cell-model" [title]="row.model">{{ row.model }}</span>
+                          } @else {
+                            <span class="team-cell-empty">Не выбрана</span>
+                          }
+                        </td>
+                        <td class="col-resources">
+                          <div class="team-resource-counts">
+                            <span class="resource-chip">Навыки: {{ roleResources.skills.get(row.role)?.length ?? 0 }}</span>
+                            <span class="resource-chip">MCP: {{ roleResources.mcp.get(row.role)?.length ?? 0 }}</span>
                           </div>
-                        </p-accordion-content>
-                      </p-accordion-panel>
-                    </p-accordion>
-
-                    @if (agent.runner === runnerId.DeepSeekHarness) {
-                      <label class="extra-field">
-                        <span>Профиль DeepSeek Harness на worker</span>
-                        <input pInputText [(ngModel)]="agent.nativeProfile" />
-                      </label>
-                    }
-                    @if (agent.runner === runnerId.Custom) {
-                      <div class="custom-runner-fields">
-                        <label><span>Исполняемый файл</span><input pInputText [(ngModel)]="agent.command" /></label>
-                        <label><span>Аргументы JSON: &#123;promptFile&#125;, &#123;model&#125;, &#123;cwd&#125;, &#123;role&#125;</span><input pInputText [ngModel]="json(agent.args || [])" (ngModelChange)="setArgs(i, $event, true)" /></label>
-                      </div>
-                    }
-                  </div>
-                }
-              </div>
+                        </td>
+                        <td class="col-actions">
+                          <button pButton severity="secondary" [text]="true" size="small" type="button" icon="pi pi-trash"
+                            (click)="$event.stopPropagation(); confirmRemoveAgent($event, row)"
+                            [attr.aria-label]="'Удалить агента ' + profileName(row)"
+                            [title]="'Удалить агента ' + profileName(row)"></button>
+                        </td>
+                      </tr>
+                    </ng-template>
+                  </p-table>
+                </div>
+              } @else {
+                <div class="team-empty-state" role="status">
+                  <p>В команде пока нет агентов. Добавьте профиль вручную или выберите готовый шаблон команды выше.</p>
+                </div>
+              }
 
               <div class="add-role-bar">
                 <p-select [options]="roleOptions" optionLabel="label" optionValue="value" [(ngModel)]="addRole" ariaLabel="Добавить роль" appendTo="body" scrollHeight="12rem" />
                 <p-button label="Добавить агента" severity="secondary" size="small" icon="pi pi-plus" (onClick)="addAgent(addRole)" />
               </div>
+
+              @if (selectedAgent; as agent) {
+                @for (activeAgent of [agent]; track activeAgent.id) {
+                  <div class="agent-config-card team-agent-editor" [attr.aria-label]="'Редактирование агента: ' + profileName(activeAgent)">
+                    <div class="agent-card-header">
+                      <div class="agent-role-badge">
+                        <i class="pi pi-user" aria-hidden="true"></i>
+                        <strong>{{ profileName(activeAgent) }}</strong>
+                        <span class="editor-role-subtitle">{{ roleLabel(activeAgent.role) }}</span>
+                      </div>
+                    </div>
+
+                    <div class="agent-fields-grid">
+                      <label class="profile-name-field">
+                        <span>Название профиля</span>
+                        <input pInputText [(ngModel)]="activeAgent.name" [ngModelOptions]="{ standalone: true }" [maxlength]="profileNameLimit" [placeholder]="profileName(activeAgent)" />
+                      </label>
+                      <label>
+                        <span>Роль</span>
+                        <p-select [options]="roleOptions" optionLabel="label" optionValue="value" [ngModel]="activeAgent.role" [ngModelOptions]="{ standalone: true }" (ngModelChange)="changeRole(activeAgent, $event)" ariaLabel="Роль агента" appendTo="body" />
+                      </label>
+                      <label>
+                        <span>Исполнитель</span>
+                        <p-select [options]="runnerOptions(activeAgent)" optionLabel="label" optionValue="value" [(ngModel)]="activeAgent.runner" [ngModelOptions]="{ standalone: true }" ariaLabel="Исполнитель агента" appendTo="body" />
+                      </label>
+                      <label>
+                        <span>Подключение</span>
+                        <p-select [options]="connectionOptions" optionLabel="label" optionValue="value" [(ngModel)]="activeAgent.connectionId" [ngModelOptions]="{ standalone: true }" (onChange)="selectConnection(activeAgent)" [filter]="true" filterPlaceholder="Поиск подключения" ariaLabel="Подключение агента" appendTo="body" />
+                      </label>
+                      <label class="grow-field">
+                        <span>Модель</span>
+                        @if (manualModels.has(activeAgent.id)) {
+                          <input pInputText [formControl]="modelControl(activeAgent)" placeholder="ID модели" aria-label="ID модели агента" />
+                        } @else {
+                          <p-select [options]="modelOptions(activeAgent)" optionLabel="label" optionValue="id" [formControl]="modelControl(activeAgent)"
+                            [filter]="true" filterBy="label,id" filterPlaceholder="Поиск модели" placeholder="Выберите модель" ariaLabel="Модель агента" appendTo="body" />
+                        }
+                      </label>
+                    </div>
+
+                    @if (settings.skillBindings?.length || roleResources.assignableMcp.length) {
+                      <div class="agent-fields-grid">
+                        @if (settings.skillBindings?.length) {
+                          <label>Навыки роли<p-multiSelect [options]="roleResources.connected" optionLabel="name" optionValue="id" [filter]="true" [ngModel]="roleResources.skills.get(activeAgent.role)" [ngModelOptions]="{ standalone: true }"
+                            (ngModelChange)="assignSkills(activeAgent.role, $event)" [disabled]="settingsScope === 'task'" ariaLabel="Навыки роли" placeholder="Выбрать навыки" appendTo="body" /></label>
+                        }
+                        @if (roleResources.assignableMcp.length) {
+                          <label>MCP роли<p-multiSelect [options]="roleResources.assignableMcp" optionLabel="name" optionValue="name" [filter]="true" [ngModel]="roleResources.mcp.get(activeAgent.role)" [ngModelOptions]="{ standalone: true }"
+                            (ngModelChange)="assignMcp(activeAgent.role, $event)" [disabled]="settingsScope === 'task'" ariaLabel="MCP роли" placeholder="Выбрать MCP" appendTo="body" /></label>
+                        }
+                      </div>
+                    }
+
+                    <div class="agent-model-tools">
+                      <button pButton severity="secondary" size="small" type="button" icon="pi pi-refresh" (click)="loadModels(activeAgent)" [disabled]="!host.online || projectBusy || !activeAgent.connectionId" [title]="modelButtonTitle(activeAgent)">Обновить модели</button>
+                      <button pButton severity="secondary" [text]="true" size="small" type="button" (click)="toggleManualModel(activeAgent)">{{ manualModels.has(activeAgent.id) ? 'Выбрать из списка' : 'Указать ID вручную' }}</button>
+                      <span class="model-status-text">{{ modelMessage(activeAgent) }}</span>
+                    </div>
+
+                    <p-accordion [(value)]="instructionsAccordionValue">
+                      <p-accordion-panel value="instructions">
+                        <p-accordion-header>Инструкции роли</p-accordion-header>
+                        <p-accordion-content>
+                          <textarea pTextarea rows="4" [(ngModel)]="activeAgent.instructions" [ngModelOptions]="{ standalone: true }" class="instructions-textarea" placeholder="Правила и системный промпт роли..."></textarea>
+                          <div class="instructions-actions">
+                            <button pButton severity="secondary" size="small" type="button" (click)="resetInstructions(activeAgent)">Вставить базовую инструкцию</button>
+                          </div>
+                        </p-accordion-content>
+                      </p-accordion-panel>
+                    </p-accordion>
+
+                    @if (activeAgent.runner === runnerId.DeepSeekHarness) {
+                      <label class="extra-field">
+                        <span>Профиль DeepSeek Harness на worker</span>
+                        <input pInputText [(ngModel)]="activeAgent.nativeProfile" [ngModelOptions]="{ standalone: true }" />
+                      </label>
+                    }
+                    @if (activeAgent.runner === runnerId.Custom) {
+                      <div class="custom-runner-fields">
+                        <label><span>Исполняемый файл</span><input pInputText [(ngModel)]="activeAgent.command" [ngModelOptions]="{ standalone: true }" /></label>
+                        <label><span>Аргументы JSON: &#123;promptFile&#125;, &#123;model&#125;, &#123;cwd&#125;, &#123;role&#125;</span><input pInputText [ngModel]="json(activeAgent.args || [])" [ngModelOptions]="{ standalone: true }" (ngModelChange)="setArgs(settings.agents.indexOf(activeAgent), $event, true)" /></label>
+                      </div>
+                    }
+                  </div>
+                }
+              }
             </div>
           </div>
 

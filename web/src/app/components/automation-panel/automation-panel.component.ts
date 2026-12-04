@@ -22,6 +22,7 @@ import { TooltipModule } from 'primeng/tooltip';
 import { PanelModule } from 'primeng/panel';
 import { TextareaModule } from 'primeng/textarea';
 import { MessageModule } from 'primeng/message';
+import { TableModule } from 'primeng/table';
 import { ToggleSwitchModule } from 'primeng/toggleswitch';
 import { BATCH_TASK_LIMIT } from '../../../../../shared/automation/batch';
 import { MCP_CATALOG } from '../../../../../shared/automation/mcp-catalog';
@@ -52,7 +53,7 @@ import { TaskAutomationReadiness, TASK_STATUS_TITLES, TASK_SELECTION_LIMIT, type
 import { ModelCatalogKey, type ModelOption } from '../../../../../shared/automation/model-catalog';
 
 @Component({ selector: 'sat-automation-panel', standalone: true,
-  imports: [NgTemplateOutlet, TreeModule, ConfirmPopupModule, FormsModule, ReactiveFormsModule, SelectModule, ButtonModule, CheckboxModule, InputTextModule, TabsModule, AccordionModule, DialogModule, MultiSelectModule, TooltipModule, PanelModule, TextareaModule, MessageModule, ToggleSwitchModule, PipelineFlowComponent, AutonomySettingsComponent, SkillLibraryComponent, ProjectMcpComponent, CdkScrollable],
+  imports: [NgTemplateOutlet, TreeModule, ConfirmPopupModule, FormsModule, ReactiveFormsModule, SelectModule, ButtonModule, CheckboxModule, InputTextModule, TabsModule, AccordionModule, DialogModule, MultiSelectModule, TooltipModule, PanelModule, TextareaModule, MessageModule, ToggleSwitchModule, TableModule, PipelineFlowComponent, AutonomySettingsComponent, SkillLibraryComponent, ProjectMcpComponent, CdkScrollable],
   providers: [ConfirmationService],
   templateUrl: './automation-panel.component.html', styleUrl: './automation-panel.component.scss' })
 export class AutomationPanelComponent implements OnInit {
@@ -1011,19 +1012,46 @@ export class AutomationPanelComponent implements OnInit {
       field?.select();
     }, { injector: this.injector });
   }
+  public selectedAgentId: string | null = null;
+  public instructionsAccordionValue: string | number | string[] | number[] = '';
+  public get selectedAgent(): AgentProfile | null {
+    if (!this.settings.agents.length) return null;
+    if (this.selectedAgentId) {
+      const found = this.settings.agents.find((entry) => entry.id === this.selectedAgentId);
+      if (found) return found;
+    }
+    return this.settings.agents[0];
+  }
+  public selectAgent(id: string): void {
+    if (this.settings.agents.some((entry) => entry.id === id)) this.selectedAgentId = id;
+  }
+  public onAgentSelectionChange(selection: AgentProfile | AgentProfile[] | null | undefined): void {
+    const item = Array.isArray(selection) ? selection[0] : selection;
+    if (item?.id) this.selectAgent(item.id);
+  }
+  public runnerLabel(runner: RunnerId): string {
+    return RUNNER_OPTIONS.find((option) => option.value === runner)?.label ?? runner;
+  }
+  public connectionLabel(connectionId: string): string {
+    if (!connectionId) return '';
+    return this.connectionOptions.find((option) => option.value === connectionId)?.label ?? connectionId;
+  }
   public addAgent(role: AgentRole = AgentRole.Developer): void {
     const agent = this.teamProfiles.create(role, this.settings.connections[0]?.id ?? '');
     this.settings.agents.push(agent); this.toggleStage(agent.id, true);
     this.selectConnection(agent);
+    this.selectAgent(agent.id);
   }
   public addStandardTeam(): void {
     if (this.settings.agents.length) return;
     for (const role of STANDARD_TEAM_ROLES) this.addAgent(role);
+    this.selectAgent(this.settings.agents[0]?.id ?? '');
     this.notice = 'Добавлен разработчик. Выберите модель. Воркер выполнит настроенные проверки проекта.';
   }
   public addTeamWithPlanReview(): void {
     if (this.settings.agents.length) return;
     for (const role of FULL_TEAM_ROLES) this.addAgent(role);
+    this.selectAgent(this.settings.agents[0]?.id ?? '');
     this.notice = 'Добавлена команда с ревью плана и ревью кода. Выберите модели для агентов.';
   }
   public selectConnection(agent: Pick<AgentProfile, 'connectionId' | 'runner'>): void {
@@ -1053,7 +1081,21 @@ export class AutomationPanelComponent implements OnInit {
     });
   }
 
-  public removeAgent(id: string): void { this.settings.routingProfileIds = this.settings.routingProfileIds?.filter(profileId => profileId !== id); this.settings.agents = this.settings.agents.filter((entry) => entry.id !== id); this.toggleStage(id, false); }
+  public removeAgent(id: string): void {
+    const removedIndex = this.settings.agents.findIndex((entry) => entry.id === id);
+    const activeId = this.selectedAgent?.id ?? null;
+    this.settings.routingProfileIds = this.settings.routingProfileIds?.filter(profileId => profileId !== id);
+    this.settings.agents = this.settings.agents.filter((entry) => entry.id !== id);
+    this.toggleStage(id, false);
+    if (!this.settings.agents.length) {
+      this.selectedAgentId = null;
+    } else if (activeId === id && removedIndex >= 0) {
+      const nextIndex = Math.min(removedIndex, this.settings.agents.length - 1);
+      this.selectedAgentId = this.settings.agents[nextIndex]?.id ?? null;
+    } else if (activeId) {
+      this.selectedAgentId = activeId;
+    }
+  }
   public moveStage(index: number, target: number): void {
     if (index < 0 || index >= this.settings.pipeline.length || target < 0 || target >= this.settings.pipeline.length) return;
     Object.assign(this.settings, PipelinePolicy.reorder(this.settings, index, target));

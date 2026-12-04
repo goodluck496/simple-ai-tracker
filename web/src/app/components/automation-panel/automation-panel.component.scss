@@ -723,11 +723,213 @@
   }
 }
 
-/* Agents Stack */
+/* Agents Stack & Master-Detail */
 .agents-stack {
   display: flex;
   flex-direction: column;
   gap: 0.75rem;
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+.team-master-detail {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  min-width: 0;
+
+  .team-table-scroll {
+    width: 100%;
+    max-width: 100%;
+    min-width: 0;
+    overflow-x: auto;
+    border: 1px solid var(--p-content-border-color, #334155);
+    border-radius: 0.45rem;
+    background: rgba(0, 0, 0, 0.2);
+  }
+
+  .team-empty-state {
+    padding: 0.85rem 1rem;
+    border-radius: 0.45rem;
+    border: 1px dashed var(--p-content-border-color, #334155);
+    background: rgba(0, 0, 0, 0.16);
+    color: #94a3b8;
+    font-size: 0.82rem;
+
+    p {
+      margin: 0;
+    }
+  }
+
+  .add-role-bar {
+    margin-top: 0;
+    flex-wrap: wrap;
+  }
+
+  .team-agent-editor {
+    border-color: color-mix(in srgb, var(--p-primary-color, #38bdf8) 45%, var(--p-content-border-color, #334155));
+
+    .editor-role-subtitle {
+      font-size: 0.76rem;
+      font-weight: 400;
+      color: #94a3b8;
+      padding-left: 0.35rem;
+      border-left: 1px solid var(--p-content-border-color, #334155);
+    }
+
+    .extra-field {
+      display: flex;
+      flex-direction: column;
+      gap: 0.25rem;
+      font-size: 0.78rem;
+      color: #94a3b8;
+    }
+  }
+}
+
+:host ::ng-deep .team-master-detail .team-agents-table {
+  .p-datatable-table-container {
+    overflow-x: visible;
+  }
+
+  table {
+    width: 100%;
+    table-layout: fixed;
+  }
+
+  .p-datatable-thead > tr > th {
+    padding: 0.45rem 0.5rem;
+    font-size: 0.72rem;
+    font-weight: 600;
+    color: #94a3b8;
+    background: rgba(15, 23, 42, 0.75);
+    border-color: var(--p-content-border-color, #334155);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .p-datatable-tbody > tr {
+    cursor: pointer;
+    transition: background-color 120ms ease;
+
+    > td {
+      padding: 0.4rem 0.5rem;
+      font-size: 0.79rem;
+      border-color: rgba(51, 65, 85, 0.65);
+      vertical-align: middle;
+    }
+
+    &:focus-visible {
+      outline: 2px solid var(--p-primary-color, #38bdf8);
+      outline-offset: -2px;
+    }
+
+    &.p-datatable-row-selected,
+    &.team-row-active {
+      background: var(--p-highlight-background, rgba(56, 189, 248, 0.14));
+      color: #f8fafc;
+
+      > td:first-child {
+        box-shadow: inset 3px 0 0 var(--p-primary-color, #38bdf8);
+      }
+
+      .team-cell-primary {
+        color: var(--p-primary-color, #38bdf8);
+      }
+    }
+  }
+
+  .col-profile { width: 17%; }
+  .col-role { width: 19%; }
+  .col-runner { width: 13%; }
+  .col-connection { width: 14%; }
+  .col-model { width: 17%; }
+  .col-resources { width: 15%; white-space: nowrap; }
+  .col-actions {
+    width: 2.5rem;
+    text-align: center;
+    white-space: nowrap;
+    padding-inline: 0.25rem;
+  }
+
+  .team-cell-primary,
+  .team-cell-text,
+  .team-cell-model {
+    display: block;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .team-cell-primary {
+    font-weight: 600;
+    color: #f1f5f9;
+  }
+
+  .team-cell-model {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    font-size: 0.76rem;
+  }
+
+  .team-cell-empty {
+    color: #64748b;
+    font-size: 0.76rem;
+  }
+
+  .team-resource-counts {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+  }
+
+  .resource-chip {
+    display: inline-block;
+    padding: 0.1rem 0.35rem;
+    border-radius: 0.25rem;
+    background: rgba(148, 163, 184, 0.12);
+    border: 1px solid rgba(148, 163, 184, 0.22);
+    color: #cbd5e1;
+    font-size: 0.7rem;
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+@media (max-width: 960px) {
+  :host ::ng-deep .team-master-detail .team-agents-table table {
+    min-width: 44rem;
+  }
+}
+
+@media (max-width: 700px) {
+  .team-master-detail {
+    .team-agent-editor {
+      .agent-fields-grid,
+      .custom-runner-fields {
+        grid-template-columns: minmax(0, 1fr);
+      }
+    }
+
+    .add-role-bar {
+      flex-direction: column;
+      align-items: stretch;
+
+      ::ng-deep .p-select,
+      ::ng-deep .p-button {
+        width: 100%;
+      }
+    }
+  }
 }
 
 .agent-config-card {
