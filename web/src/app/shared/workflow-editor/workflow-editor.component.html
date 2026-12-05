@@ -76,6 +76,9 @@
 
       <div class="toolbar-group toolbar-right">
         <button pButton type="button" size="small" severity="secondary" [outlined]="true"
+          icon="pi pi-history" [label]="graphHistory.length ? 'История (' + graphHistory.length + ')' : 'История'"
+          (click)="showHistoryDialog = true"></button>
+        <button pButton type="button" size="small" severity="secondary" [outlined]="true"
           icon="pi pi-question-circle" label="Как работают блоки"
           (click)="showBlockGuide = true"></button>
         <button pButton type="button" size="small"
@@ -137,6 +140,58 @@
 </div>
 
 <p-contextmenu #canvasContextMenu [model]="contextMenuItems" appendTo="body" />
+
+<p-dialog [(visible)]="showHistoryDialog" [modal]="true" [dismissableMask]="true" [draggable]="false"
+  header="История версий графа и резервные копии" [style]="{ width: 'min(700px, 94vw)' }" appendTo="body">
+  <div class="history-dialog">
+    <div class="history-top-actions">
+      <button pButton type="button" size="small" severity="secondary" [outlined]="true"
+        icon="pi pi-download" label="Скачать текущий граф (.json)" (click)="downloadGraphJson()"></button>
+      <span class="history-hint">Автоматически сохраняются до 15 последних версий при каждом «Применить и сохранить граф».</span>
+    </div>
+
+    @if (graphHistory.length) {
+      <div class="history-list">
+        @for (snap of graphHistory; track snap.id; let first = $first) {
+          <div class="history-row">
+            <div class="history-meta">
+              <div class="history-title">
+                <strong>{{ snap.name }}</strong>
+                @if (first) {
+                  <span class="history-badge current">Последняя</span>
+                }
+                <span class="history-badge">{{ snap.version }}</span>
+              </div>
+              <div class="history-sub">
+                {{ snap.savedAt | date:'dd.MM.yyyy HH:mm:ss' }} · {{ snap.nodeCount }} узлов · {{ snap.edgeCount }} связей
+              </div>
+            </div>
+            @if (editable) {
+              <button pButton type="button" size="small" severity="info" [outlined]="true"
+                icon="pi pi-replay" label="Загрузить в черновик"
+                (click)="restoreHistorySnapshot(snap)"></button>
+            }
+          </div>
+        }
+      </div>
+    } @else {
+      <p class="history-empty">История пока пуста — первый снимок появится после следующего нажатия «Применить и сохранить граф».</p>
+    }
+
+    @if (editable) {
+      <details class="history-import">
+        <summary>Импортировать граф из JSON</summary>
+        <textarea pTextarea rows="4" [(ngModel)]="importJsonText"
+          placeholder='Вставьте JSON графа (экспортированный кнопкой «Скачать текущий граф»)...'></textarea>
+        @if (importJsonError) {
+          <p class="history-error">{{ importJsonError }}</p>
+        }
+        <button pButton type="button" size="small" icon="pi pi-upload" label="Загрузить JSON в черновик"
+          [disabled]="!importJsonText.trim()" (click)="importGraphFromJson()"></button>
+      </details>
+    }
+  </div>
+</p-dialog>
 
 <p-dialog [(visible)]="showBlockGuide" [modal]="true" [dismissableMask]="true" [draggable]="false"
   header="Как пользоваться блоками графа" [style]="{ width: 'min(920px, 94vw)' }" appendTo="body">

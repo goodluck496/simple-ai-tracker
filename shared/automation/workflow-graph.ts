@@ -217,6 +217,16 @@ export interface WorkflowGraph {
   policies?: WorkflowPolicies;
 }
 
+export interface WorkflowGraphSnapshot {
+  id: string;
+  savedAt: string;
+  version: string;
+  name: string;
+  nodeCount: number;
+  edgeCount: number;
+  graph: WorkflowGraph;
+}
+
 export const WorkflowNodeStatus = {
   Idle: 'idle',
   Pulsing: 'pulsing',

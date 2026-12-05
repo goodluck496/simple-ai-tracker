@@ -85,6 +85,7 @@ export interface AutomationSettings {
   pipeline: string[];
   pipelineRoutes?: PipelineRoute[];
   workflowGraph?: import('./workflow-graph.js').WorkflowGraph;
+  workflowGraphHistory?: import('./workflow-graph.js').WorkflowGraphSnapshot[];
   checks: CheckCommand[];
   setup: CheckCommand[];
   postOperations?: PostOperation[];

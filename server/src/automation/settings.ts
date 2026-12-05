@@ -99,6 +99,23 @@ export class AutomationSettingsValidator {
       if (graphIssues.length) return fail(graphIssues[0].message);
       workflowGraph = WorkflowGraphValidator.sanitize(workflowGraph);
     }
+    const workflowGraphHistory = Array.isArray(settings.workflowGraphHistory)
+      ? settings.workflowGraphHistory
+        .filter(entry => entry && typeof entry.id === 'string' && typeof entry.savedAt === 'string' && entry.graph && Array.isArray(entry.graph.nodes) && Array.isArray(entry.graph.edges))
+        .slice(0, 15)
+        .map(entry => {
+          const clean = WorkflowGraphValidator.sanitize(entry.graph);
+          return {
+            id: entry.id.slice(0, 64),
+            savedAt: entry.savedAt.slice(0, 64),
+            version: typeof entry.version === 'string' ? entry.version.slice(0, 40) : '',
+            name: (typeof entry.name === 'string' && entry.name.trim() ? entry.name.trim() : clean.name).slice(0, 120),
+            nodeCount: clean.nodes.length,
+            edgeCount: clean.edges.length,
+            graph: clean,
+          };
+        })
+      : undefined;
     if (!settings.setup.every((check) => check && text(check.command) && check.command && Array.isArray(check.args) && check.args.every(text))) return fail('Invalid setup command.');
     const postOperations = Array.isArray(settings.postOperations) ? settings.postOperations : [];
     if (!postOperations.every((op) => op && text(op.command) && op.command && Array.isArray(op.args) && op.args.every(text) && (op.background === undefined || typeof op.background === 'boolean'))) return fail('Invalid post-operation command.');
@@ -152,6 +169,7 @@ export class AutomationSettingsValidator {
         from, passTo, ...(retry ? { retry: { to: retry.to, limit: retry.limit, exhausted: retry.exhausted } } : {}),
       })) } : {}),
       ...(workflowGraph ? { workflowGraph } : {}),
+      ...(workflowGraphHistory?.length ? { workflowGraphHistory } : {}),
       timeoutMinutes: settings.timeoutMinutes, maxRevisions: settings.maxRevisions, mergePolicy: settings.mergePolicy,
       maxAgentCalls, maxStageToolCalls, maxInputTokens, maxRunMinutes,
       ...(doctorAgent ? { doctorAgent } : {}),

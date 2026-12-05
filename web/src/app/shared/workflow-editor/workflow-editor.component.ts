@@ -1,3 +1,4 @@
+import { DatePipe } from '@angular/common';
 import { Component, EventEmitter, HostListener, Input, OnChanges, OnDestroy, OnInit, Output, ViewChild } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import type { MenuItem } from 'primeng/api';
@@ -5,6 +6,7 @@ import { ButtonModule } from 'primeng/button';
 import { ContextMenu, ContextMenuModule } from 'primeng/contextmenu';
 import { DialogModule } from 'primeng/dialog';
 import { SelectModule } from 'primeng/select';
+import { TextareaModule } from 'primeng/textarea';
 import {
   AgentRole,
   WRITABLE_AGENT_ROLES,
@@ -21,6 +23,7 @@ import {
   WorkflowNodeStatus,
   type WorkflowEdge,
   type WorkflowGraph,
+  type WorkflowGraphSnapshot,
   type WorkflowNode,
   type WorkflowRunState,
 } from '../../../../../shared/automation/workflow-graph';
@@ -56,7 +59,7 @@ import type {
 @Component({
   selector: 'sat-workflow-editor',
   standalone: true,
-  imports: [FormsModule, ButtonModule, ContextMenuModule, DialogModule, SelectModule, FoblexWorkflowCanvasComponent, WorkflowInspectorComponent],
+  imports: [DatePipe, FormsModule, ButtonModule, ContextMenuModule, DialogModule, SelectModule, TextareaModule, FoblexWorkflowCanvasComponent, WorkflowInspectorComponent],
   templateUrl: './workflow-editor.component.html',
   styleUrl: './workflow-editor.component.scss',
 })
@@ -81,6 +84,9 @@ export class WorkflowEditorComponent implements OnInit, OnChanges, OnDestroy {
   public layoutRevision = 0;
   public isDirty = false;
   public showBlockGuide = false;
+  public showHistoryDialog = false;
+  public importJsonText = '';
+  public importJsonError = '';
   public readonly blockUsageGuides = BLOCK_USAGE_GUIDE_LIST;
   private draftGraph: WorkflowGraph | null = null;
   private newlyAddedNodeIds = new Set<string>();
@@ -328,17 +334,99 @@ export class WorkflowEditorComponent implements OnInit, OnChanges, OnDestroy {
     this.rebuildView();
   }
 
+  public get graphHistory(): WorkflowGraphSnapshot[] {
+    return this.settings?.workflowGraphHistory ?? [];
+  }
+
   public commitDraft(): void {
     if (!this.editable || !this.draftGraph) return;
     this.newlyAddedNodeIds.clear();
     this.refreshVisibleBannerIssues();
     if (this.issues.length > 0) return;
     const committed = structuredClone(this.draftGraph);
+    const prev = this.settings.workflowGraph;
+    const history: WorkflowGraphSnapshot[] = [...(this.settings.workflowGraphHistory ?? [])];
+    const now = new Date().toISOString();
+
+    if (prev && (!history.length || history[0].version !== WorkflowEngine.version(prev))) {
+      history.unshift({
+        id: `snap-${Date.now().toString(36)}-prev`,
+        savedAt: now,
+        version: WorkflowEngine.version(prev),
+        name: prev.name || 'Предыдущая версия',
+        nodeCount: prev.nodes.length,
+        edgeCount: prev.edges.length,
+        graph: structuredClone(prev),
+      });
+    }
+
+    const nextVersion = WorkflowEngine.version(committed);
+    history.unshift({
+      id: `snap-${Date.now().toString(36)}`,
+      savedAt: now,
+      version: nextVersion,
+      name: committed.name || 'Сохранённая версия',
+      nodeCount: committed.nodes.length,
+      edgeCount: committed.edges.length,
+      graph: structuredClone(committed),
+    });
+
     this.settings.workflowGraph = committed;
+    this.settings.workflowGraphHistory = history.slice(0, 15);
     this.draftGraph = null;
     this.isDirty = false;
     this.rebuildView();
     this.graphCommitted.emit(committed);
+  }
+
+  public restoreHistorySnapshot(snapshot: WorkflowGraphSnapshot): void {
+    if (!this.editable) return;
+    this.drillStack = [];
+    this.planProgressSummary = '';
+    this.newlyAddedNodeIds.clear();
+    this.draftGraph = structuredClone(snapshot.graph);
+    this.isDirty = true;
+    this.selectedNodeId = this.draftGraph.entryNodeId ?? null;
+    this.selectedEdgeId = null;
+    this.showHistoryDialog = false;
+    this.layoutRevision++;
+    this.rebuildView();
+  }
+
+  public downloadGraphJson(): void {
+    const graph = this.currentGraph;
+    const blob = new Blob([JSON.stringify(graph, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `${graph.id || 'workflow-graph'}-${WorkflowEngine.version(graph)}.json`;
+    link.click();
+    URL.revokeObjectURL(url);
+  }
+
+  public importGraphFromJson(): void {
+    this.importJsonError = '';
+    if (!this.editable || !this.importJsonText.trim()) return;
+    try {
+      const parsed = JSON.parse(this.importJsonText) as WorkflowGraph;
+      if (!parsed || parsed.version !== 1 || !Array.isArray(parsed.nodes) || !Array.isArray(parsed.edges)) {
+        this.importJsonError = 'JSON должен содержать валидный граф (version: 1, nodes[], edges[]).';
+        return;
+      }
+      this.drillStack = [];
+      this.planProgressSummary = '';
+      this.newlyAddedNodeIds.clear();
+      this.draftGraph = structuredClone(parsed);
+      this.isDirty = true;
+      this.selectedNodeId = this.draftGraph.entryNodeId ?? null;
+      this.selectedEdgeId = null;
+      this.importJsonText = '';
+      this.showHistoryDialog = false;
+      this.layoutRevision++;
+      this.rebuildView();
+    } catch (err) {
+      this.importJsonError = `Ошибка разбора JSON: ${err instanceof Error ? err.message : String(err)}`;
+    }
   }
 
   public discardDraft(): void {
