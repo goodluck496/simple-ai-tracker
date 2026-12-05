@@ -10,6 +10,7 @@ import {
 import { ButtonModule } from 'primeng/button';
 import type {
   CanvasContextMenuEvent,
+  CanvasEdgeBadgeMoveEvent,
   CanvasEdgeCreateEvent,
   CanvasEdgeView,
   CanvasEdgeWaypointsEvent,
@@ -51,18 +52,22 @@ export class FoblexWorkflowCanvasComponent implements AfterViewInit, OnChanges, 
   @Output() public readonly nodeMoved = new EventEmitter<CanvasNodeMoveEvent>();
   @Output() public readonly edgeCreated = new EventEmitter<CanvasEdgeCreateEvent>();
   @Output() public readonly edgeWaypointsChanged = new EventEmitter<CanvasEdgeWaypointsEvent>();
+  @Output() public readonly edgeBadgeMoved = new EventEmitter<CanvasEdgeBadgeMoveEvent>();
   @Output() public readonly selectionChange = new EventEmitter<CanvasSelectionEvent>();
   @Output() public readonly toggleFullscreen = new EventEmitter<void>();
   @Output() public readonly nodeDrillDown = new EventEmitter<string>();
   @Output() public readonly contextMenuRequest = new EventEmitter<CanvasContextMenuEvent>();
 
   public hoveredNodeId: string | null = null;
+  public draggingBadgeEdgeId: string | null = null;
   public currentScale = 1;
   /** Prevent accidental double-click zoom when interacting with nodes or pipe waypoints. */
   public readonly disableDblClickZoom = (): boolean => false;
   private currentPosition: CanvasPoint = { x: 0, y: 0 };
   private resizeObserver?: ResizeObserver;
   private redrawFrame?: number;
+  private suppressBadgeClick = false;
+  private cleanupBadgeDrag?: () => void;
 
   public ngAfterViewInit(): void {
     const el = this.stageEl?.nativeElement;
@@ -74,6 +79,7 @@ export class FoblexWorkflowCanvasComponent implements AfterViewInit, OnChanges, 
 
   public ngOnDestroy(): void {
     this.resizeObserver?.disconnect();
+    this.cleanupBadgeDrag?.();
     if (this.redrawFrame !== undefined) {
       cancelAnimationFrame(this.redrawFrame);
     }
@@ -177,7 +183,100 @@ export class FoblexWorkflowCanvasComponent implements AfterViewInit, OnChanges, 
 
   public selectEdge(edgeId: string, event: MouseEvent): void {
     event.stopPropagation();
+    if (this.suppressBadgeClick) {
+      this.suppressBadgeClick = false;
+      return;
+    }
     this.selectionChange.emit({ nodeId: null, edgeId });
+  }
+
+  public onBadgePointerDown(edge: CanvasEdgeView, event: PointerEvent): void {
+    if (!this.editable || event.button !== 0) return;
+    const badgeEl = event.currentTarget as HTMLElement | null;
+    const pathEl = badgeEl?.closest('f-connection')?.querySelector('.f-connection-path') as SVGPathElement | null;
+    if (!pathEl) return;
+
+    event.stopPropagation();
+    const startX = event.clientX;
+    const startY = event.clientY;
+    let dragged = false;
+    let latestPos = edge.badgePosition;
+
+    const projectPointerToPipe = (clientX: number, clientY: number): number | null => {
+      const ctm = pathEl.getScreenCTM();
+      const totalLen = pathEl.getTotalLength();
+      if (!ctm || !Number.isFinite(totalLen) || totalLen < 10) return null;
+      const svgPt = new DOMPoint(clientX, clientY).matrixTransform(ctm.inverse());
+      const minLen = totalLen * 0.12;
+      const maxLen = totalLen * 0.88;
+      const steps = 32;
+      let bestLen = minLen;
+      let bestDistSq = Infinity;
+      for (let i = 0; i <= steps; i++) {
+        const len = minLen + ((maxLen - minLen) * i) / steps;
+        const p = pathEl.getPointAtLength(len);
+        const dx = p.x - svgPt.x;
+        const dy = p.y - svgPt.y;
+        const d2 = dx * dx + dy * dy;
+        if (d2 < bestDistSq) {
+          bestDistSq = d2;
+          bestLen = len;
+        }
+      }
+      const stepSpan = (maxLen - minLen) / steps;
+      const fineMin = Math.max(minLen, bestLen - stepSpan);
+      const fineMax = Math.min(maxLen, bestLen + stepSpan);
+      for (let i = 0; i <= 16; i++) {
+        const len = fineMin + ((fineMax - fineMin) * i) / 16;
+        const p = pathEl.getPointAtLength(len);
+        const dx = p.x - svgPt.x;
+        const dy = p.y - svgPt.y;
+        const d2 = dx * dx + dy * dy;
+        if (d2 < bestDistSq) {
+          bestDistSq = d2;
+          bestLen = len;
+        }
+      }
+      return Math.round(Math.min(0.88, Math.max(0.12, bestLen / totalLen)) * 100) / 100;
+    };
+
+    const onMove = (moveEvent: PointerEvent) => {
+      if (!dragged) {
+        if (Math.hypot(moveEvent.clientX - startX, moveEvent.clientY - startY) < 4) return;
+        dragged = true;
+        this.draggingBadgeEdgeId = edge.id;
+        this.selectionChange.emit({ nodeId: null, edgeId: edge.id });
+      }
+      moveEvent.preventDefault();
+      const nextPos = projectPointerToPipe(moveEvent.clientX, moveEvent.clientY);
+      if (nextPos !== null && nextPos !== latestPos) {
+        latestPos = nextPos;
+        edge.badgePosition = nextPos;
+        this.flow?.redraw();
+      }
+    };
+
+    const cleanup = () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onUp);
+      this.cleanupBadgeDrag = undefined;
+    };
+
+    const onUp = () => {
+      cleanup();
+      this.draggingBadgeEdgeId = null;
+      if (dragged) {
+        this.suppressBadgeClick = true;
+        this.edgeBadgeMoved.emit({ edgeId: edge.id, position: latestPos });
+      }
+    };
+
+    this.cleanupBadgeDrag?.();
+    this.cleanupBadgeDrag = cleanup;
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onUp);
   }
 
   public onCanvasContextMenu(event: MouseEvent): void {

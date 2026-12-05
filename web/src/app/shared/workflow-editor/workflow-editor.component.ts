@@ -42,6 +42,7 @@ import {
 } from './workflow-labels';
 import type {
   CanvasContextMenuEvent,
+  CanvasEdgeBadgeMoveEvent,
   CanvasEdgeCreateEvent,
   CanvasEdgeView,
   CanvasEdgeWaypointsEvent,
@@ -274,6 +275,21 @@ export class WorkflowEditorComponent implements OnInit, OnChanges, OnDestroy {
     });
     this.layoutRevision++;
     this.rebuildView();
+  }
+
+  public onEdgeBadgeMoved(event: CanvasEdgeBadgeMoveEvent): void {
+    if (!this.editable) return;
+    const graph = this.ensureActiveGraph();
+    const target = graph.edges.find(e => e.id === event.edgeId);
+    if (target) {
+      target.labelPosition = event.position;
+    }
+    this.saveActiveGraph(graph);
+    const view = this.canvasEdges.find(e => e.id === event.edgeId);
+    if (view) {
+      view.badgePosition = event.position;
+      view.edge = target ?? view.edge;
+    }
   }
 
   public onEdgeCreated(event: CanvasEdgeCreateEvent): void {
@@ -929,10 +945,9 @@ export class WorkflowEditorComponent implements OnInit, OnChanges, OnDestroy {
       const siblings = allEdges.filter(e => [e.from, e.to].sort().join('::') === pairKey);
       const siblingIndex = siblings.findIndex(e => e.id === edge.id);
       const slots = [0.32, 0.72, 0.22, 0.80];
-      let badgePosition = isRetry ? 0.68 : 0.34;
-      if (siblings.length > 1) {
-        badgePosition = slots[siblingIndex % slots.length];
-      }
+      let badgePosition = typeof edge.labelPosition === 'number' && Number.isFinite(edge.labelPosition)
+        ? edge.labelPosition
+        : (siblings.length > 1 ? slots[siblingIndex % slots.length] : (isRetry ? 0.68 : 0.34));
 
       return {
         id: edge.id,

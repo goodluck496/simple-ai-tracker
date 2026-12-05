@@ -200,6 +200,8 @@ export interface WorkflowEdge {
   fallbackNodeId?: string;
   /** Optional intermediate bend points so users can route pipes around nodes and other edges. */
   waypoints?: WorkflowNodePosition[];
+  /** Optional normalized badge position along the pipe (0.12..0.88). */
+  labelPosition?: number;
 }
 
 export interface WorkflowPolicies {

@@ -69,6 +69,11 @@ export interface CanvasEdgeWaypointsEvent {
   waypoints: CanvasPoint[];
 }
 
+export interface CanvasEdgeBadgeMoveEvent {
+  edgeId: string;
+  position: number;
+}
+
 export interface CanvasNodeMoveEvent {
   nodeId: string;
   position: CanvasPoint;

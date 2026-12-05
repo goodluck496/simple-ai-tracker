@@ -207,6 +207,9 @@ export class WorkflowGraphValidator {
             .slice(0, 16)
             .map(p => ({ x: Math.round(p.x), y: Math.round(p.y) })),
         } : {}),
+        ...(typeof edge.labelPosition === 'number' && Number.isFinite(edge.labelPosition) ? {
+          labelPosition: Math.round(Math.min(0.88, Math.max(0.12, edge.labelPosition)) * 100) / 100,
+        } : {}),
       })),
       ...(graph.policies ? {
         policies: {

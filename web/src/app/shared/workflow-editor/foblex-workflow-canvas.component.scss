@@ -186,6 +186,14 @@ f-flow {
 
 .pipe-badge-wrap {
   cursor: pointer;
+
+  &.editable {
+    cursor: grab;
+  }
+
+  &.dragging {
+    cursor: grabbing;
+  }
 }
 
 .pipe-badge {
