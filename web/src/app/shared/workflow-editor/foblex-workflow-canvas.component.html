@@ -16,7 +16,7 @@
   </div>
 
   <div class="canvas-hint">
-    ПКМ — меню создания · Колесо — масштаб · Жёлтый порт → связь · <span class="legend-dot tone-true">✓ Да</span> · <span class="legend-dot tone-false">✕ Нет</span> · <span class="legend-dot tone-retry">↺ Доработка</span>
+    ПКМ — меню · Клик по трубе → тяните кружки для изгиба (ПКМ по кружку — убрать) · <span class="legend-dot tone-true">✓ Да</span> · <span class="legend-dot tone-false">✕ Нет</span> · <span class="legend-dot tone-retry">↺ Доработка</span>
   </div>
 
   <f-flow fDraggable (fLoaded)="onLoaded()" (fCreateConnection)="onCreateConnection($event)"
@@ -44,6 +44,12 @@
           [fInputId]="'in:' + edge.to"
           fType="bezier"
           fBehavior="fixed">
+
+          <f-connection-waypoints
+            [waypoints]="edge.waypoints"
+            (waypointsChange)="onEdgeWaypointsChange(edge.id, $event)"
+            [radius]="8"
+            [visibility]="editable && selectedEdgeId === edge.id" />
 
           <div fConnectionContent [position]="0.5" class="pipe-badge-wrap" [title]="edge.tooltip"
             (click)="selectEdge(edge.id, $event)" (contextmenu)="onEdgeContextMenu(edge.id, $event)">

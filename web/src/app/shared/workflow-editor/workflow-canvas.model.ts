@@ -58,7 +58,13 @@ export interface CanvasEdgeView {
   maxTraversals?: number;
   /** 0..100 fill level along the active pipe when nerve impulse is flowing. */
   impulsePercent: number;
+  waypoints: CanvasPoint[];
   edge: WorkflowEdge;
+}
+
+export interface CanvasEdgeWaypointsEvent {
+  edgeId: string;
+  waypoints: CanvasPoint[];
 }
 
 export interface CanvasNodeMoveEvent {

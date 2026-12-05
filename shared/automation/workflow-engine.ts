@@ -96,7 +96,7 @@ export class WorkflowEngine {
       id: graph.id,
       entryNodeId: graph.entryNodeId,
       nodes: graph.nodes.map(({ position: _pos, ...rest }) => rest),
-      edges: graph.edges,
+      edges: graph.edges.map(({ waypoints: _wp, ...rest }) => rest),
       policies: graph.policies,
     });
     let h1 = 0x811c9dc5;

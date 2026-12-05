@@ -12,6 +12,7 @@ import type {
   CanvasContextMenuEvent,
   CanvasEdgeCreateEvent,
   CanvasEdgeView,
+  CanvasEdgeWaypointsEvent,
   CanvasNodeMoveEvent,
   CanvasNodeView,
   CanvasPoint,
@@ -49,6 +50,7 @@ export class FoblexWorkflowCanvasComponent implements OnChanges {
 
   @Output() public readonly nodeMoved = new EventEmitter<CanvasNodeMoveEvent>();
   @Output() public readonly edgeCreated = new EventEmitter<CanvasEdgeCreateEvent>();
+  @Output() public readonly edgeWaypointsChanged = new EventEmitter<CanvasEdgeWaypointsEvent>();
   @Output() public readonly selectionChange = new EventEmitter<CanvasSelectionEvent>();
   @Output() public readonly toggleFullscreen = new EventEmitter<void>();
   @Output() public readonly nodeDrillDown = new EventEmitter<string>();
@@ -107,6 +109,12 @@ export class FoblexWorkflowCanvasComponent implements OnChanges {
   public onNodePositionChange(nodeId: string, point: CanvasPoint): void {
     if (!this.editable) return;
     this.nodeMoved.emit({ nodeId, position: { x: Math.round(point.x), y: Math.round(point.y) } });
+  }
+
+  public onEdgeWaypointsChange(edgeId: string, points: readonly CanvasPoint[]): void {
+    if (!this.editable) return;
+    const rounded = points.map(p => ({ x: Math.round(p.x), y: Math.round(p.y) }));
+    this.edgeWaypointsChanged.emit({ edgeId, waypoints: rounded });
   }
 
   public onCreateConnection(event: FCreateConnectionEvent): void {

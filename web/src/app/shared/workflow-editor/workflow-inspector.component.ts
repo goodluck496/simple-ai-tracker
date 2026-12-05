@@ -446,6 +446,17 @@ import {
               </label>
             }
           }
+
+          @if (editable) {
+            <div class="key-help-box">
+              <strong>Изгибы линии:</strong> потяните за пунктирные кружки на выделенной трубе, чтобы увести её от других блоков. ПКМ по жёлтой точке удаляет изгиб.
+            </div>
+            @if (edge.waypoints?.length) {
+              <button pButton type="button" size="small" severity="secondary" [outlined]="true"
+                icon="pi pi-refresh" label="Выпрямить линию (сбросить изгибы)"
+                (click)="updateEdge({ waypoints: undefined })"></button>
+            }
+          }
         } @else {
           <p class="hint">Нажмите на любой блок или трубу-переход на графе, чтобы редактировать промпт, MCP, скилы, команды, условия или создать связи. Двойной клик по агенту открывает его микро-граф.</p>
         }

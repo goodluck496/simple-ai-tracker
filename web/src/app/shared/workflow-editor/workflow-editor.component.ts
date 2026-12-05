@@ -41,6 +41,7 @@ import type {
   CanvasContextMenuEvent,
   CanvasEdgeCreateEvent,
   CanvasEdgeView,
+  CanvasEdgeWaypointsEvent,
   CanvasNodeMoveEvent,
   CanvasNodeView,
   CanvasPoint,
@@ -240,6 +241,34 @@ export class WorkflowEditorComponent implements OnInit, OnChanges, OnDestroy {
     }
   }
 
+  public onEdgeWaypointsChanged(event: CanvasEdgeWaypointsEvent): void {
+    if (!this.editable) return;
+    const graph = this.ensureActiveGraph();
+    const nextWaypoints = event.waypoints.length ? event.waypoints.map(p => ({ x: p.x, y: p.y })) : undefined;
+    const target = graph.edges.find(e => e.id === event.edgeId);
+    if (target) {
+      target.waypoints = nextWaypoints;
+    }
+    this.saveActiveGraph(graph);
+    // Keep existing CanvasEdgeView instance so @foblex/flow keeps waypoint drag continuity.
+    const view = this.canvasEdges.find(e => e.id === event.edgeId);
+    if (view) {
+      view.waypoints = nextWaypoints ? nextWaypoints.map(p => ({ x: p.x, y: p.y })) : [];
+      view.edge = target ?? view.edge;
+    }
+  }
+
+  public resetEdgeWaypoints(edgeId: string): void {
+    if (!this.editable) return;
+    const graph = this.ensureActiveGraph();
+    this.saveActiveGraph({
+      ...graph,
+      edges: graph.edges.map(e => e.id === edgeId ? { ...e, waypoints: undefined } : e),
+    });
+    this.layoutRevision++;
+    this.rebuildView();
+  }
+
   public onEdgeCreated(event: CanvasEdgeCreateEvent): void {
     if (!this.editable) return;
     const graph = this.ensureActiveGraph();
@@ -338,6 +367,7 @@ export class WorkflowEditorComponent implements OnInit, OnChanges, OnDestroy {
         const visualCol = row % 2 === 0 ? col : (perRow - 1 - col);
         return { ...node, position: { x: 70 + visualCol * stepX, y: 90 + row * rowY } };
       }),
+      edges: graph.edges.map(({ waypoints: _wp, ...rest }) => rest),
     });
     this.layoutRevision++;
     this.rebuildView();
@@ -486,7 +516,8 @@ export class WorkflowEditorComponent implements OnInit, OnChanges, OnDestroy {
       this.contextMenuItems = items;
     } else if (event.targetKind === 'edge' && event.edgeId) {
       const edgeId = event.edgeId;
-      this.contextMenuItems = [
+      const edgeObj = this.currentGraph.edges.find(e => e.id === edgeId);
+      const edgeItems: MenuItem[] = [
         {
           label: 'Вставить блок в эту трубу',
           icon: 'pi pi-plus-circle',
@@ -500,13 +531,23 @@ export class WorkflowEditorComponent implements OnInit, OnChanges, OnDestroy {
             y: event.canvasPosition.y - 45,
           })),
         },
+      ];
+      if (edgeObj?.waypoints?.length) {
+        edgeItems.push({
+          label: 'Выпрямить трубу (сбросить изгибы)',
+          icon: 'pi pi-refresh',
+          command: () => this.resetEdgeWaypoints(edgeId),
+        });
+      }
+      edgeItems.push(
         { separator: true },
         {
           label: 'Удалить переход',
           icon: 'pi pi-trash',
           command: () => this.deleteEdge(edgeId),
         },
-      ];
+      );
+      this.contextMenuItems = edgeItems;
     } else {
       const clickPos: CanvasPoint = {
         x: event.canvasPosition.x - 108,
@@ -803,6 +844,7 @@ export class WorkflowEditorComponent implements OnInit, OnChanges, OnDestroy {
         traversals,
         maxTraversals: edge.maxTraversals,
         impulsePercent: isActive ? (state?.nodeProgressPercent ?? 0) : 0,
+        waypoints: edge.waypoints ? edge.waypoints.map(p => ({ x: p.x, y: p.y })) : [],
         edge,
       };
     });

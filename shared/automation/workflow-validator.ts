@@ -201,6 +201,12 @@ export class WorkflowGraphValidator {
         ...(edge.maxTraversals !== undefined ? { maxTraversals: edge.maxTraversals } : {}),
         ...(edge.onExhausted !== undefined ? { onExhausted: edge.onExhausted } : {}),
         ...(edge.fallbackNodeId ? { fallbackNodeId: edge.fallbackNodeId } : {}),
+        ...(Array.isArray(edge.waypoints) && edge.waypoints.length ? {
+          waypoints: edge.waypoints
+            .filter(p => p && Number.isFinite(p.x) && Number.isFinite(p.y))
+            .slice(0, 16)
+            .map(p => ({ x: Math.round(p.x), y: Math.round(p.y) })),
+        } : {}),
       })),
       ...(graph.policies ? {
         policies: {

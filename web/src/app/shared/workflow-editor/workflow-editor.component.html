@@ -114,6 +114,7 @@
       [selectedEdgeId]="selectedEdgeId"
       (nodeMoved)="onNodeMoved($event)"
       (edgeCreated)="onEdgeCreated($event)"
+      (edgeWaypointsChanged)="onEdgeWaypointsChanged($event)"
       (selectionChange)="onSelectionChange($event)"
       (toggleFullscreen)="toggleFullscreen()"
       (nodeDrillDown)="drillStack.length < maxDrillDepth && openSubGraph($event)"

@@ -198,6 +198,8 @@ export interface WorkflowEdge {
   maxTraversals?: number;
   onExhausted?: WorkflowExhaustedAction;
   fallbackNodeId?: string;
+  /** Optional intermediate bend points so users can route pipes around nodes and other edges. */
+  waypoints?: WorkflowNodePosition[];
 }
 
 export interface WorkflowPolicies {

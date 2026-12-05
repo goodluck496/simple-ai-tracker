@@ -151,6 +151,34 @@ f-flow {
   stroke-width: 9px;
 }
 
+/* Draggable Connection Waypoints (bend handles) */
+::ng-deep f-connection-waypoints circle.f-candidate {
+  fill: #ffffff;
+  stroke: #7c3aed;
+  stroke-width: 2.5px;
+  stroke-dasharray: 4 3;
+  cursor: grab;
+  opacity: 0.92;
+  transition: fill 0.15s ease, opacity 0.15s ease;
+
+  &:hover {
+    fill: #ede9fe;
+    opacity: 1;
+  }
+}
+
+::ng-deep f-connection-waypoints circle.f-waypoint {
+  fill: #fde047;
+  stroke: #1e293b;
+  stroke-width: 3px;
+  cursor: grab;
+  filter: drop-shadow(0 2px 0 rgba(15, 23, 42, 0.35));
+
+  &:hover {
+    fill: #38bdf8;
+  }
+}
+
 .pipe-badge-wrap {
   cursor: pointer;
 }
