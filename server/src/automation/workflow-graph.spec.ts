@@ -240,3 +240,26 @@ test('SAT-95: regression diagnosis selects a report based on the check result', 
     assert.equal(WorkflowEngine.step(graph, result.state, { now, trigger: WorkflowEdgeTrigger.Pass }).nextNode?.id, 'diagnosis-review');
   }
 });
+
+test('SAT-97: branch acceptance checks before reviewing the diff and branches on manual testing', () => {
+  const preset = WORKFLOW_PRESETS.find(item => item.id === 'branch-acceptance')!;
+  const graph = preset.build(fixtureSettings());
+  assert.equal(PipelinePolicy.writes(fixtureSettings({ workflowGraph: graph })), false);
+  const now = new Date().toISOString();
+  const initial = WorkflowEngine.start(graph, now);
+  assert.equal(initial.activeNodeId, 'branch-context');
+  assert.equal(WorkflowEngine.step(graph, initial, { now, trigger: WorkflowEdgeTrigger.Questions }).outcome, 'waiting_human');
+  const checks = WorkflowEngine.step(graph, initial, { now, trigger: WorkflowEdgeTrigger.Pass });
+  assert.equal(checks.nextNode?.id, 'branch-checks');
+  const failure = WorkflowEngine.step(graph, checks.state, { now, trigger: WorkflowEdgeTrigger.CheckFailed });
+  assert.equal(failure.nextNode?.id, 'branch-check-report');
+  assert.equal(WorkflowEngine.step(graph, failure.state, { now, trigger: WorkflowEdgeTrigger.Blocked }).outcome, 'stop_exhausted');
+  const diff = WorkflowEngine.step(graph, checks.state, { now, trigger: WorkflowEdgeTrigger.Pass });
+  assert.equal(diff.nextNode?.id, 'branch-diff');
+  for (const requiresManualTest of [true, false]) {
+    const result = WorkflowEngine.step(graph, diff.state, {
+      now, trigger: WorkflowEdgeTrigger.Pass, conditionContext: { requiresManualTest },
+    });
+    assert.equal(result.nextNode?.id, requiresManualTest ? 'branch-manual-review' : 'branch-report');
+  }
+});

@@ -338,6 +338,42 @@ export const WORKFLOW_PRESETS: readonly WorkflowPresetDescriptor[] = [
     },
   },
   {
+    id: 'branch-acceptance',
+    name: 'Приёмка готовой ветки',
+    description: 'Выберите проверяемую Git-ветку в поле «Базовая ветка» запуска. Укажите в карточке ветку для сравнения и критерии приёмки.',
+    build: ({ agents, checks }) => {
+      const reviewer = agents.find(agent => agent.role === AgentRole.Reviewer);
+      if (!reviewer) throw new Error('Для приёмки ветки добавьте в команду Ревьюера.');
+      if (!checks.length) throw new Error('Настройте хотя бы одну команду проверки ветки.');
+      return {
+        version: 1, id: 'preset-branch-acceptance', name: 'Приёмка готовой ветки', entryNodeId: 'branch-context',
+        nodes: [
+          { ...agentNode('branch-context', reviewer, AgentRole.Reviewer, 'Контекст ветки', 70, BASE_Y),
+            description: 'Проверь текущий SHA и указанную в карточке ветку сравнения. Если сравнение невозможно или не указано, задай вопрос. Зафиксируй SHA базы для этапа ревью.' },
+          { id: 'branch-checks', kind: WorkflowNodeKind.Check, label: 'Проверки ветки', position: gridPos(1) },
+          { ...agentNode('branch-diff', reviewer, AgentRole.Reviewer, 'Ревью изменений', 750, BASE_Y),
+            description: 'Сравни текущий HEAD с согласованной базой, учитывая результаты проверок. Составь итог с найденными проблемами и критериями приёмки.' },
+          { ...agentNode('branch-check-report', reviewer, AgentRole.Reviewer, 'Отчёт об отказе', 750, BASE_Y + ROW_Y),
+            description: 'Зафиксируй SHA, первую неуспешную проверку и шаги воспроизведения. Возвращай blocked с отчётом, поскольку ветка не прошла проверки.' },
+          { id: 'branch-manual', kind: WorkflowNodeKind.Condition, label: 'Нужна ручная проверка?',
+            condition: { field: WorkflowConditionField.RequiresManualTest, op: WorkflowConditionOp.Truthy }, position: gridPos(4) },
+          { id: 'branch-manual-review', kind: WorkflowNodeKind.Human, label: 'Ручная проверка ветки',
+            humanKind: WorkflowHumanKind.Review, position: gridPos(5) },
+          { id: 'branch-report', kind: WorkflowNodeKind.Human, label: 'Итоговый отчёт',
+            humanKind: WorkflowHumanKind.Review, position: gridPos(7) },
+        ],
+        edges: [
+          { id: 'branch-start', from: 'branch-context', to: 'branch-checks', on: WorkflowEdgeTrigger.Pass },
+          { id: 'branch-checks-pass', from: 'branch-checks', to: 'branch-diff', on: WorkflowEdgeTrigger.Pass },
+          { id: 'branch-checks-failed', from: 'branch-checks', to: 'branch-check-report', on: WorkflowEdgeTrigger.CheckFailed },
+          { id: 'branch-review-pass', from: 'branch-diff', to: 'branch-manual', on: WorkflowEdgeTrigger.Pass },
+          { id: 'branch-manual-yes', from: 'branch-manual', to: 'branch-manual-review', on: WorkflowEdgeTrigger.True },
+          { id: 'branch-manual-no', from: 'branch-manual', to: 'branch-report', on: WorkflowEdgeTrigger.False },
+        ],
+      };
+    },
+  },
+  {
     id: 'quick-fix',
     name: 'Быстрый фикс',
     description: 'Короткий маршрут для понятных задач и багов: Роутер → Разработчик → Проверки → Ручная приёмка.',
