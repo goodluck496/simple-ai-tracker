@@ -39,7 +39,7 @@
       @if (editable && !drillStack.length) {
         <div class="toolbar-group">
           <p-select [options]="presetOptions" optionLabel="label" optionValue="value"
-            [(ngModel)]="presetChoice" placeholder="Выбрать пресет графа" appendTo="body" />
+            [(ngModel)]="presetChoice" (ngModelChange)="presetError = ''" placeholder="Выбрать пресет графа" appendTo="body" />
           <button pButton type="button" size="small" severity="secondary" label="Применить"
             [disabled]="!presetChoice" (click)="applyPreset()"></button>
         </div>
@@ -98,6 +98,10 @@
       </div>
     </div>
   </div>
+
+  @if (presetError) {
+    <p class="guardrails-banner" role="alert">{{ presetError }}</p>
+  }
 
   @if (visibleBannerIssues.length) {
     <div class="guardrails-banner" role="alert">

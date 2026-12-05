@@ -1,3 +1,4 @@
+import { WorkflowEngine } from '../../../shared/automation/workflow-engine.js';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
@@ -200,4 +201,21 @@ test('AutomationSettingsValidator validates and preserves workflowGraph', () => 
     edges: [{ id: 'e1', from: 'dev', to: 'rev', on: WorkflowEdgeTrigger.Pass }],
   };
   assert.throws(() => validator.validate({ ...base, workflowGraph: invalidGraph }), /без узла проверки/);
+});
+
+test('SAT-94: clarification preset handles a plan, questions, and bounded plan revisions', () => {
+  const preset = WORKFLOW_PRESETS.find(item => item.id === 'clarify-task')!;
+  const graph = preset.build(fixtureSettings({ maxRevisions: 1 }));
+  const now = new Date().toISOString();
+  const initial = WorkflowEngine.start(graph, now, { hasPlan: false });
+  assert.equal(initial.activeNodeId, 'clarify');
+  assert.equal(WorkflowEngine.step(graph, initial, { now, trigger: WorkflowEdgeTrigger.Questions }).outcome, 'waiting_human');
+  const review = WorkflowEngine.start(graph, now, { hasPlan: true });
+  assert.equal(review.activeNodeId, 'plan-review');
+  assert.equal(WorkflowEngine.step(graph, review, { now, trigger: WorkflowEdgeTrigger.Pass }).nextNode?.id, 'accept-plan');
+  const revision = WorkflowEngine.step(graph, review, { now, trigger: WorkflowEdgeTrigger.ChangesRequested });
+  assert.equal(revision.nextNode?.id, 'clarify');
+  const secondReview = WorkflowEngine.step(graph, revision.state, { now, trigger: WorkflowEdgeTrigger.Pass });
+  assert.equal(WorkflowEngine.step(graph, secondReview.state, { now, trigger: WorkflowEdgeTrigger.ChangesRequested }).outcome, 'stop_exhausted');
+  assert.throws(() => preset.build(fixtureSettings({ agents: [] })), /Аналитика и Ревьюера/);
 });

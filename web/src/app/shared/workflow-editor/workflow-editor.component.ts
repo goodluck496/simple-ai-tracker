@@ -82,6 +82,7 @@ export class WorkflowEditorComponent implements OnInit, OnChanges, OnDestroy {
   public readonly maxDrillDepth = 1;
   public planProgressSummary = '';
   public presetChoice = '';
+  public presetError = '';
   public addKindChoice: WorkflowNodeKind = WorkflowNodeKind.Agent;
   public fullscreen = false;
   public layoutRevision = 0;
@@ -343,9 +344,17 @@ export class WorkflowEditorComponent implements OnInit, OnChanges, OnDestroy {
     if (!this.editable || !this.presetChoice) return;
     const preset = WORKFLOW_PRESETS.find(p => p.id === this.presetChoice);
     if (!preset) return;
+    let graph: WorkflowGraph;
+    try {
+      graph = preset.build(this.settings);
+    } catch (error) {
+      this.presetError = error instanceof Error ? error.message : String(error);
+      return;
+    }
+    this.presetError = '';
     this.drillStack = [];
     this.planProgressSummary = '';
-    this.draftGraph = preset.build(this.settings);
+    this.draftGraph = graph;
     this.isDirty = true;
     this.selectedNodeId = this.draftGraph.entryNodeId;
     this.selectedEdgeId = null;

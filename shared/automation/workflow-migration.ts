@@ -275,6 +275,37 @@ function agentNode(
 
 export const WORKFLOW_PRESETS: readonly WorkflowPresetDescriptor[] = [
   {
+    id: 'clarify-task',
+    name: 'Уточнение задачи',
+    description: 'Собирает критерии и проверяет план. При нехватке данных ждёт ответов в карточке.',
+    build: ({ agents, maxRevisions }) => {
+      const analyst = agents.find(agent => agent.role === AgentRole.Analyst);
+      const reviewer = agents.find(agent => agent.role === AgentRole.Reviewer);
+      if (!analyst || !reviewer) throw new Error('Для уточнения задачи добавьте в команду Аналитика и Ревьюера.');
+      return {
+        version: 1, id: 'preset-clarify-task', name: 'Уточнение задачи', entryNodeId: 'has-plan',
+        nodes: [
+          { id: 'has-plan', kind: WorkflowNodeKind.Condition, label: 'Есть план?',
+            condition: { field: WorkflowConditionField.HasPlan, op: WorkflowConditionOp.Truthy }, position: gridPos(0) },
+          { ...agentNode('clarify', analyst, AgentRole.Analyst, 'Уточнение', 410, BASE_Y),
+            description: 'Уточни требования. Если для плана нужны ответы пользователя, верни вопросы. Иначе составь план и измеримые критерии приёмки.' },
+          { ...agentNode('plan-review', reviewer, AgentRole.Reviewer, 'Ревью плана', 750, BASE_Y),
+            description: 'Проверь план и критерии приёмки. Верни changes_requested, если разработчик не сможет однозначно выполнить или проверить задачу.' },
+          { id: 'accept-plan', kind: WorkflowNodeKind.Human, label: 'Приёмка плана',
+            humanKind: WorkflowHumanKind.Review, position: gridPos(3) },
+        ],
+        edges: [
+          { id: 'has-plan-yes', from: 'has-plan', to: 'plan-review', on: WorkflowEdgeTrigger.True },
+          { id: 'has-plan-no', from: 'has-plan', to: 'clarify', on: WorkflowEdgeTrigger.False },
+          { id: 'clarify-review', from: 'clarify', to: 'plan-review', on: WorkflowEdgeTrigger.Pass },
+          { id: 'review-retry', from: 'plan-review', to: 'clarify', on: WorkflowEdgeTrigger.ChangesRequested,
+            maxTraversals: Math.max(1, maxRevisions), onExhausted: WorkflowExhaustedAction.Stop },
+          { id: 'review-accept', from: 'plan-review', to: 'accept-plan', on: WorkflowEdgeTrigger.Pass },
+        ],
+      };
+    },
+  },
+  {
     id: 'quick-fix',
     name: 'Быстрый фикс',
     description: 'Короткий маршрут для понятных задач и багов: Роутер → Разработчик → Проверки → Ручная приёмка.',
