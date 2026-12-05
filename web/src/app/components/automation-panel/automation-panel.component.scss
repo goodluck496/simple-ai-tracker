@@ -742,57 +742,158 @@
   border: 0;
 }
 
+/* =========================================================================
+   TEAM MASTER-DETAIL LAYOUT
+   ========================================================================= */
+
+.team-master-detail-card {
+  /* Container for the whole master-detail section */
+}
+
 .team-master-detail {
   display: flex;
-  flex-direction: column;
-  gap: 0.75rem;
+  flex-direction: row;
+  gap: 1rem;
   min-width: 0;
+  min-height: 300px;
+}
 
-  .team-table-scroll {
+/* MASTER PANEL: Table of agents */
+.team-master-panel {
+  flex: 0 0 480px;
+  min-width: 380px;
+  max-width: 520px;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  background: rgba(0, 0, 0, 0.15);
+  border: 1px solid var(--p-content-border-color, #334155);
+  border-radius: 0.5rem;
+  overflow: hidden;
+}
+
+.team-master-panel .team-table-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  border: none;
+  border-radius: 0;
+  background: transparent;
+}
+
+.team-master-panel .team-empty-state {
+  padding: 1.5rem 1rem;
+  text-align: center;
+  border: none;
+  background: transparent;
+  color: #94a3b8;
+  font-size: 0.82rem;
+
+  p {
+    margin: 0;
+  }
+}
+
+.team-master-panel .add-role-bar {
+  padding: 0.75rem 1rem;
+  border-top: 1px solid var(--p-content-border-color, #334155);
+  background: rgba(0, 0, 0, 0.15);
+  margin-top: auto;
+}
+
+/* DETAIL PANEL: Editor form for selected agent */
+.team-detail-panel {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.team-detail-panel .team-agent-editor {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  height: 100%;
+  border-color: color-mix(in srgb, var(--p-primary-color, #38bdf8) 45%, var(--p-content-border-color, #334155));
+  background: rgba(0, 0, 0, 0.2);
+  overflow-y: auto;
+}
+
+.team-detail-panel .editor-role-subtitle {
+  font-size: 0.76rem;
+  font-weight: 400;
+  color: #94a3b8;
+  padding-left: 0.35rem;
+  border-left: 1px solid var(--p-content-border-color, #334155);
+}
+
+.team-detail-panel .extra-field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  font-size: 0.78rem;
+  color: #94a3b8;
+}
+
+/* EMPTY STATE: When no agent is selected */
+.team-detail-empty {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 2rem;
+  background: rgba(0, 0, 0, 0.15);
+  border: 1px dashed var(--p-content-border-color, #334155);
+  border-radius: 0.5rem;
+  color: #64748b;
+  font-size: 0.85rem;
+  text-align: center;
+
+  p {
+    margin: 0;
+  }
+}
+
+/* Responsive: Stack panels on mobile */
+@media (max-width: 1100px) {
+  .team-master-detail {
+    flex-direction: column;
+  }
+
+  .team-master-panel {
+    flex: none;
     width: 100%;
-    max-width: 100%;
     min-width: 0;
-    overflow-x: auto;
-    border: 1px solid var(--p-content-border-color, #334155);
-    border-radius: 0.45rem;
-    background: rgba(0, 0, 0, 0.2);
+    max-width: none;
+    min-height: 350px;
   }
 
-  .team-empty-state {
-    padding: 0.85rem 1rem;
-    border-radius: 0.45rem;
-    border: 1px dashed var(--p-content-border-color, #334155);
-    background: rgba(0, 0, 0, 0.16);
-    color: #94a3b8;
-    font-size: 0.82rem;
+  .team-detail-panel {
+    min-height: 400px;
+  }
+}
 
-    p {
-      margin: 0;
+@media (max-width: 700px) {
+  .team-master-panel {
+    min-height: 300px;
+  }
+
+  .team-detail-panel .team-agent-editor {
+    .agent-fields-grid,
+    .custom-runner-fields {
+      grid-template-columns: minmax(0, 1fr);
     }
   }
 
-  .add-role-bar {
-    margin-top: 0;
-    flex-wrap: wrap;
-  }
+  .team-master-panel .add-role-bar {
+    flex-direction: column;
+    align-items: stretch;
 
-  .team-agent-editor {
-    border-color: color-mix(in srgb, var(--p-primary-color, #38bdf8) 45%, var(--p-content-border-color, #334155));
-
-    .editor-role-subtitle {
-      font-size: 0.76rem;
-      font-weight: 400;
-      color: #94a3b8;
-      padding-left: 0.35rem;
-      border-left: 1px solid var(--p-content-border-color, #334155);
-    }
-
-    .extra-field {
-      display: flex;
-      flex-direction: column;
-      gap: 0.25rem;
-      font-size: 0.78rem;
-      color: #94a3b8;
+    ::ng-deep .p-select,
+    ::ng-deep .p-button {
+      width: 100%;
     }
   }
 }
