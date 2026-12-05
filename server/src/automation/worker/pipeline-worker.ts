@@ -1,3 +1,4 @@
+import { TerminalAgentError } from '../runners/terminal-agent-error.js';
 import fs from 'node:fs/promises';
 import { BrowserSession } from './browser-session.js';
 import { TaskRouting } from '../../../../shared/automation/task-routing.js';
@@ -488,7 +489,12 @@ export class PipelineWorker {
           usageComplete = true;
           recoveringAgentCall = true;
           try { outcome = this.parseOutcome(result.text); }
-          catch { throw new Error('Agent returned an invalid JSON verdict.'); }
+          catch {
+            const detail = profile.runner === 'opencode'
+              ? ' OpenCode must return verdict and summary in its final assistant message, even if worktree changes were saved.'
+              : '';
+            throw new Error('Agent returned an invalid JSON verdict.' + detail);
+          }
           if (writerReportsAcceptance && outcome.verdict === AgentVerdict.Pass && !outcome.questions?.length) {
             TaskRouting.acceptance(outcome.plan ?? '', run.routing!.decision.brief);
           }
@@ -503,7 +509,7 @@ export class PipelineWorker {
             fingerprint: '', priorHead: priorSha, priorStatus, priorFingerprint, outcome });
         } catch (error) {
           const message = `${profile.role}/${profile.runner}: ${error instanceof Error ? error.message : String(error)}`;
-          if (recoveringAgentCall && !doctorRepair && !recovery && !controller.signal.aborted && !channelError) {
+          if (recoveringAgentCall && !(error instanceof TerminalAgentError) && !doctorRepair && !recovery && !controller.signal.aborted && !channelError) {
             recovery = { stage: stageIdentity, error: redact(message).slice(0, 2000) };
             progress('Автоматическое восстановление этапа: ' + recovery.error + '\n');
             continue;

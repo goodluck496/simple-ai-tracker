@@ -1,3 +1,4 @@
+import { TerminalAgentError } from './terminal-agent-error.js';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
@@ -88,7 +89,7 @@ export class ProjectEnvironment {
       names.add(server.name);
       if (!selected(server)) continue;
       if (job.profile.runner !== RunnerId.Codex && job.profile.runner !== RunnerId.ModelApi && !bridgedMcpRunners.has(job.profile.runner)) {
-        throw new Error('This runner does not support managed project MCP. No model was called.');
+        throw new TerminalAgentError('This runner does not support managed project MCP. No model was called.');
       }
       const bound = bindProjectMcp(server, root);
       // A project server can depend on packages installed by worker setup.

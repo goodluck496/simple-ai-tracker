@@ -1,7 +1,8 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { RunnerId, type AgentJob, type AgentRunner, type RunnerResult } from '../../../../shared/automation/contracts.js';
-import { ProcessExecutor } from './process-executor.js';
+import { ProcessExecutor, ProcessExecutionError } from './process-executor.js';
+import { TerminalAgentError } from './terminal-agent-error.js';
 import { NativeUsageStream, UsageParser } from './usage-parser.js';
 import { CompactProgress } from '../../../../shared/automation/compact-progress.js';
 import { AGENT_TRACKER_READ_TOOLS, AGENT_TRACKER_SERVER } from '../../../../shared/automation/tracker-access.js';
@@ -49,7 +50,11 @@ export class NativeAgentRunner implements AgentRunner {
         stdin = job.prompt;
         break;
       case RunnerId.ClaudeCode: command = 'claude'; args = ['-p', '--output-format', 'json', '--model', model]; stdin = job.prompt; break;
-      case RunnerId.OpenCode: command = RunnerId.OpenCode; args = ['run', '--format', 'json', '--model', model, brief]; break;
+      case RunnerId.OpenCode:
+        command = RunnerId.OpenCode;
+        args = ['run', '--format', 'json', '--model', model, brief
+          + ' Send it as the final assistant message, never in a file. Required fields: verdict (pass, changes_requested, questions or blocked) and summary (string).'];
+        break;
       case RunnerId.DeepSeekHarness: command = 'dsh'; args = ['--profile', job.profile.nativeProfile!, brief]; break;
       case RunnerId.Antigravity: {
         command = NativeExecutable.antigravity();
@@ -184,13 +189,20 @@ export class NativeAgentRunner implements AgentRunner {
       ...(this.id === RunnerId.OpenCode ? { progressIntervalMs: 60000, outputIdleWarningMs: 90000, outputIdleTimeoutMs: 600000 } : {}),
       onProgress, onStdout: (text) => meter.push(text),
       onStderr: this.id === RunnerId.Antigravity ? text => { diagnosticTail = (diagnosticTail + text).slice(-8000); } : undefined }); }
-    catch (error) { if (nativeError) throw new Error(nativeError); throw error; }
+    catch (error) {
+      if (nativeError) throw new TerminalAgentError(nativeError);
+      if (this.id === RunnerId.Antigravity && error instanceof ProcessExecutionError
+        && /invalid model selection/i.test(error.stderr)) {
+        throw new TerminalAgentError(`Antigravity отклонил модель «${model}». Выберите доступную модель в настройках профиля запуска.`);
+      }
+      throw error;
+    }
     finally {
       meter.finish();
       try { await mcpConfig?.close(); }
       finally { await bridge?.close(); }
     }
-    if (nativeError) throw new Error(nativeError);
+    if (nativeError) throw new TerminalAgentError(nativeError);
     // Some executors and formatted JSON outputs provide only the final complete document.
     if (!meter.usage) {
       try { const usage = UsageParser.native(this.id, JSON.parse(raw)); if (usage) { meter.usage = usage; job.onUsage?.(usage); } }
