@@ -158,6 +158,8 @@ export class WorkflowGraphValidator {
         }
         if (node.joinNodeId && !nodeMap.has(node.joinNodeId)) {
           error('UNKNOWN_JOIN_NODE', `Параллельный узел ${node.id} ссылается на несуществующий узел синхронизации ${node.joinNodeId}.`, node.id);
+        } else if (node.joinNodeId && nodeMap.get(node.joinNodeId)?.kind !== WorkflowNodeKind.Join) {
+          error('INVALID_JOIN_NODE', `Для параллельного узла «${node.label}» выберите узел типа «Слияние».`, node.id);
         }
       }
       if (node.kind === WorkflowNodeKind.Condition) {

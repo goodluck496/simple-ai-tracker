@@ -14,6 +14,7 @@ import {
   RunStatus,
   type AutomationSettings,
 } from '../../../shared/automation/contracts.js';
+import { WorkflowGraphValidator } from '../../../shared/automation/workflow-validator.js';
 import { WorkflowEngine } from '../../../shared/automation/workflow-engine.js';
 import {
   WorkflowActionKind,
@@ -348,5 +349,49 @@ it('SAT-91: queue uses actual HTTP and per-node check outcomes', async () => {
     await new Promise<void>((resolve, reject) => {
       server.close(error => error ? reject(error) : resolve());
     });
+  }
+});
+
+it('SAT-92: the queue finishes a multi-step branch before moving to the next branch', () => {
+  const { app, tasks, automation } = createHarness();
+  try {
+    const agent = (id: string) => ({
+      id, kind: WorkflowNodeKind.Agent, label: id, profileId: 'rev', role: AgentRole.Reviewer, accessMode: 'read-only' as const,
+    });
+    const graph: WorkflowGraph = {
+      version: 1, id: 'fork-queue', name: 'Fork queue', entryNodeId: 'fork',
+      nodes: [
+        { id: 'fork', kind: WorkflowNodeKind.Parallel, label: 'Fork', branchNodeIds: ['a', 'b'], joinNodeId: 'join' },
+        agent('a'), agent('a-end'), agent('b'),
+        { id: 'join', kind: WorkflowNodeKind.Join, label: 'Join', mode: 'all' },
+        { id: 'review', kind: WorkflowNodeKind.Human, label: 'Review', humanKind: WorkflowHumanKind.Review },
+      ],
+      edges: [
+        { id: 'a-end', from: 'a', to: 'a-end', on: WorkflowEdgeTrigger.Pass },
+        { id: 'a-join', from: 'a-end', to: 'join', on: WorkflowEdgeTrigger.Pass },
+        { id: 'b-join', from: 'b', to: 'join', on: WorkflowEdgeTrigger.Pass },
+        { id: 'review', from: 'join', to: 'review', on: WorkflowEdgeTrigger.Pass },
+      ],
+    };
+    const invalid = { ...graph, nodes: graph.nodes.map(node =>
+      node.id === 'join' ? agent('join') : node) };
+    assert.ok(WorkflowGraphValidator.validate(invalid, baseSettings(graph)).some(issue => issue.code === 'INVALID_JOIN_NODE'));
+    const task = tasks.createTask({ title: 'Fork queue fixture' });
+    tasks.setStatus({ id: task.id, status: 'ready', actor: 'user' });
+    automation.enqueue(task.id, { ...baseSettings(graph), pipeline: ['rev'] }, false);
+    const run = automation.claim('fork-worker')!;
+    assert.ok(run.leaseToken);
+    let active = run;
+    for (const nodeId of ['a', 'a-end', 'b']) {
+      assert.equal(active.workflowState?.activeNodeId, nodeId);
+      automation.beginStage(run.id, run.leaseToken);
+      active = automation.completeStage(run.id, run.leaseToken, { verdict: AgentVerdict.Pass, summary: 'OK' },
+        'sat/fixture', '1'.repeat(40));
+    }
+    assert.equal(active.status, RunStatus.Review);
+    assert.equal(active.workflowState?.activeNodeId, 'review');
+    assert.ok(active.workflowState?.trace.some(entry => entry.nodeId === 'join' && entry.status === WorkflowNodeStatus.Passed));
+  } finally {
+    app.close();
   }
 });

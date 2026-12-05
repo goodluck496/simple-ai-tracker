@@ -181,3 +181,30 @@ test('AutomationService updates live workflowState across lifecycle and exposes 
     app.close();
   }
 });
+
+test('SAT-92: Join any skips a delayed remaining branch after the first success', async () => {
+  const graph: WorkflowGraph = {
+    version: 1, id: 'any', name: 'Any', entryNodeId: 'fork',
+    nodes: [
+      { id: 'fork', kind: WorkflowNodeKind.Parallel, label: 'Fork', branchNodeIds: ['fast', 'slow'], joinNodeId: 'join' },
+      { id: 'fast', kind: WorkflowNodeKind.Check, label: 'Fast' },
+      { id: 'slow', kind: WorkflowNodeKind.Check, label: 'Slow' },
+      { id: 'join', kind: WorkflowNodeKind.Join, label: 'Join', mode: 'any' },
+    ],
+    edges: [
+      { id: 'fast-join', from: 'fast', to: 'join', on: WorkflowEdgeTrigger.Pass },
+      { id: 'slow-join', from: 'slow', to: 'join', on: WorkflowEdgeTrigger.Pass },
+    ],
+  };
+  const calls: string[] = [];
+  const result = await WorkflowEngine.executeGraph(graph, {
+    runAgent: () => { throw new Error('Unexpected agent'); },
+    runCheck: async node => {
+      calls.push(node.id);
+      if (node.id === 'slow') await new Promise(resolve => setTimeout(resolve, 50));
+      return { trigger: WorkflowEdgeTrigger.Pass };
+    },
+  });
+  assert.equal(result.outcome, 'completed');
+  assert.deepEqual(calls, ['fast']);
+});

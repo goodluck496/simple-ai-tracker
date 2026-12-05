@@ -308,7 +308,7 @@ export class WorkflowEngine {
 
     // Check if currentId is a branch inside an active Parallel fork
     const activeParallelEntry = Object.entries(parallelBranches).find(
-      ([, pb]) => pb.branchNodeIds.includes(currentId),
+      ([, pb]) => pb.branchNodeIds.includes(currentId) || pb.continuation?.nodeId === currentId,
     );
     const outgoing = graph.edges.filter(e => e.from === currentId);
     const chosen = this.selectEdge(outgoing, input.trigger, input.conditionContext);
@@ -318,12 +318,14 @@ export class WorkflowEngine {
       const leadsToJoin = !chosen || (pb.joinNodeId && chosen.to === pb.joinNodeId)
         || nodeMap.get(chosen.to)?.kind === WorkflowNodeKind.Join;
       if (leadsToJoin) {
+        const branchId = pb.continuation?.nodeId === currentId ? pb.continuation.rootId : currentId;
+        delete pb.continuation;
         const succeeded = input.trigger === WorkflowEdgeTrigger.Pass;
         closeLastTrace(succeeded ? WorkflowNodeStatus.Passed : WorkflowNodeStatus.Failed);
         if (succeeded) {
-          if (!pb.completed.includes(currentId)) pb.completed.push(currentId);
+          if (!pb.completed.includes(branchId)) pb.completed.push(branchId);
         } else {
-          if (!pb.failed.includes(currentId)) pb.failed.push(currentId);
+          if (!pb.failed.includes(branchId)) pb.failed.push(branchId);
         }
         const joinSatisfied = pb.mode === 'any'
           ? pb.completed.length > 0 || (pb.completed.length + pb.failed.length >= pb.branchNodeIds.length)
@@ -493,6 +495,10 @@ export class WorkflowEngine {
       graph, nodeMap, chosen.to, chosen, isRetryEdge, input.now, input.conditionContext,
       edgeTraversals, trace, parallelBranches,
     );
+    if (activeParallelEntry && resolved.nextNode && resolved.outcome === 'continue') {
+      const [, fork] = activeParallelEntry;
+      fork.continuation = { rootId: fork.continuation?.rootId ?? currentId, nodeId: resolved.nextNode.id };
+    }
     return { ...resolved, state: withParallel(resolved.state) };
   }
 
@@ -659,10 +665,13 @@ export class WorkflowEngine {
       const activeForkEntry = state.parallelBranches
         ? Object.entries(state.parallelBranches).find(([, pb]) => pb.branchNodeIds.includes(node.id))
         : undefined;
-      if (activeForkEntry && activeForkEntry[1].branchNodeIds.length > 1 && activeForkEntry[1].completed.length === 0 && activeForkEntry[1].failed.length === 0) {
-        const [, pb] = activeForkEntry;
+      const fork = activeForkEntry?.[1];
+      // Execute independent one-step handlers concurrently. Routes within a branch must resolve before the next branch starts.
+      if (fork?.mode === 'all' && fork.branchNodeIds.length > 1 && !fork.completed.length && !fork.failed.length
+        && !fork.continuation && fork.branchNodeIds.every(id => nodeMap.get(id)?.kind !== WorkflowNodeKind.Human
+          && graph.edges.filter(edge => edge.from === id).every(edge => !edge.conditionExpr && edge.to === fork.joinNodeId))) {
         const branchResults = await Promise.all(
-          pb.branchNodeIds.map(async branchId => {
+          fork.branchNodeIds.map(async branchId => {
             const branchNode = nodeMap.get(branchId);
             if (!branchNode) return { branchId, trigger: WorkflowEdgeTrigger.Error, summary: 'Branch node missing' };
             const res = await this.invokeNodeHandler(branchNode, handlers, ctx);
@@ -683,7 +692,6 @@ export class WorkflowEngine {
           state = stepRes.state;
           outcome = stepRes.outcome;
           if (outcome !== 'continue') return { state, outcome, stepsExecuted };
-          // If join already finished early (mode === 'any'), stop feeding remaining branches
           if (!state.parallelBranches || !Object.keys(state.parallelBranches).length) break;
         }
         continue;

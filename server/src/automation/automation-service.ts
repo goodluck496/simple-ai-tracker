@@ -1232,6 +1232,9 @@ export class AutomationService {
             updated = {
               ...updated,
               status: RunStatus.Running,
+              leaseToken: run.leaseToken,
+              leaseUntil: run.leaseUntil,
+              acceptedSha: run.acceptedSha,
               finishedAt: undefined,
               stage: targetStage,
               revision: isRetry ? run.revision + 1 : updated.revision,

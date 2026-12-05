@@ -273,6 +273,7 @@ export interface WorkflowParallelBranchState {
   failed: string[];
   joinNodeId?: string;
   mode: 'all' | 'any';
+  continuation?: { rootId: string; nodeId: string };
 }
 
 /** Live execution state for SVG signal/impulse visualization and replay. */

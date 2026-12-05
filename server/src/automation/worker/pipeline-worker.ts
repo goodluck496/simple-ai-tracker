@@ -236,7 +236,10 @@ export class PipelineWorker {
           if (child) await preparation!.prepare(cwd, controller.signal, progress);
           else await prepareSource();
         };
-        const stageIdentity = JSON.stringify([child?.key, run.stage, run.revision]);
+        const workflowPosition = run.settings.workflowGraph && run.workflowState
+          ? { nodeId: run.workflowState.activeNodeId, traversals: run.workflowState.edgeTraversals }
+          : undefined;
+        const stageIdentity = JSON.stringify([child?.key, run.stage, run.revision, workflowPosition]);
         if (recovery?.stage !== stageIdentity) recovery = undefined;
         const profileId = run.settings.pipeline[run.stage];
         const profile = TaskRouting.profile(run.settings, run.stage, run.routing);
@@ -284,6 +287,7 @@ export class PipelineWorker {
           && run.workPlan.version === plan?.version && run.workPlan.contentHash === StageCheckpoint.key(plan?.content);
         const keyInput = { ...(run.routing ? { effectiveProfile: {id: profile.id, model: profile.model}, routing: run.routing } : {}), id: run.id, stage: run.stage, revision: run.revision, settings: semanticSettings,
           ...(planReview ? { planReview } : {}),
+          ...(workflowPosition ? { workflowPosition } : {}),
           task: { id: pack.id, title: pack.title, description: pack.description, plan: selfPlanned ? null : pack.plan, questions: pack.questions, relations: relationKey } };
         const key = StageCheckpoint.key(keyInput);
         const legacyKey = StageCheckpoint.key({ ...keyInput, task: { ...keyInput.task, relations: pack.relations }, settings: { ...run.settings, ...run.checkpointBudgets } });

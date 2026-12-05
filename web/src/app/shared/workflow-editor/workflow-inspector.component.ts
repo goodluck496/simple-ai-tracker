@@ -350,7 +350,7 @@ import {
               placeholder="Выберите минимум 2 ветки" appendTo="body" [fluid]="true" />
           </label>
           <div class="key-help-box" [class.accent]="node.branchNodeIds.length < 2">
-            <div><strong>Как работает Параллель:</strong> запускает выбранные узлы одновременно (например, Ревьюер + Визуальный валидатор).</div>
+            <div><strong>Как работает Параллель:</strong> в очереди запускает ветки по порядку. Например, сначала Ревьюер, затем Визуальный валидатор.</div>
             <div><strong>Что дальше:</strong> выберите минимум <b>2 узла</b> выше, а выходы этих узлов сведите в один блок <b>«Слияние (Join)»</b>.</div>
           </div>
         }
@@ -754,11 +754,11 @@ export class WorkflowInspectorComponent implements OnChanges {
     {
       value: 'all' as const,
       label: 'Ждать все ветки (all)',
-      description: 'Идёт дальше только после того, как завершатся ВСЕ входящие параллельные ветки.',
+      description: 'Успех после завершения всех веток, если каждая прошла.',
     },
     {
       value: 'any' as const,
-      label: 'Ждать первую готовую (any)',
+      label: 'Достаточно первого успеха (any)',
       description: 'Идёт дальше сразу, как только успешно завершится хотя бы одна входящая ветка.',
     },
   ];
