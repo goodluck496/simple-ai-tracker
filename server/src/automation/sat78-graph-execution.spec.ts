@@ -1,6 +1,9 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { createContainer } from '../bootstrap/container.js';
+import { ProcessExecutor } from './runners/process-executor.js';
+import { executeWorkflowNode } from './worker/workflow-node-executor.js';
+import type { WorkflowNodeReceipt } from '../../../shared/automation/workflow-execution.js';
 import { SilentLogger } from '../core/logger.js';
 import {
   AgentRole,
@@ -175,6 +178,8 @@ describe('SAT-78: Graph-driven workflow execution (IF, Action, Parallel/Join, cu
       { verdict: AgentVerdict.Pass, summary: 'Реализовано' },
       'sat/test',
       '1111111111111111111111111111111111111111',
+      undefined, false, undefined, undefined,
+      [{ nodeId: 'node-check', trigger: WorkflowEdgeTrigger.Pass, summary: 'Fixture check passed' }],
     );
     assert.equal(afterDev.status, RunStatus.Running);
     assert.equal(afterDev.workflowState?.activeNodeId, 'node-tester');
@@ -266,4 +271,82 @@ describe('SAT-78: Graph-driven workflow execution (IF, Action, Parallel/Join, cu
     assert.ok(uiVisited.includes('smart-designer'), 'UI task must include Designer');
     assert.ok(uiVisited.includes('smart-visual'), 'UI task must include VisualValidator');
   });
+});
+
+it('SAT-91: queue uses actual HTTP and per-node check outcomes', async () => {
+  const { createServer } = await import('node:http');
+  const { app, tasks, automation } = createHarness();
+  let requests = 0;
+  let status = 503;
+  const server = createServer((_req, res) => {
+    requests++;
+    res.writeHead(status).end();
+  });
+  await new Promise<void>((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(0, '127.0.0.1', resolve);
+  });
+  try {
+    const address = server.address();
+    assert.ok(address && typeof address !== 'string');
+    const graph: WorkflowGraph = {
+      version: 1, id: 'sat91', name: 'HTTP and checks', entryNodeId: 'dev',
+      nodes: [
+        { id: 'dev', kind: WorkflowNodeKind.Agent, label: 'Dev', profileId: 'dev', role: AgentRole.Developer, accessMode: 'write' },
+        { id: 'http', kind: WorkflowNodeKind.Action, label: 'HTTP', action: WorkflowActionKind.HttpRequest,
+          config: { url: `http://127.0.0.1:${address.port}/`, method: 'GET' } },
+        { id: 'check-a', kind: WorkflowNodeKind.Check, label: 'A', commands: [{ command: process.execPath, args: ['-e', 'process.exit(0)'] }] },
+        { id: 'check-b', kind: WorkflowNodeKind.Check, label: 'B', commands: [{ command: process.execPath, args: ['-e', 'process.exit(7)'] }] },
+        { id: 'success', kind: WorkflowNodeKind.Human, label: 'Success', humanKind: WorkflowHumanKind.Review },
+        { id: 'error', kind: WorkflowNodeKind.Human, label: 'Error', humanKind: WorkflowHumanKind.Questions },
+      ],
+      edges: [
+        { id: 'dev-http', from: 'dev', to: 'http', on: WorkflowEdgeTrigger.Pass },
+        { id: 'http-a', from: 'http', to: 'check-a', on: WorkflowEdgeTrigger.Pass },
+        { id: 'http-error', from: 'http', to: 'error', on: WorkflowEdgeTrigger.Error },
+        { id: 'a-b', from: 'check-a', to: 'check-b', on: WorkflowEdgeTrigger.Pass },
+        { id: 'b-success', from: 'check-b', to: 'success', on: WorkflowEdgeTrigger.Pass },
+        { id: 'b-error', from: 'check-b', to: 'error', on: WorkflowEdgeTrigger.CheckFailed },
+      ],
+    };
+    const executor = new ProcessExecutor();
+    for (const expected of [['http'], ['http', 'check-a', 'check-b']]) {
+      const task = tasks.createTask({ title: 'Functional nodes' });
+      tasks.attachPlan({ id: task.id, planContent: '## Plan', summary: 'Plan', actor: 'user' });
+      tasks.setStatus({ id: task.id, status: 'ready', actor: 'user' });
+      automation.enqueue(task.id, { ...baseSettings(graph), pipeline: ['dev'] }, false);
+      const run = automation.claim('fixture-worker')!;
+      assert.ok(run.leaseToken);
+      automation.beginStage(run.id, run.leaseToken);
+      const sha = '1'.repeat(40);
+      const receipts: WorkflowNodeReceipt[] = [];
+      let completed;
+      for (let index = 0; index <= expected.length; index++) {
+        const result = automation.completeWorkerStage([run.id, run.leaseToken, {
+          verdict: AgentVerdict.Pass, summary: 'Development finished',
+        }, 'sat/fixture', sha], receipts);
+        if (!('workflowNode' in result)) {
+          completed = result;
+          break;
+        }
+        const { node } = result.workflowNode;
+        assert.equal(node.id, expected[index]);
+        assert.equal(automation.detail(run.id).run.workflowState?.activeNodeId, 'dev');
+        receipts.push(await executeWorkflowNode(executor, node, run, {
+          cwd: process.cwd(), branch: 'sat/fixture', sha, vars: {}, signal: AbortSignal.timeout(5000),
+        }));
+      }
+      assert.equal(completed?.workflowState?.activeNodeId, 'error');
+      assert.equal(receipts.length, expected.length);
+      assert.equal(receipts.at(-1)?.trigger, status === 503 ? WorkflowEdgeTrigger.Error : WorkflowEdgeTrigger.CheckFailed);
+      if (status === 200) assert.equal(receipts[1]?.trigger, WorkflowEdgeTrigger.Pass);
+      status = 200;
+    }
+    assert.equal(requests, 2);
+  } finally {
+    app.close();
+    await new Promise<void>((resolve, reject) => {
+      server.close(error => error ? reject(error) : resolve());
+    });
+  }
 });

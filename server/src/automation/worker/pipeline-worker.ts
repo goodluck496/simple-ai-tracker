@@ -20,6 +20,8 @@ import { AgentHandoff, HANDOFF_LIMITS } from '../../../../shared/automation/hand
 import { ProgressBuffer } from '../../../../shared/automation/progress-buffer.js';
 import { RunBudget } from '../../../../shared/automation/budget.js';
 import { PipelinePolicy } from '../../../../shared/automation/pipeline-policy.js';
+import type { WorkflowNodeRequest } from '../../../../shared/automation/workflow-execution.js';
+import { executeWorkflowNode } from './workflow-node-executor.js';
 import { WorkflowNodeContext } from '../../../../shared/automation/workflow-prompt.js';
 import { PreflightChecker } from '../preflight.js';
 import { TaskEnvironment } from '../runners/task-environment.js';
@@ -622,8 +624,38 @@ export class PipelineWorker {
           }
         }
         const criterionImages = await readCriterionImages(cwd, saved.checkExecutions ?? []);
-        run = await this.channel.call<AgentRun>(AutomationTool.CompleteStage, { id: run.id, leaseToken: token, outcome, branch, commitSha: sha,
-          result: { screenshots, checkFailed, checkIds: saved.checkExecutions?.map(check => check.id), criterionImages } });
+        const workflowReceipts = saved.workflowReceipts ?? [];
+        const workflowVars: Record<string, string> = {};
+        while (true) {
+          const completed = await this.channel.call<AgentRun | { workflowNode: WorkflowNodeRequest }>(
+            AutomationTool.CompleteStage, { id: run.id, leaseToken: token, outcome, branch, commitSha: sha,
+              result: { screenshots, checkFailed, checkIds: saved.checkExecutions?.map(check => check.id), criterionImages,
+                ...(run.settings.workflowGraph ? { workflowReceipts } : {}) } },
+          );
+          if (!('workflowNode' in completed)) {
+            run = completed;
+            break;
+          }
+          const { node, index } = completed.workflowNode;
+          if (index !== workflowReceipts.length || saved.pendingWorkflowNode) {
+            throw new Error('A workflow node has no confirmed result. Inspect the previous execution before resuming.');
+          }
+          await phase(RunPhase.Checks, node.label);
+          controller.signal.throwIfAborted();
+          saved.pendingWorkflowNode = node.id;
+          await checkpoint.save(saved);
+          const before = await checkpoint.fingerprint();
+          const receipt = await executeWorkflowNode(this.executor, node, run, {
+            cwd, branch, sha, signal: controller.signal, vars: workflowVars,
+          });
+          if ((await git(['rev-parse', 'HEAD'], cwd)).trim() !== sha || await checkpoint.fingerprint() !== before) {
+            throw new Error('Workflow node changed the tested commit or worktree.');
+          }
+          workflowReceipts.push({ ...receipt, summary: redact(receipt.summary).slice(0, 400) });
+          saved.workflowReceipts = workflowReceipts;
+          saved.pendingWorkflowNode = undefined;
+          await checkpoint.save(saved);
+        }
         recovery = undefined;
       }
       if (run.status === RunStatus.Integrating) await integrate(false);

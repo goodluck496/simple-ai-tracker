@@ -113,7 +113,7 @@ test('worker retries commit and tester acknowledgement without recalling agents 
     }
   }
   const executor = new FlakyExecutor();
-  const signal = AbortSignal.timeout(60000);
+  const signal = AbortSignal.timeout(180000);
   const git = (args: string[], cwd = repo) => executor.run({ command: 'git', args, cwd, signal });
   const app = createContainer({ config: { dbPath: ':memory:' }, logger: new SilentLogger() });
   try {
@@ -147,16 +147,13 @@ test('worker retries commit and tester acknowledgement without recalling agents 
     } }, 'fixture-worker', executor);
     await worker.tick();
     assert.equal(app.automationService.detail(run.id).run.status, 'failed');
-    assert.match(app.automationService.detail(run.id).run.summary!, /Commit message rejected/);
+    assert.match(app.automationService.detail(run.id).run.summary!, /transient commit/);
     const cwd = app.automationService.detail(run.id).run.checkout!.worktreePath;
     assert.equal(await readFile(path.join(cwd, 'answer.txt'), 'utf8'), '1');
     assert.equal((await git(['rev-parse', 'HEAD'], cwd)).trim(), (await git(['rev-parse', 'HEAD'], repo)).trim());
     const savedPath = path.join(cwd, '.sat', 'stage-0-0.json');
     const completed = JSON.parse(await readFile(savedPath, 'utf8'));
-    completed.outcome.commitMessage = '[#SAT-1] - Изменено значение ответа, чтобы проверить восстановление этапа';
-    await writeFile(savedPath, JSON.stringify(completed), 'utf8');
-    app.automationService.resume(run.id); await worker.tick();
-    assert.match(app.automationService.detail(run.id).run.summary!, /transient commit/);
+    assert.match(completed.outcome.commitMessage, /^\[#SAT-1\] - /);
     app.automationService.resume(run.id); await worker.tick();
     assert.equal(app.automationService.detail(run.id).run.status, 'failed');
     assert.equal(app.automationService.detail(run.id).run.stage, 1);

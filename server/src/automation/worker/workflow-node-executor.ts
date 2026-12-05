@@ -1,0 +1,61 @@
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import type { AgentRun } from '../../../../shared/automation/contracts.js';
+import { projectCommand } from '../../../../shared/automation/project.js';
+import type { ExecutableWorkflowNode, WorkflowNodeReceipt } from '../../../../shared/automation/workflow-execution.js';
+import { WorkflowEdgeTrigger, WorkflowNodeKind } from '../../../../shared/automation/workflow-graph.js';
+import { assertProjectCheckScripts, readProjectPackageManager } from '../package-manager.js';
+import { bindProjectMcp, projectMcpTransport } from '../runners/mcp-transport.js';
+import type { ProcessExecutor } from '../runners/process-executor.js';
+import { TaskEnvironment } from '../runners/task-environment.js';
+import { WorkflowActionRunner } from '../workflow-action-runner.js';
+
+export async function executeWorkflowNode(
+  executor: ProcessExecutor,
+  node: ExecutableWorkflowNode,
+  run: AgentRun,
+  context: { cwd: string; branch: string; sha: string; signal: AbortSignal; vars: Record<string, string> },
+): Promise<WorkflowNodeReceipt> {
+  const { cwd, branch, sha, signal, vars } = context;
+  const env = TaskEnvironment.create();
+  signal.throwIfAborted();
+
+  if (node.kind === WorkflowNodeKind.Action) {
+    const result = await WorkflowActionRunner.execute(node, {
+      cwd, env, signal, vars, task: { id: run.taskId },
+      run: { id: run.id, branch, commitSha: sha },
+      invokeMcp: async (name, tool, args) => {
+        const server = run.settings.mcpServers?.find(candidate => candidate.name === name);
+        if (!server) throw new Error('Project MCP server is not configured.');
+        const client = new Client({ name: 'sat-workflow', version: '1.0.0' });
+        const timeout = Math.max(1, Math.min(300, node.config?.timeoutSec ?? 30)) * 1000;
+        const requestSignal = AbortSignal.any([signal, AbortSignal.timeout(timeout)]);
+        try {
+          await client.connect(projectMcpTransport(bindProjectMcp(server, cwd), cwd), { signal: requestSignal });
+          const response = await client.callTool({ name: tool, arguments: args }, undefined, { signal: requestSignal });
+          if (response.isError) throw new Error('Project MCP tool returned an error.');
+          return response;
+        } finally {
+          await client.close();
+        }
+      },
+    });
+    signal.throwIfAborted();
+    return { nodeId: node.id, trigger: result.trigger, summary: result.summary };
+  }
+
+  const commands = node.commands?.length ? node.commands
+    : node.checkIndices?.length ? node.checkIndices.map(index => run.settings.checks[index]).filter(command => command !== undefined)
+      : run.settings.checks;
+  try {
+    await assertProjectCheckScripts(cwd, commands);
+    const project = await readProjectPackageManager(cwd);
+    for (const configured of commands) {
+      await executor.run({ ...projectCommand(configured, project), cwd, env, signal, compactProgress: true });
+    }
+    return { nodeId: node.id, trigger: WorkflowEdgeTrigger.Pass, summary: `${node.label} · выполнено проверок ${commands.length}` };
+  } catch (error) {
+    signal.throwIfAborted();
+    return { nodeId: node.id, trigger: WorkflowEdgeTrigger.CheckFailed,
+      summary: `${node.label} · ${error instanceof Error ? error.message : String(error)}` };
+  }
+}

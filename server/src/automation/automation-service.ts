@@ -25,6 +25,7 @@ import { WorkflowEngine } from '../../../shared/automation/workflow-engine.js';
 import { AgentPlaybooks } from '../../../shared/automation/agent-playbooks.js';
 import { WORKFLOW_PRESETS } from '../../../shared/automation/workflow-migration.js';
 import { WorkflowNodeContext } from '../../../shared/automation/workflow-prompt.js';
+import { isWorkerAction, type ExecutableWorkflowNode, type WorkflowNodeReceipt, type WorkflowNodeRequest } from '../../../shared/automation/workflow-execution.js';
 import { WorkflowActionKind, WorkflowEdgeTrigger, WorkflowNodeKind, WorkflowNodeStatus } from '../../../shared/automation/workflow-graph.js';
 import { PreflightChecker, type PreflightReport } from './preflight.js';
 import { AutonomyGuard } from './autonomy-guard.js';
@@ -846,8 +847,22 @@ export class AutomationService {
         finished: a.finished || finished, usage: sample ?? a.usage }) });
     });
   }
+  public completeWorkerStage(
+    args: [id: string, token: string, outcome: AgentOutcome, branch: string, sha: string,
+      screenshots?: unknown, checkFailed?: boolean, checkIds?: string[], criterionImages?: unknown],
+    receipts: WorkflowNodeReceipt[],
+  ): AgentRun | { workflowNode: WorkflowNodeRequest } {
+    try {
+      const [id, token, outcome, branch, sha, screenshots, checkFailed, checkIds, criterionImages] = args;
+      return this.completeStage(id, token, outcome, branch, sha, screenshots, checkFailed, checkIds, criterionImages, receipts);
+    } catch (error) {
+      if (error instanceof WorkflowNodePending) return { workflowNode: error.request };
+      throw error;
+    }
+  }
+
   public completeStage(id: string, token: string, outcome: AgentOutcome, branch: string, commitSha: string,
-    screenshots?: unknown, checkFailed = false, checkIds?: string[], criterionImages?: unknown): AgentRun {
+    screenshots?: unknown, checkFailed = false, checkIds?: string[], criterionImages?: unknown, receipts?: WorkflowNodeReceipt[]): AgentRun {
     return this.runs.db.transaction(() => {
       const run = this.owned(id, token);
       if (run.status !== RunStatus.Running) throw new TrackerError('CONFLICT', 'Pipeline is already complete.');
@@ -1095,8 +1110,36 @@ export class AutomationService {
       // Graph-driven routing when an explicit custom WorkflowGraph is configured
       if (run.settings.workflowGraph) {
         let actionHops = 0;
+        let receiptIndex = 0;
+        let graphCheckFailed = false;
+        const receiptFor = (node: ExecutableWorkflowNode) => {
+          if (!receipts) throw new TrackerError('CONFLICT', 'Worker must support execution of workflow nodes.');
+          const index = receiptIndex++;
+          const receipt = receipts[index];
+          if (!receipt) throw new WorkflowNodePending({ index, node });
+          const failure = node.kind === WorkflowNodeKind.Check ? WorkflowEdgeTrigger.CheckFailed : WorkflowEdgeTrigger.Error;
+          if (receipt.nodeId !== node.id || (receipt.trigger !== WorkflowEdgeTrigger.Pass && receipt.trigger !== failure)
+            || typeof receipt.summary !== 'string') {
+            throw new TrackerError('VALIDATION_FAILED', 'Workflow node result does not match the selected route.');
+          }
+          return receipt;
+        };
         while (wfStepped.outcome === 'continue' && wfStepped.nextNode && actionHops < 6) {
           const nextNode = wfStepped.nextNode;
+          if (nextNode.kind === WorkflowNodeKind.Check
+            || (nextNode.kind === WorkflowNodeKind.Action && isWorkerAction(nextNode.action))) {
+            actionHops++;
+            const result = receiptFor(nextNode);
+            graphCheckFailed ||= result.trigger === WorkflowEdgeTrigger.CheckFailed;
+            this.runs.event(id, 'workflow_action', result.summary.slice(0, 400), now);
+            wfStepped = WorkflowEngine.step(wfGraph, wfStepped.state, {
+              trigger: result.trigger,
+              now,
+              summary: result.summary,
+              conditionContext: wfConditionCtx,
+            });
+            continue;
+          }
           if (nextNode.kind === WorkflowNodeKind.Action) {
             actionHops++;
             this.runs.event(id, 'workflow_action', `Граф выполнил действие «${nextNode.label}» (${nextNode.action}).`, now);
@@ -1108,7 +1151,7 @@ export class AutomationService {
                 && run.trustedExecution === true
                 && !wfTask.requiresManualTest
                 && !hasManualCriterion
-                && !checkFailed;
+                && !checkFailed && !graphCheckFailed;
               if (canMergeAction) {
                 updated = { ...updated, status: RunStatus.Integrating, acceptedSha: commitSha, finishedAt: undefined };
                 this.runs.event(id, 'auto_merge', `Узел графа «${nextNode.label}» запустил локальное squash-слияние.`, now);
@@ -1123,17 +1166,15 @@ export class AutomationService {
             });
             continue;
           }
-          if (nextNode.kind === WorkflowNodeKind.Check) {
-            actionHops++;
-            wfStepped = WorkflowEngine.step(wfGraph, wfStepped.state, {
-              trigger: checkFailed ? WorkflowEdgeTrigger.CheckFailed : WorkflowEdgeTrigger.Pass,
-              now,
-              summary: checkFailed ? 'Проверка графа не пройдена' : 'Проверка графа пройдена',
-              conditionContext: wfConditionCtx,
-            });
-            continue;
-          }
           break;
+        }
+
+        if (receipts && receiptIndex !== receipts.length) {
+          throw new TrackerError('VALIDATION_FAILED', 'Unused workflow node results.');
+        }
+        if (actionHops === 6 && wfStepped.outcome === 'continue'
+          && (wfStepped.nextNode?.kind === WorkflowNodeKind.Action || wfStepped.nextNode?.kind === WorkflowNodeKind.Check)) {
+          throw new TrackerError('CONFLICT', 'Workflow exceeded the functional node limit for one stage.');
         }
 
         if (wfStepped.outcome === 'stop_exhausted') {
@@ -1155,7 +1196,7 @@ export class AutomationService {
               && run.trustedExecution === true
               && !wfTask.requiresManualTest
               && !hasManualCriterion
-              && !checkFailed;
+              && !checkFailed && !graphCheckFailed;
             updated = canAutoMergeGraph
               ? { ...updated, status: RunStatus.Integrating, acceptedSha: commitSha, finishedAt: undefined }
               : { ...updated, status: RunStatus.Review, leaseToken: null, finishedAt: now };
@@ -1171,7 +1212,7 @@ export class AutomationService {
             && run.trustedExecution === true
             && !wfTask.requiresManualTest
             && !hasManualCriterion
-            && !checkFailed;
+            && !checkFailed && !graphCheckFailed;
           updated = canAutoMergeGraph
             ? { ...updated, status: RunStatus.Integrating, acceptedSha: commitSha, finishedAt: undefined }
             : { ...updated, status: RunStatus.Review, leaseToken: null, finishedAt: now };
@@ -1888,4 +1929,11 @@ export class AutomationService {
     return this.publicRun(updated);
   }
 
+}
+
+/** Rolls back stage completion while a worker performs the selected node outside the database transaction. */
+class WorkflowNodePending extends Error {
+  public constructor(public readonly request: WorkflowNodeRequest) {
+    super('Workflow node awaits worker execution.');
+  }
 }

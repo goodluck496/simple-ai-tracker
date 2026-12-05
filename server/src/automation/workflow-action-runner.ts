@@ -12,6 +12,7 @@ export interface WorkflowActionRuntimeContext {
   run?: { id: string; branch?: string | null; commitSha?: string | null };
   vars?: Record<string, string>;
   env?: NodeJS.ProcessEnv;
+  signal?: AbortSignal;
   fetchImpl?: typeof fetch;
   invokeMcp?: (server: string, tool: string, args: Record<string, unknown>) => Promise<unknown>;
 }
@@ -118,6 +119,7 @@ export class WorkflowActionRunner {
         cwd,
         env: ctx.env ?? process.env,
         shell: false,
+        signal: ctx.signal,
         windowsHide: true,
       });
       let out = '';
@@ -189,7 +191,7 @@ export class WorkflowActionRunner {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
     try {
-      const response = await fetchFn(url, { method, headers, body, signal: controller.signal });
+      const response = await fetchFn(url, { method, headers, body, signal: ctx.signal ? AbortSignal.any([ctx.signal, controller.signal]) : controller.signal });
       const text = (await response.text()).slice(0, MAX_OUTPUT_CHARS);
       const expected = cfg.expectedStatus?.length ? cfg.expectedStatus : null;
       const ok = expected ? expected.includes(response.status) : (response.status >= 200 && response.status < 300);

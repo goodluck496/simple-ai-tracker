@@ -1,6 +1,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
+import type { WorkflowNodeReceipt } from '../../../../shared/automation/workflow-execution.js';
 import type { AgentOutcome } from '../../../../shared/automation/contracts.js';
 import type { StageEvidence } from '../../../../shared/automation/work-order.js';
 import type { CheckExecution } from '../../../../shared/automation/improvement-metrics.js';
@@ -12,6 +13,8 @@ export interface StageResult {
   outcome: AgentOutcome; checksComplete?: boolean; checks?: StageEvidence['checks'];
   checkExecutions?: CheckExecution[];
   checkAttempt?: number;
+  workflowReceipts?: WorkflowNodeReceipt[];
+  pendingWorkflowNode?: string;
 }
 
 /** Durable completed-agent output; infrastructure retries must not call the model again. */
