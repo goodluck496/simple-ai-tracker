@@ -641,6 +641,7 @@ export class PipelineWorker {
         const criterionImages = await readCriterionImages(cwd, saved.checkExecutions ?? []);
         const workflowReceipts = saved.workflowReceipts ?? [];
         const workflowVars: Record<string, string> = {};
+        let graphChecksPrepared = needsPreparation;
         while (true) {
           const completed = await this.channel.call<AgentRun | { workflowNode: WorkflowNodeRequest }>(
             AutomationTool.CompleteStage, { id: run.id, leaseToken: token, outcome, branch, commitSha: sha,
@@ -654,6 +655,11 @@ export class PipelineWorker {
           const { node, index } = completed.workflowNode;
           if (index !== workflowReceipts.length || saved.pendingWorkflowNode) {
             throw new Error('A workflow node has no confirmed result. Inspect the previous execution before resuming.');
+          }
+          if (node.kind === WorkflowNodeKind.Check && !graphChecksPrepared) {
+            await phase(RunPhase.Setup, 'Подготовка зависимостей перед первой проверкой графа.');
+            await prepareStage();
+            graphChecksPrepared = true;
           }
           await phase(RunPhase.Checks, node.label);
           controller.signal.throwIfAborted();

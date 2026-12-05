@@ -203,3 +203,59 @@ test('preparation repairs an interrupted npm installation even with an existing 
     await preparation.prepare(root, [], signal, () => {}); assert.equal(installs, 3);
   } finally { await rm(root, { recursive: true, force: true }); }
 });
+
+test('SAT-95: a read-only stage prepares dependencies before the first graph check', async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'sat-graph-check-'));
+  const repo = path.join(root, 'repo');
+  await mkdir(repo);
+  const app = createContainer({ config: { dbPath: ':memory:' }, logger: new SilentLogger() });
+  const executor = new ProcessExecutor();
+  const signal = AbortSignal.timeout(30000);
+  const git = (args: string[]) => executor.run({ command: 'git', args, cwd: repo, signal });
+  try {
+    await git(['init', '-b', 'main']);
+    await git(['config', 'user.name', 'Fixture']);
+    await git(['config', 'user.email', 'fixture@example.invalid']);
+    await writeFile(path.join(repo, 'README.md'), 'fixture');
+    await git(['add', 'README.md']);
+    await git(['commit', '-m', 'fixture']);
+    const setup = { command: process.execPath, args: ['-e', "require('node:fs').writeFileSync('.sat/graph-prepared', 'ok')"] };
+    const check = { command: process.execPath, args: ['-e', "require('node:fs').accessSync('.sat/graph-prepared')"] };
+    const settings: AutomationSettings = {
+      ...structuredClone(DEFAULT_AUTOMATION_SETTINGS), repositoryPath: repo, baseBranch: 'main',
+      connections: [{ id: 'fixture', label: 'Fixture', kind: 'native', supportsImages: false }],
+      agents: [{ id: 'analyst', role: 'analyst', runner: 'custom', connectionId: 'fixture', model: 'fixture', instructions: '',
+        command: process.execPath, args: ['-e', 'console.log(JSON.stringify({verdict:"pass",summary:"Analysis",plan:"# Plan"}))'] }],
+      pipeline: ['analyst'], setup: [setup], checks: [],
+      workflowGraph: {
+        version: 1, id: 'graph-preparation', name: 'Graph preparation', entryNodeId: 'analyst',
+        nodes: [
+          { id: 'analyst', kind: 'agent', label: 'Analyst', profileId: 'analyst', role: 'analyst', accessMode: 'read-only' },
+          { id: 'check', kind: 'check', label: 'Check setup', commands: [check] },
+          { id: 'review', kind: 'human', label: 'Review', humanKind: 'review' },
+        ],
+        edges: [
+          { id: 'to-check', from: 'analyst', to: 'check', on: 'pass' },
+          { id: 'to-review', from: 'check', to: 'review', on: 'pass' },
+        ],
+      },
+    };
+    const task = app.taskService.createTask({ title: 'Prepare a graph check' });
+    const run = app.automationService.enqueue(task.id, settings, false);
+    const registry = new TrackerToolRegistry(app);
+    const worker = new PipelineWorker({ async call<T>(name: string, args = {}): Promise<T> {
+      const response = await registry.call(name, args);
+      const raw = response.content.filter(item => item.type === 'text').map(item => item.text).join('');
+      if (response.isError) throw new Error(raw);
+      return JSON.parse(raw) as T;
+    } }, 'graph-preparation-worker', executor);
+    assert.equal(await worker.tick(), true);
+    const final = app.automationService.detail(run.id).run;
+    assert.equal(final.status, 'review', final.summary);
+    assert.equal(final.workflowState?.activeNodeId, 'review');
+    assert.equal(await readFile(path.join(final.checkout!.worktreePath, '.sat/graph-prepared'), 'utf8'), 'ok');
+  } finally {
+    app.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});
