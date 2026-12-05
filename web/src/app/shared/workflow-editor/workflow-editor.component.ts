@@ -83,6 +83,8 @@ export class WorkflowEditorComponent implements OnInit, OnChanges, OnDestroy {
   public planProgressSummary = '';
   public presetChoice = '';
   public presetError = '';
+  public presetPreview?: { graph: WorkflowGraph; description: string; omittedProfiles: string[] };
+  public showPresetPreview = false;
   public addKindChoice: WorkflowNodeKind = WorkflowNodeKind.Agent;
   public fullscreen = false;
   public layoutRevision = 0;
@@ -340,7 +342,7 @@ export class WorkflowEditorComponent implements OnInit, OnChanges, OnDestroy {
     this.rebuildView();
   }
 
-  public applyPreset(): void {
+  public previewPreset(): void {
     if (!this.editable || !this.presetChoice) return;
     const preset = WORKFLOW_PRESETS.find(p => p.id === this.presetChoice);
     if (!preset) return;
@@ -352,14 +354,54 @@ export class WorkflowEditorComponent implements OnInit, OnChanges, OnDestroy {
       return;
     }
     this.presetError = '';
+    const included = new Set(graph.nodes.flatMap(node => node.kind === WorkflowNodeKind.Agent ? [node.profileId] : []));
+    const omittedProfiles = [...new Set(this.currentGraph.nodes.flatMap(node =>
+      node.kind === WorkflowNodeKind.Agent && !included.has(node.profileId) ? [this.profileLabel(node.profileId)] : []))];
+    this.presetPreview = { graph, description: preset.description, omittedProfiles };
+    this.showPresetPreview = true;
+  }
+
+  public profileLabel(id: string): string {
+    const profile = this.settings.agents.find(agent => agent.id === id);
+    return profile?.name || (profile ? `${profile.role} · ${profile.model}` : id);
+  }
+
+  public applyPreset(): void {
+    if (!this.editable || !this.presetPreview) return;
+    this.showPresetPreview = false;
     this.drillStack = [];
     this.planProgressSummary = '';
-    this.draftGraph = graph;
+    this.draftGraph = this.presetPreview.graph;
     this.isDirty = true;
     this.selectedNodeId = this.draftGraph.entryNodeId;
     this.selectedEdgeId = null;
     this.layoutRevision++;
     this.rebuildView();
+  }
+
+  public get routeDetail() {
+    const state = this.run ? this.activeRunState : undefined;
+    if (!state) return undefined;
+    const edge = this.currentGraph.edges.find(item => item.id === this.selectedEdgeId);
+    const node = this.currentGraph.nodes.find(item => item.id === (edge?.from ?? this.selectedNodeId));
+    if (!node) return undefined;
+    const previous = state.trace.filter(item => item.nodeId === node.id);
+    const arrivals = edge ? state.trace.filter(item => item.edgeId === edge.id) : [];
+    const result = edge ? previous.filter(item => item.finishedAt
+      && arrivals.some(arrival => Date.parse(arrival.startedAt) >= Date.parse(item.finishedAt!))).at(-1)
+      : previous.at(-1);
+    const elapsed = result?.finishedAt ? Date.parse(result.finishedAt) - Date.parse(result.startedAt) : NaN;
+    const condition = edge?.conditionExpr ?? (node.kind === WorkflowNodeKind.Condition ? node.condition : undefined);
+    return {
+      label: edge?.label || (edge ? getEdgeTriggerMeta(edge.on).label : node.label),
+      trigger: edge ? getEdgeTriggerMeta(edge.on).label : undefined,
+      count: edge ? (state.edgeTraversals[edge.id] ?? 0) : undefined,
+      limit: edge?.maxTraversals,
+      condition: condition ? describeCondition(condition) : undefined,
+      actual: result?.conditionValue,
+      summary: result?.summary, verdict: result?.verdict, tokens: result?.tokens,
+      elapsedSeconds: Number.isFinite(elapsed) && elapsed >= 0 ? Math.round(elapsed / 1000) : undefined,
+    };
   }
 
   public get graphHistory(): WorkflowGraphSnapshot[] {

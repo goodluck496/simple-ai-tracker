@@ -265,6 +265,7 @@ export interface WorkflowTraceEntry {
   verdict?: AgentVerdict;
   tokens?: number;
   summary?: string;
+  conditionValue?: string;
 }
 
 export interface WorkflowParallelBranchState {

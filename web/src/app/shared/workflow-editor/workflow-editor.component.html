@@ -40,8 +40,8 @@
         <div class="toolbar-group">
           <p-select [options]="presetOptions" optionLabel="label" optionValue="value"
             [(ngModel)]="presetChoice" (ngModelChange)="presetError = ''" placeholder="Выбрать пресет графа" appendTo="body" />
-          <button pButton type="button" size="small" severity="secondary" label="Применить"
-            [disabled]="!presetChoice" (click)="applyPreset()"></button>
+          <button pButton type="button" size="small" severity="secondary" label="Предпросмотр"
+            [disabled]="!presetChoice" (click)="previewPreset()"></button>
         </div>
       }
 
@@ -132,19 +132,36 @@
       (nodeDrillDown)="drillStack.length < maxDrillDepth && openSubGraph($event)"
       (contextMenuRequest)="onCanvasContextMenu($event)" />
 
-    <sat-workflow-inspector
-      [graph]="currentGraph"
-      [settings]="settings"
-      [editable]="editable"
-      [allowDrillDown]="drillStack.length < maxDrillDepth"
-      [selectedNodeId]="selectedNodeId"
-      [selectedEdgeId]="selectedEdgeId"
-      (graphChange)="onGraphChange($event)"
-      (deleteNode)="deleteNode($event)"
-      (deleteEdge)="deleteEdge($event)"
-      (setEntry)="setEntry($event)"
-      (openSubGraph)="openSubGraph($event)"
-      (createEdge)="createEdgeFromInspector($event)" />
+    <div>
+      <sat-workflow-inspector
+        [graph]="currentGraph"
+        [settings]="settings"
+        [editable]="editable"
+        [allowDrillDown]="drillStack.length < maxDrillDepth"
+        [selectedNodeId]="selectedNodeId"
+        [selectedEdgeId]="selectedEdgeId"
+        (graphChange)="onGraphChange($event)"
+        (deleteNode)="deleteNode($event)"
+        (deleteEdge)="deleteEdge($event)"
+        (setEntry)="setEntry($event)"
+        (openSubGraph)="openSubGraph($event)"
+        (createEdge)="createEdgeFromInspector($event)" />
+      @if (routeDetail; as detail) {
+        <section class="route-detail">
+          <h3>{{ detail.label }}</h3>
+          @if (detail.trigger) {
+            <p>Переход · {{ detail.trigger }} · проходов {{ detail.count }}@if (detail.limit !== undefined) { {{ '/' + detail.limit }} }</p>
+          }
+          @if (detail.condition) {
+            <p>Условие · {{ detail.condition }}@if (detail.actual !== undefined) { · значение {{ detail.actual }}}</p>
+          }
+          @if (detail.summary) { <p>{{ detail.summary }}</p> }
+          @if (detail.verdict) { <p>Вердикт · {{ detail.verdict }}</p> }
+          @if (detail.elapsedSeconds !== undefined) { <p>Время · {{ detail.elapsedSeconds }} с</p> }
+          @if (detail.tokens !== undefined) { <p>Токены · {{ detail.tokens }}</p> }
+        </section>
+      }
+    </div>
   </div>
 </div>
 
@@ -227,5 +244,24 @@
   [style]="{ width: 'min(640px, 94vw)' }" appendTo="body">
   @if (showScenario) {
     <sat-workflow-scenario [graph]="currentGraph" />
+  }
+</p-dialog>
+
+<p-dialog [(visible)]="showPresetPreview" [modal]="true" appendTo="body"
+  header="Предпросмотр пресета" [style]="{ width: 'min(600px, 94vw)' }">
+  @if (presetPreview; as preview) {
+    <h3>{{ preview.graph.name }}</h3>
+    <p>{{ preview.description }}</p>
+    <ul>
+      @for (node of preview.graph.nodes; track node.id) {
+        @if (node.kind === 'agent') {
+          <li>{{ node.label }} · {{ profileLabel(node.profileId) }}</li>
+        }
+      }
+    </ul>
+    @if (preview.omittedProfiles.length) {
+      <p>Уйдут из маршрута · {{ preview.omittedProfiles.join(', ') }}</p>
+    }
+    <button pButton type="button" label="Применить к черновику" (click)="applyPreset()"></button>
   }
 </p-dialog>

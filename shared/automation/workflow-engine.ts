@@ -523,6 +523,7 @@ export class WorkflowEngine {
 
       if (target.kind === WorkflowNodeKind.Condition) {
         const matched = this.evaluateCondition(target.condition, conditionContext ?? {});
+        const value = this.fieldValue(target.condition.field, conditionContext ?? {});
         const condEdges = graph.edges.filter(e => e.from === target.id);
         const branch = condEdges.find(e => e.on === (matched ? WorkflowEdgeTrigger.True : WorkflowEdgeTrigger.False))
           ?? condEdges.find(e => e.on === WorkflowEdgeTrigger.Default);
@@ -533,6 +534,7 @@ export class WorkflowEngine {
           startedAt: now,
           finishedAt: now,
           summary: `${target.label}: ${matched ? 'Да' : 'Нет'}`,
+          conditionValue: value === undefined ? 'не задано' : JSON.stringify(value).slice(0, 240),
         });
         if (!branch) {
           return {
