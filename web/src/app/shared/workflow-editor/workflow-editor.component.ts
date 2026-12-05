@@ -32,6 +32,7 @@ import { AgentPlaybooks } from '../../../../../shared/automation/agent-playbooks
 import { WORKFLOW_PRESETS } from '../../../../../shared/automation/workflow-migration';
 import { WorkflowGraphValidator, type WorkflowValidationIssue } from '../../../../../shared/automation/workflow-validator';
 import { FoblexWorkflowCanvasComponent } from './foblex-workflow-canvas.component';
+import { WorkflowScenarioComponent } from './workflow-scenario.component';
 import { WorkflowInspectorComponent } from './workflow-inspector.component';
 import {
   BLOCK_USAGE_GUIDE_LIST,
@@ -60,7 +61,7 @@ import type {
 @Component({
   selector: 'sat-workflow-editor',
   standalone: true,
-  imports: [DatePipe, FormsModule, ButtonModule, ContextMenuModule, DialogModule, SelectModule, TextareaModule, FoblexWorkflowCanvasComponent, WorkflowInspectorComponent],
+  imports: [DatePipe, FormsModule, ButtonModule, ContextMenuModule, DialogModule, SelectModule, TextareaModule, FoblexWorkflowCanvasComponent, WorkflowInspectorComponent, WorkflowScenarioComponent],
   templateUrl: './workflow-editor.component.html',
   styleUrl: './workflow-editor.component.scss',
 })
@@ -87,6 +88,7 @@ export class WorkflowEditorComponent implements OnInit, OnChanges, OnDestroy {
   public isDirty = false;
   public showBlockGuide = false;
   public showHistoryDialog = false;
+  public showScenario = false;
   public importJsonText = '';
   public importJsonError = '';
   public readonly blockUsageGuides = BLOCK_USAGE_GUIDE_LIST;

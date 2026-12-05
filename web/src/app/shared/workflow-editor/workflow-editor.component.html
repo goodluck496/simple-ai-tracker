@@ -75,6 +75,10 @@
       }
 
       <div class="toolbar-group toolbar-right">
+        @if (editable && !drillStack.length) {
+          <button pButton type="button" size="small" severity="secondary" [outlined]="true"
+            label="Сценарий" [disabled]="visibleBannerIssues.length > 0" (click)="showScenario = true"></button>
+        }
         <button pButton type="button" size="small" severity="secondary" [outlined]="true"
           icon="pi pi-history" [label]="graphHistory.length ? 'История (' + graphHistory.length + ')' : 'История'"
           (click)="showHistoryDialog = true"></button>
@@ -213,4 +217,11 @@
       </section>
     }
   </div>
+</p-dialog>
+
+<p-dialog [(visible)]="showScenario" [modal]="true" header="Сценарий пайплайна"
+  [style]="{ width: 'min(640px, 94vw)' }" appendTo="body">
+  @if (showScenario) {
+    <sat-workflow-scenario [graph]="currentGraph" />
+  }
 </p-dialog>
