@@ -54,6 +54,7 @@
           <div fConnectionContent [position]="edge.badgePosition" class="pipe-badge-wrap"
             [class.editable]="editable" [class.dragging]="draggingBadgeEdgeId === edge.id"
             [title]="editable ? edge.tooltip + ' (потяните плашку вдоль трубы, чтобы сдвинуть)' : edge.tooltip"
+            (mousedown)="editable && $event.stopPropagation()"
             (pointerdown)="onBadgePointerDown(edge, $event)"
             (click)="selectEdge(edge.id, $event)" (contextmenu)="onEdgeContextMenu(edge.id, $event)">
             <span class="pipe-badge" [attr.data-tone]="edge.triggerTone" [class.active]="edge.isActive" [class.retry]="edge.isRetry" [class.error]="edge.hasError">

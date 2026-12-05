@@ -1,4 +1,4 @@
-import { AfterViewInit, Component, ElementRef, EventEmitter, Input, OnChanges, OnDestroy, Output, SimpleChanges, ViewChild } from '@angular/core';
+import { AfterViewInit, ChangeDetectorRef, Component, ElementRef, EventEmitter, Input, OnChanges, OnDestroy, Output, SimpleChanges, ViewChild, inject } from '@angular/core';
 import {
   FCanvasComponent,
   FFlowComponent,
@@ -37,6 +37,8 @@ import { WorkflowEdgeTrigger } from '../../../../../shared/automation/workflow-g
   styleUrl: './foblex-workflow-canvas.component.scss',
 })
 export class FoblexWorkflowCanvasComponent implements AfterViewInit, OnChanges, OnDestroy {
+  private readonly cdr = inject(ChangeDetectorRef);
+
   @ViewChild('stageEl') public stageEl?: ElementRef<HTMLDivElement>;
   @ViewChild(FFlowComponent) public flow?: FFlowComponent;
   @ViewChild(FCanvasComponent) public canvas?: FCanvasComponent;
@@ -197,6 +199,7 @@ export class FoblexWorkflowCanvasComponent implements AfterViewInit, OnChanges, 
     if (!pathEl) return;
 
     event.stopPropagation();
+    event.preventDefault();
     const startX = event.clientX;
     const startY = event.clientY;
     let dragged = false;
@@ -252,7 +255,7 @@ export class FoblexWorkflowCanvasComponent implements AfterViewInit, OnChanges, 
       if (nextPos !== null && nextPos !== latestPos) {
         latestPos = nextPos;
         edge.badgePosition = nextPos;
-        this.flow?.redraw();
+        this.cdr.detectChanges();
       }
     };
 
@@ -270,6 +273,7 @@ export class FoblexWorkflowCanvasComponent implements AfterViewInit, OnChanges, 
         this.suppressBadgeClick = true;
         this.edgeBadgeMoved.emit({ edgeId: edge.id, position: latestPos });
       }
+      this.cdr.detectChanges();
     };
 
     this.cleanupBadgeDrag?.();
