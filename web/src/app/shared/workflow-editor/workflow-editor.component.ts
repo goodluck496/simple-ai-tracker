@@ -906,7 +906,7 @@ export class WorkflowEditorComponent implements OnInit, OnChanges, OnDestroy {
       };
     });
 
-    this.canvasEdges = this.currentGraph.edges.map(edge => {
+    this.canvasEdges = this.currentGraph.edges.map((edge, idx, allEdges) => {
       const meta = getEdgeTriggerMeta(edge.on);
       const fromNode = this.currentGraph.nodes.find(n => n.id === edge.from);
       const outputPortId = fromNode?.kind === WorkflowNodeKind.Condition
@@ -922,6 +922,17 @@ export class WorkflowEditorComponent implements OnInit, OnChanges, OnDestroy {
       const displayLabel = !rawLabel || rawLabel === edge.on || (rawLabel === 'Далее' && edge.on !== WorkflowEdgeTrigger.Pass)
         ? meta.defaultPipeLabel
         : rawLabel;
+
+      // Offset badge away from t = 0.5 (where @foblex/flow places the center bend handle)
+      // and stagger opposing/parallel edges so labels never collide.
+      const pairKey = [edge.from, edge.to].sort().join('::');
+      const siblings = allEdges.filter(e => [e.from, e.to].sort().join('::') === pairKey);
+      const siblingIndex = siblings.findIndex(e => e.id === edge.id);
+      const slots = [0.32, 0.72, 0.22, 0.80];
+      let badgePosition = isRetry ? 0.68 : 0.34;
+      if (siblings.length > 1) {
+        badgePosition = slots[siblingIndex % slots.length];
+      }
 
       return {
         id: edge.id,
@@ -941,6 +952,7 @@ export class WorkflowEditorComponent implements OnInit, OnChanges, OnDestroy {
         traversals,
         maxTraversals: edge.maxTraversals,
         impulsePercent: isActive ? (state?.nodeProgressPercent ?? 0) : 0,
+        badgePosition,
         waypoints: edge.waypoints ? edge.waypoints.map(p => ({ x: p.x, y: p.y })) : [],
         edge,
       };

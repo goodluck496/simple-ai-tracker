@@ -58,6 +58,8 @@ export interface CanvasEdgeView {
   maxTraversals?: number;
   /** 0..100 fill level along the active pipe when nerve impulse is flowing. */
   impulsePercent: number;
+  /** Position along the pipe (0..1) for the label badge, offset from 0.5 so the center bend handle stays unobstructed. */
+  badgePosition: number;
   waypoints: CanvasPoint[];
   edge: WorkflowEdge;
 }

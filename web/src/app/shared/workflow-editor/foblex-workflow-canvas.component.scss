@@ -152,17 +152,22 @@ f-flow {
 }
 
 /* Draggable Connection Waypoints (bend handles) */
+::ng-deep f-connection-waypoints {
+  z-index: 30;
+}
+
 ::ng-deep f-connection-waypoints circle.f-candidate {
   fill: #ffffff;
   stroke: #7c3aed;
-  stroke-width: 2.5px;
+  stroke-width: 3px;
   stroke-dasharray: 4 3;
   cursor: grab;
-  opacity: 0.92;
+  opacity: 0.98;
+  filter: drop-shadow(0 0 6px rgba(124, 58, 237, 0.55));
   transition: fill 0.15s ease, opacity 0.15s ease;
 
   &:hover {
-    fill: #ede9fe;
+    fill: #ddd6fe;
     opacity: 1;
   }
 }
