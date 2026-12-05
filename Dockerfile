@@ -1,19 +1,34 @@
-# -------- build stage --------
-FROM node:22-alpine AS build
+# syntax=docker/dockerfile:1
+
+# -------- dependencies stage --------
+FROM node:22-alpine AS deps
 
 WORKDIR /app
 
-# 1. Copy package files first (layer caching)
-COPY package.json package-lock.json* ./
+COPY package.json package-lock.json ./
 
-# 2. Install all deps (including dev for Angular build)
-RUN npm install
+RUN --mount=type=cache,id=sat-npm-cache,target=/root/.npm,sharing=locked \
+    npm ci
 
-# 3. Copy source
-COPY . .
+# -------- frontend build stage --------
+FROM deps AS build-web
 
-# 4. Build server bundles (esbuild) and Angular web client
-RUN npm run build
+COPY angular.json ./
+COPY shared ./shared
+COPY web ./web
+
+RUN --mount=type=cache,id=sat-angular-cache,target=/app/.angular/cache,sharing=locked \
+    NODE_OPTIONS=--max-old-space-size=4096 npm run build:web
+
+# -------- server build stage --------
+FROM deps AS build-server
+
+COPY tsconfig.json tsconfig.server.json AGENT_INSTRUCTIONS.md ./
+COPY scripts/build-server.mjs ./scripts/build-server.mjs
+COPY shared ./shared
+COPY server ./server
+
+RUN npm run build:server
 
 # -------- runtime stage --------
 FROM node:22-alpine AS runtime
@@ -24,12 +39,14 @@ WORKDIR /app
 VOLUME ["/app/data"]
 
 # Copy package + production deps only
-COPY package.json package-lock.json* ./
-RUN npm install --omit=dev
+COPY package.json package-lock.json ./
+RUN --mount=type=cache,id=sat-npm-cache,target=/root/.npm,sharing=locked \
+    npm ci --omit=dev
 
-# Copy built artifacts from the build stage
-COPY --from=build /app/dist ./dist
-COPY --from=build /app/AGENT_INSTRUCTIONS.md ./AGENT_INSTRUCTIONS.md
+# Copy built artifacts from the independent build stages
+COPY --from=build-web /app/dist/web ./dist/web
+COPY --from=build-server /app/dist/server ./dist/server
+COPY --from=build-server /app/AGENT_INSTRUCTIONS.md ./AGENT_INSTRUCTIONS.md
 
 # Expose HTTP API + UI port
 EXPOSE 4317

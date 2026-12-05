@@ -1,5 +1,12 @@
 {
   "version": 1,
+  "cli": {
+    "cache": {
+      "enabled": true,
+      "path": ".angular/cache",
+      "environment": "all"
+    }
+  },
   "projects": {
     "simple-ai-tracker-web": {
       "projectType": "application",
