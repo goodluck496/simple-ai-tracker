@@ -1,4 +1,5 @@
 import { AgentRole, AUTOMATION_LIMITS, EVIDENCE_AGENT_ROLES, WRITABLE_AGENT_ROLES, type AutomationSettings, type PipelineRoute } from './contracts.js';
+import { WorkflowNodeKind } from './workflow-graph.js';
 import type { FeatureExecution } from './decomposition.js';
 
 /** Execution is derived from selected stages, never from a named team preset. */
@@ -134,7 +135,12 @@ export class PipelinePolicy {
     })).filter(route => route.passTo !== undefined || route.retry);
   }
   public static roles(settings: AutomationSettings): AgentRole[] { return settings.pipeline.flatMap(id => { const agent = settings.agents.find(agent => agent.id === id); return agent ? [agent.role] : []; }); }
-  public static writes(settings: AutomationSettings): boolean { return this.roles(settings).some(role => WRITABLE_AGENT_ROLES.includes(role)); }
+  public static writes(settings: AutomationSettings): boolean {
+    if (settings.workflowGraph) {
+      return settings.workflowGraph.nodes.some(node => node.kind === WorkflowNodeKind.Agent && node.accessMode === 'write');
+    }
+    return this.roles(settings).some(role => WRITABLE_AGENT_ROLES.includes(role));
+  }
   public static revisionStage(settings: AutomationSettings, stage: number, retryWriterCheck: boolean, feature?: FeatureExecution): number {
     if (retryWriterCheck) return stage;
     return feature?.children.find(child => child.developerStage === stage || child.reviewerStage === stage)?.developerStage

@@ -306,6 +306,38 @@ export const WORKFLOW_PRESETS: readonly WorkflowPresetDescriptor[] = [
     },
   },
   {
+    id: 'regression-diagnosis',
+    name: 'Диагностика регрессии',
+    description: 'План воспроизведения, настроенные проверки и диагностический отчёт без правки кода.',
+    build: ({ agents, checks }) => {
+      const analyst = agents.find(agent => agent.role === AgentRole.Analyst);
+      const reviewer = agents.find(agent => agent.role === AgentRole.Reviewer);
+      if (!analyst || !reviewer) throw new Error('Для диагностики добавьте в команду Аналитика и Ревьюера.');
+      if (!checks.length) throw new Error('Настройте хотя бы одну команду для воспроизведения регрессии.');
+      return {
+        version: 1, id: 'preset-regression-diagnosis', name: 'Диагностика регрессии', entryNodeId: 'reproduction',
+        nodes: [
+          { ...agentNode('reproduction', analyst, AgentRole.Analyst, 'Воспроизведение', 70, BASE_Y),
+            description: 'Опиши шаги воспроизведения, ожидаемое и наблюдаемое поведение. Укажи, что подтверждают настроенные проверки.' },
+          { id: 'diagnostic-check', kind: WorkflowNodeKind.Check, label: 'Проверки воспроизведения', position: gridPos(1) },
+          { ...agentNode('diagnosis-failed', reviewer, AgentRole.Reviewer, 'Диагноз по отказу', 750, BASE_Y),
+            description: 'Составь отчёт: шаги воспроизведения, первая упавшая проверка, предполагаемая причина и файлы для расследования. Отдели факты от гипотез. Верни pass, когда отчёт готов.' },
+          { ...agentNode('diagnosis-passed', reviewer, AgentRole.Reviewer, 'Отчёт о проверке', 750, BASE_Y + ROW_Y),
+            description: 'Составь отчёт о проверенных шагах и условиях. Если регрессия не воспроизвелась, укажи какие данные и файлы проверить дальше.' },
+          { id: 'diagnosis-review', kind: WorkflowNodeKind.Human, label: 'Приёмка отчёта',
+            humanKind: WorkflowHumanKind.Review, position: gridPos(4) },
+        ],
+        edges: [
+          { id: 'reproduction-check', from: 'reproduction', to: 'diagnostic-check', on: WorkflowEdgeTrigger.Pass },
+          { id: 'check-passed', from: 'diagnostic-check', to: 'diagnosis-passed', on: WorkflowEdgeTrigger.Pass },
+          { id: 'check-failed', from: 'diagnostic-check', to: 'diagnosis-failed', on: WorkflowEdgeTrigger.CheckFailed },
+          { id: 'accept-passed', from: 'diagnosis-passed', to: 'diagnosis-review', on: WorkflowEdgeTrigger.Pass },
+          { id: 'accept-failed', from: 'diagnosis-failed', to: 'diagnosis-review', on: WorkflowEdgeTrigger.Pass },
+        ],
+      };
+    },
+  },
+  {
     id: 'quick-fix',
     name: 'Быстрый фикс',
     description: 'Короткий маршрут для понятных задач и багов: Роутер → Разработчик → Проверки → Ручная приёмка.',

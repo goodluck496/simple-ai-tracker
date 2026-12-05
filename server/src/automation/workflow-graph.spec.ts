@@ -1,3 +1,4 @@
+import { PipelinePolicy } from '../../../shared/automation/pipeline-policy.js';
 import { WorkflowEngine } from '../../../shared/automation/workflow-engine.js';
 import assert from 'node:assert/strict';
 import test from 'node:test';
@@ -218,4 +219,24 @@ test('SAT-94: clarification preset handles a plan, questions, and bounded plan r
   const secondReview = WorkflowEngine.step(graph, revision.state, { now, trigger: WorkflowEdgeTrigger.Pass });
   assert.equal(WorkflowEngine.step(graph, secondReview.state, { now, trigger: WorkflowEdgeTrigger.ChangesRequested }).outcome, 'stop_exhausted');
   assert.throws(() => preset.build(fixtureSettings({ agents: [] })), /Аналитика и Ревьюера/);
+});
+
+test('SAT-95: regression diagnosis selects a report based on the check result', () => {
+  const preset = WORKFLOW_PRESETS.find(item => item.id === 'regression-diagnosis')!;
+  assert.throws(() => preset.build(fixtureSettings({ checks: [] })), /команду/);
+  const graph = preset.build(fixtureSettings());
+  assert.equal(PipelinePolicy.writes(fixtureSettings({ workflowGraph: graph })), false);
+  const now = new Date().toISOString();
+  const startup = WorkflowEngine.start(graph, now);
+  assert.equal(startup.activeNodeId, 'reproduction');
+  const checked = WorkflowEngine.step(graph, startup, { now, trigger: WorkflowEdgeTrigger.Pass });
+  assert.equal(checked.nextNode?.id, 'diagnostic-check');
+  for (const [trigger, report] of [
+    [WorkflowEdgeTrigger.Pass, 'diagnosis-passed'],
+    [WorkflowEdgeTrigger.CheckFailed, 'diagnosis-failed'],
+  ] as const) {
+    const result = WorkflowEngine.step(graph, checked.state, { now, trigger });
+    assert.equal(result.nextNode?.id, report);
+    assert.equal(WorkflowEngine.step(graph, result.state, { now, trigger: WorkflowEdgeTrigger.Pass }).nextNode?.id, 'diagnosis-review');
+  }
 });

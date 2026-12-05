@@ -46,16 +46,19 @@ export async function executeWorkflowNode(
   const commands = node.commands?.length ? node.commands
     : node.checkIndices?.length ? node.checkIndices.map(index => run.settings.checks[index]).filter(command => command !== undefined)
       : run.settings.checks;
+  let commandLabel = node.label;
   try {
     await assertProjectCheckScripts(cwd, commands);
     const project = await readProjectPackageManager(cwd);
     for (const configured of commands) {
-      await executor.run({ ...projectCommand(configured, project), cwd, env, signal, compactProgress: true });
+      const command = projectCommand(configured, project);
+      commandLabel = `${command.command} ${command.args.join(' ')}`;
+      await executor.run({ ...command, cwd, env, signal, compactProgress: true });
     }
     return { nodeId: node.id, trigger: WorkflowEdgeTrigger.Pass, summary: `${node.label} · выполнено проверок ${commands.length}` };
   } catch (error) {
     signal.throwIfAborted();
     return { nodeId: node.id, trigger: WorkflowEdgeTrigger.CheckFailed,
-      summary: `${node.label} · ${error instanceof Error ? error.message : String(error)}` };
+      summary: `${commandLabel} · ${error instanceof Error ? error.message : String(error)}` };
   }
 }
