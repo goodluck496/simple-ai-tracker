@@ -26,7 +26,7 @@ import { AgentPlaybooks } from '../../../shared/automation/agent-playbooks.js';
 import { WORKFLOW_PRESETS } from '../../../shared/automation/workflow-migration.js';
 import { WorkflowNodeContext } from '../../../shared/automation/workflow-prompt.js';
 import { isWorkerAction, type ExecutableWorkflowNode, type WorkflowNodeReceipt, type WorkflowNodeRequest } from '../../../shared/automation/workflow-execution.js';
-import { WorkflowActionKind, WorkflowEdgeTrigger, WorkflowNodeKind, WorkflowNodeStatus } from '../../../shared/automation/workflow-graph.js';
+import { WorkflowActionKind, WorkflowEdgeTrigger, WorkflowHumanKind, WorkflowNodeKind, WorkflowNodeStatus } from '../../../shared/automation/workflow-graph.js';
 import { PreflightChecker, type PreflightReport } from './preflight.js';
 import { AutonomyGuard } from './autonomy-guard.js';
 import { BATCH_TASK_LIMIT } from '../../../shared/automation/batch.js';
@@ -644,7 +644,7 @@ export class AutomationService {
       workerId: run.workerId, branch: run.branch, checkout: run.checkout, integration: run.integration, integrationSourceSha: run.integrationSourceSha, restartedFromId: run.restartedFromId, openQuestions: task.openQuestionsCount,
       timeoutMinutes: run.settings.timeoutMinutes, tokenUsage: TokenMeter.summary(run.usageAttempts, run.usageIncomplete),
       queuePosition: run.status === RunStatus.Queued ? queued.findIndex((r) => r.id === run.id) + 1 : undefined,
-      canResume: resumable && !actionReason, canRestart: RESUMABLE_RUN_STATUSES.includes(run.status) && !actionReason, actionReason };
+      canResume: resumable && !actionReason && !this.isAwaitingPlanApproval(run), canRestart: RESUMABLE_RUN_STATUSES.includes(run.status) && !actionReason, actionReason };
   }
   public claim(workerId: string): AgentRun | null {
     if (!workerId.trim()) throw new TrackerError('VALIDATION_FAILED', 'Worker ID is required.');
@@ -872,7 +872,13 @@ export class AutomationService {
       const child = Decomposition.child(run);
       const taskId = child?.taskId ?? run.taskId;
       const roles = PipelinePolicy.roles(run.settings);
-      const submitsProposal = profile.role === AgentRole.Analyst && roles[run.stage + 1] === AgentRole.PlanReviewer;
+      const explicitGraph = run.settings.workflowGraph;
+      const passEdge = explicitGraph?.edges.find(edge => edge.from === run.workflowState?.activeNodeId
+        && edge.on === WorkflowEdgeTrigger.Pass && !edge.conditionExpr);
+      const successor = passEdge && explicitGraph?.nodes.find(node => node.id === passEdge.to);
+      const submitsProposal = profile.role === AgentRole.Analyst && (explicitGraph
+        ? successor?.kind === WorkflowNodeKind.Agent && successor.role === AgentRole.PlanReviewer
+        : roles[run.stage + 1] === AgentRole.PlanReviewer);
       const reviewingPlan = profile.role === AgentRole.PlanReviewer;
       const proposal = reviewingPlan ? run.planProposal : undefined;
       if (reviewingPlan && !proposal) throw new TrackerError('CONFLICT', 'No analyst proposal is available for plan review.');
@@ -1405,6 +1411,7 @@ export class AutomationService {
     if (run.cleanup) throw new TrackerError('CONFLICT', 'Рабочая копия очищается или уже очищена. Создайте новый запуск.');
     const acceptedMerge = run.status === RunStatus.Review && !!run.acceptedSha && run.acceptedSha === run.commitSha
       && run.stage >= run.settings.pipeline.length && run.settings.mergePolicy === MergePolicy.Local;
+    if (this.isAwaitingPlanApproval(run)) throw new TrackerError('CONFLICT', 'Согласуйте план через ручную приёмку.');
     if (!RESUMABLE_RUN_STATUSES.includes(run.status) && !acceptedMerge) throw new TrackerError('CONFLICT', 'Run cannot be resumed.');
     if (this.projects.hasPreviewPatch(run.id)) throw new TrackerError('CONFLICT', 'Сначала откатите патч проверки.');
     const mergeOnly = run.stage >= run.settings.pipeline.length && run.settings.mergePolicy === MergePolicy.Local;
@@ -1518,6 +1525,13 @@ export class AutomationService {
     });
   }
 
+  private isAwaitingPlanApproval(run: AgentRun): boolean {
+    const graph = run.settings.workflowGraph;
+    const node = graph?.nodes.find(item => item.id === run.workflowState?.activeNodeId);
+    return run.status === RunStatus.Waiting && node?.kind === WorkflowNodeKind.Human
+      && node.humanKind === WorkflowHumanKind.PlanApproval && !graph?.edges.some(edge => edge.from === node.id);
+  }
+
   public acceptManually(id: string): AgentRun {
     return this.runs.db.transaction(() => {
       const run = this.requireRun(id);
@@ -1528,7 +1542,12 @@ export class AutomationService {
         || this.runs.list(run.taskId).some(other => other.id !== run.id && ACTIVE_RUN_STATUSES.includes(other.status))) {
         throw new TrackerError('CONFLICT', 'Для ручной приёмки нужен остановленный запуск с сохранённым результатом и отвеченными вопросами.');
       }
-      if (task.status !== TaskStatus.Review) {
+      const planApproval = this.isAwaitingPlanApproval(run);
+      if (planApproval && !task.plan) throw new TrackerError('CONFLICT', 'В карточке нет плана для согласования.');
+      if (planApproval && task.status !== TaskStatus.Ready) {
+        this.tasks.setStatus({ id: task.id, status: TaskStatus.Ready, actor: 'user' });
+      }
+      if (!planApproval && task.status !== TaskStatus.Review) {
         if (task.status !== TaskStatus.InProgress && task.status !== TaskStatus.Testing) {
           this.tasks.setStatus({ id: task.id, status: TaskStatus.InProgress, actor: 'user' });
         }
@@ -1538,9 +1557,18 @@ export class AutomationService {
         this.tasks.setStatus({ id: task.id, status: TaskStatus.Review, actor: 'user' });
       }
       const now = this.clock.now();
-      const summary = 'Результат проверен и принят пользователем вручную. Замечания и непройденные этапы агентов сохранены в журнале.';
+      const summary = planApproval
+        ? 'План согласован пользователем. Карточка готова к запуску реализации.'
+        : 'Результат проверен и принят пользователем вручную. Замечания и непройденные этапы агентов сохранены в журнале.';
       const updated: AgentRun = { ...run, status: RunStatus.Review, manualAcceptance: { at: now, sha: run.commitSha, stage: run.stage },
         summary, acceptedSha: undefined, updatedAt: now, finishedAt: now, workerId: null, leaseToken: null, leaseUntil: null, proposedFix: null, retryCurrentStage: undefined };
+      if (planApproval && run.workflowState) {
+        const { activeNodeId, trace } = run.workflowState;
+        updated.workflowState = { ...run.workflowState, activeNodeId: null, activeEdgeId: null,
+          nodeProgressPercent: 100, nodeStatus: WorkflowNodeStatus.Passed,
+          trace: trace.map((entry, index) => index === trace.length - 1 && entry.nodeId === activeNodeId
+            ? { ...entry, status: WorkflowNodeStatus.Passed, finishedAt: now, summary } : entry) };
+      }
       this.tasks.addComment({ id: task.id, text: `${summary} Коммит: ${run.commitSha}. Запуск: ${run.id}.`, actor: 'user' });
       this.runs.restore(id);
       this.runs.save(updated);

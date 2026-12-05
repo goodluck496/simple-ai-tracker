@@ -11,6 +11,7 @@ import {
   WorkflowActionKind,
   WorkflowConditionField,
   WorkflowConditionOp,
+  WorkflowContextInput,
   WorkflowEdgeTrigger,
   WorkflowExhaustedAction,
   WorkflowHumanKind,
@@ -896,6 +897,106 @@ export const WORKFLOW_PRESETS: readonly WorkflowPresetDescriptor[] = [
         id: 'preset-smart-ui-split',
         name: 'Умный граф (IF: UI / Бэкенд)',
         entryNodeId,
+        nodes,
+        edges,
+        policies: { requireCheckAfterWrite: true, requireCycleLimits: true },
+      };
+    },
+  },
+  {
+    id: 'migration-api-plan',
+    name: 'План миграции или изменения API',
+    description: 'Read-only маршрут без правки кода: Аналитик готовит план миграции/изменения API (совместимость, зависимости, выкладка, откат, критерии) → Ревьюер проверяет совместимость с ограниченным возвратом → Ручное согласование плана.',
+    build(settings) {
+      const analyst = settings.agents.find(agent => agent.role === AgentRole.Analyst);
+      const reviewer = settings.agents.find(agent => agent.role === AgentRole.PlanReviewer)
+        ?? settings.agents.find(agent => agent.role === AgentRole.Reviewer);
+      const missingRoles: string[] = [];
+      if (!analyst) missingRoles.push('Аналитик (analyst)');
+      if (!reviewer) missingRoles.push('Ревьюер плана или Ревьюер (plan-reviewer / reviewer)');
+      if (missingRoles.length > 0) {
+        throw new Error(
+          `Для пресета «План миграции или изменения API» не хватает обязательных ролей в команде: ${missingRoles.join(', ')}. Добавьте недостающие профили агентов в настройках команды.`,
+        );
+      }
+
+      const analystProfile = analyst!;
+      const reviewerProfile = reviewer!;
+      const nodes: WorkflowNode[] = [
+        {
+          id: 'node-migration-analyst',
+          kind: WorkflowNodeKind.Agent,
+          label: analystProfile.name?.trim() || 'Аналитик',
+          description: 'Подготовь подробный read-only план миграции или изменения API: затронутые компоненты и потребители, обратная совместимость и контракты, зависимости, пошаговый план выкладки, план отката и наблюдаемые критерии проверки.',
+          profileId: analystProfile.id,
+          role: analystProfile.role,
+          accessMode: 'read-only',
+          contextInputs: [
+            WorkflowContextInput.Description,
+            WorkflowContextInput.Questions,
+            WorkflowContextInput.Relations,
+            WorkflowContextInput.Attachments,
+            WorkflowContextInput.Comments,
+          ],
+          position: { x: 80, y: BASE_Y },
+        },
+        {
+          id: 'node-migration-reviewer',
+          kind: WorkflowNodeKind.Agent,
+          label: reviewerProfile.name?.trim() || (reviewerProfile.role === AgentRole.PlanReviewer ? 'Ревьюер плана' : 'Ревьюер'),
+          description: 'Проверь план миграции или изменения API: обратную совместимость контрактов, неучтённые зависимости и потребителей, безопасность шагов выкладки, реализуемость отката и полноту критериев проверки. При замечаниях верни changes_requested с конкретными правками для аналитика.',
+          profileId: reviewerProfile.id,
+          role: reviewerProfile.role,
+          accessMode: 'read-only',
+          contextInputs: [
+            WorkflowContextInput.Description,
+            WorkflowContextInput.Plan,
+            WorkflowContextInput.Questions,
+            WorkflowContextInput.Relations,
+          ],
+          position: { x: 80 + STEP_X, y: BASE_Y },
+        },
+        {
+          id: 'node-migration-approval',
+          kind: WorkflowNodeKind.Human,
+          label: 'Согласование плана',
+          description: 'Ручное согласование плана миграции или изменения API и стратегии отката перед реализацией.',
+          humanKind: WorkflowHumanKind.PlanApproval,
+          position: { x: 80 + STEP_X * 2, y: BASE_Y },
+        },
+      ];
+
+      const edges: WorkflowEdge[] = [
+        {
+          id: 'e-mig-analyst-reviewer',
+          from: 'node-migration-analyst',
+          to: 'node-migration-reviewer',
+          on: WorkflowEdgeTrigger.Pass,
+          label: 'На ревью совместимости',
+        },
+        {
+          id: 'e-mig-reviewer-retry',
+          from: 'node-migration-reviewer',
+          to: 'node-migration-analyst',
+          on: WorkflowEdgeTrigger.ChangesRequested,
+          label: 'Доработать план',
+          maxTraversals: Math.max(1, settings.maxRevisions),
+          onExhausted: WorkflowExhaustedAction.Stop,
+        },
+        {
+          id: 'e-mig-reviewer-approval',
+          from: 'node-migration-reviewer',
+          to: 'node-migration-approval',
+          on: WorkflowEdgeTrigger.Pass,
+          label: 'На согласование',
+        },
+      ];
+
+      return {
+        version: 1,
+        id: 'preset-migration-api-plan',
+        name: 'План миграции или изменения API',
+        entryNodeId: 'node-migration-analyst',
         nodes,
         edges,
         policies: { requireCheckAfterWrite: true, requireCycleLimits: true },

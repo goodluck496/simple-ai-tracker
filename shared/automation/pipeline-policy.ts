@@ -160,6 +160,7 @@ export class PipelinePolicy {
     return this.checkAt(settings, stage);
   }
   public static canDecompose(settings: AutomationSettings, allowWithoutTester = false): boolean {
+    if (settings.workflowGraph && !this.writes(settings)) return false;
     const roles = this.roles(settings).filter(role => role !== AgentRole.PlanReviewer).join(',');
     return !settings.pipelineRoutes?.length && (roles === 'analyst,developer,tester,reviewer' || (allowWithoutTester && roles === 'analyst,developer,reviewer'));
   }

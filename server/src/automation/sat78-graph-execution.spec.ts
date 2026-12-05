@@ -395,3 +395,59 @@ it('SAT-92: the queue finishes a multi-step branch before moving to the next bra
     app.close();
   }
 });
+
+for (const role of [AgentRole.Reviewer, AgentRole.PlanReviewer]) {
+  it(`SAT-96: manual approval after ${role} leaves the plan ready for implementation`, async () => {
+    const { WORKFLOW_PRESETS } = await import('../../../shared/automation/workflow-migration.js');
+    const { app, tasks, automation } = createHarness();
+    try {
+      const settings = baseSettings();
+      settings.pipeline = ['analyst', 'dev', 'tester', 'rev'];
+      if (role === AgentRole.PlanReviewer) {
+        settings.agents.push({ ...settings.agents.find(agent => agent.role === AgentRole.Reviewer)!, id: 'plan-reviewer', role });
+      }
+      settings.workflowGraph = WORKFLOW_PRESETS.find(preset => preset.id === 'migration-api-plan')!.build(settings);
+      const task = tasks.createTask({ title: 'Plan an API migration' });
+      const queued = automation.enqueue(task.id, settings, false);
+      assert.equal(queued.decompositionAllowed, false);
+      const run = automation.claim('plan-worker')!;
+      assert.ok(run.leaseToken);
+      const sha = '2'.repeat(40);
+      automation.checkout(run.id, run.leaseToken, {
+        repositoryRoot: '/fixture', worktreePath: '/fixture-worktree', baseSha: sha, dependencyMode: 'isolated',
+      });
+      automation.beginStage(run.id, run.leaseToken);
+      const plan = '# Migration plan\nCompatibility, rollout and rollback.';
+      const review = automation.completeStage(run.id, run.leaseToken, {
+        verdict: AgentVerdict.Pass, summary: 'Migration plan', plan,
+      }, 'sat/migration', sha);
+      const reviewer = settings.workflowGraph.nodes.find(node => node.id === review.workflowState?.activeNodeId);
+      assert.equal(reviewer?.kind === WorkflowNodeKind.Agent ? reviewer.role : null, role);
+      assert.equal(tasks.getTaskCard(task.id).plan?.content, role === AgentRole.PlanReviewer ? undefined : plan);
+      automation.beginStage(run.id, run.leaseToken);
+      const retry = automation.completeStage(run.id, run.leaseToken, {
+        verdict: AgentVerdict.ChangesRequested, summary: 'Add detailed rollback steps',
+      }, 'sat/migration', sha);
+      assert.equal(retry.workflowState?.activeNodeId, settings.workflowGraph.entryNodeId);
+      automation.beginStage(run.id, run.leaseToken);
+      const revisedPlan = plan + '\nRollback steps.';
+      automation.completeStage(run.id, run.leaseToken, {
+        verdict: AgentVerdict.Pass, summary: 'Revised plan', plan: revisedPlan,
+      }, 'sat/migration', sha);
+      automation.beginStage(run.id, run.leaseToken);
+      const waiting = automation.completeStage(run.id, run.leaseToken, {
+        verdict: AgentVerdict.Pass, summary: 'Plan checked',
+      }, 'sat/migration', sha);
+      assert.equal(waiting.status, RunStatus.Waiting);
+      assert.equal(automation.queue().items.find(item => item.id === run.id)?.canResume, false);
+      assert.throws(() => automation.resume(run.id), /Согласуйте план/);
+      const accepted = automation.acceptManually(run.id);
+      assert.equal(accepted.status, RunStatus.Review);
+      assert.equal(accepted.workflowState?.activeNodeId, null);
+      assert.equal(tasks.getTaskCard(task.id).status, 'ready');
+      assert.equal(tasks.getTaskCard(task.id).plan?.content, revisedPlan);
+    } finally {
+      app.close();
+    }
+  });
+}
