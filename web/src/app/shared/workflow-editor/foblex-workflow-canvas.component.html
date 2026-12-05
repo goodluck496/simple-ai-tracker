@@ -25,7 +25,7 @@
       <f-circle-pattern />
     </f-background>
 
-    <f-canvas fZoom (fCanvasChange)="onCanvasChange($event)">
+    <f-canvas fZoom [fDblClickTrigger]="disableDblClickZoom" (fCanvasChange)="onCanvasChange($event)">
       @if (editable) {
         <f-connection-for-create fType="bezier" fBehavior="fixed" />
       }

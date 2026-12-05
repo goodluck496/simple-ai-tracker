@@ -1,4 +1,4 @@
-import { Component, ElementRef, EventEmitter, Input, OnChanges, Output, SimpleChanges, ViewChild } from '@angular/core';
+import { AfterViewInit, Component, ElementRef, EventEmitter, Input, OnChanges, OnDestroy, Output, SimpleChanges, ViewChild } from '@angular/core';
 import {
   FCanvasComponent,
   FFlowComponent,
@@ -35,7 +35,7 @@ import { WorkflowEdgeTrigger } from '../../../../../shared/automation/workflow-g
   templateUrl: './foblex-workflow-canvas.component.html',
   styleUrl: './foblex-workflow-canvas.component.scss',
 })
-export class FoblexWorkflowCanvasComponent implements OnChanges {
+export class FoblexWorkflowCanvasComponent implements AfterViewInit, OnChanges, OnDestroy {
   @ViewChild('stageEl') public stageEl?: ElementRef<HTMLDivElement>;
   @ViewChild(FFlowComponent) public flow?: FFlowComponent;
   @ViewChild(FCanvasComponent) public canvas?: FCanvasComponent;
@@ -58,16 +58,45 @@ export class FoblexWorkflowCanvasComponent implements OnChanges {
 
   public hoveredNodeId: string | null = null;
   public currentScale = 1;
+  /** Prevent accidental double-click zoom when interacting with nodes or pipe waypoints. */
+  public readonly disableDblClickZoom = (): boolean => false;
   private currentPosition: CanvasPoint = { x: 0, y: 0 };
+  private resizeObserver?: ResizeObserver;
+  private redrawFrame?: number;
+
+  public ngAfterViewInit(): void {
+    const el = this.stageEl?.nativeElement;
+    if (el && typeof ResizeObserver !== 'undefined') {
+      this.resizeObserver = new ResizeObserver(() => this.scheduleRedraw());
+      this.resizeObserver.observe(el);
+    }
+  }
+
+  public ngOnDestroy(): void {
+    this.resizeObserver?.disconnect();
+    if (this.redrawFrame !== undefined) {
+      cancelAnimationFrame(this.redrawFrame);
+    }
+  }
 
   public ngOnChanges(changes: SimpleChanges): void {
-    if (changes['layoutRevision'] && !changes['layoutRevision'].firstChange) {
-      // Wait for Angular to apply updated fNodePosition bindings, then force @foblex/flow to recalculate all SVG pipes.
-      requestAnimationFrame(() => {
-        this.flow?.redraw();
-        requestAnimationFrame(() => this.flow?.redraw());
-      });
+    if ((changes['layoutRevision'] && !changes['layoutRevision'].firstChange)
+      || (changes['fullscreen'] && !changes['fullscreen'].firstChange)) {
+      this.scheduleRedraw();
     }
+  }
+
+  private scheduleRedraw(): void {
+    if (this.redrawFrame !== undefined) {
+      cancelAnimationFrame(this.redrawFrame);
+    }
+    this.redrawFrame = requestAnimationFrame(() => {
+      this.flow?.redraw();
+      this.redrawFrame = requestAnimationFrame(() => {
+        this.flow?.redraw();
+        this.redrawFrame = undefined;
+      });
+    });
   }
 
   public onLoaded(): void {
@@ -115,6 +144,7 @@ export class FoblexWorkflowCanvasComponent implements OnChanges {
     if (!this.editable) return;
     const rounded = points.map(p => ({ x: Math.round(p.x), y: Math.round(p.y) }));
     this.edgeWaypointsChanged.emit({ edgeId, waypoints: rounded });
+    this.scheduleRedraw();
   }
 
   public onCreateConnection(event: FCreateConnectionEvent): void {
