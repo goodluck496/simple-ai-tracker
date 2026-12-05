@@ -18,9 +18,17 @@
         <span class="btn-badge-error" title="Количество обнаруженных ошибок">{{ errorCount() }}</span>
       }
     </button>
-    <button pButton severity="secondary" type="button" size="small" icon="pi pi-copy" (click)="copy()">Копировать</button>
-    <button pButton severity="secondary" type="button" size="small" icon="pi pi-download" [disabled]="downloading()" (click)="download()">Скачать лог</button>
-    <button pButton severity="secondary" type="button" size="small" icon="pi pi-arrow-down" (click)="latest()">К последним</button>
+    <button pButton type="button" severity="secondary" size="small" icon="pi pi-ellipsis-h"
+      aria-label="Действия с журналом" title="Действия с журналом" (click)="logActions.toggle($event)"></button>
+    <p-popover #logActions appendTo="body">
+      <div class="log-actions" (click)="logActions.hide()">
+        <button pButton severity="secondary" type="button" size="small" icon="pi pi-copy" (click)="copy()">Копировать</button>
+        <button pButton severity="secondary" type="button" size="small" icon="pi pi-download" [disabled]="downloading()" (click)="download()">Скачать лог</button>
+      </div>
+    </p-popover>
+    @if (!follow()) {
+      <button pButton severity="secondary" type="button" size="small" icon="pi pi-arrow-down" (click)="latest()">К последним</button>
+    }
   </div>
   <p class="hint">Последние {{ limit }} строк из доступного окна событий. Полная сохранённая история — в скачиваемом журнале.
     @if (errorCount() > 0) {

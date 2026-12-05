@@ -1788,3 +1788,10 @@
   max-height: 45vh;
   overflow: auto;
 }
+
+.limit-exhausted {
+  color: var(--p-red-300);
+  border-inline-start: 3px solid var(--p-red-400);
+  background: color-mix(in srgb, var(--p-red-400) 12%, transparent);
+  padding: .35rem .5rem;
+}

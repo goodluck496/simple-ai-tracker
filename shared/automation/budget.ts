@@ -33,11 +33,28 @@ export class RunBudget {
     return { disabled: run.trustedExecution === true, usedMs, limitMs, remainingMs: Math.max(0, limitMs - usedMs) };
   }
   public static stopReason(run: AgentRun): string {
-    const summary = run.summary ?? '';
-    if (/execution time budget exhausted|active time limit|time budget exhausted/i.test(summary)) return 'Исчерпан общий лимит времени запуска. Уже потраченное время сохраняется при продолжении.';
-    if (/input token limit|input.*budget exhausted/i.test(summary)) return 'Исчерпан лимит суммарных входных токенов запуска.';
-    if (/agent call limit/i.test(summary)) return 'Исчерпан лимит вызовов агентов.';
-    return summary;
+    return this.translate(run.summary ?? '');
+  }
+  public static translate(text: string): string {
+    return text
+      .replace(/Run stopped: execution time budget exhausted\.?/gi, 'Истёк лимит времени выполнения.')
+      .replace(/Run budget exhausted: active time limit (\d+) min\.?/gi, 'Исчерпан общий лимит времени запуска ($1 мин).')
+      .replace(/Run stopped: stage time limit (\d+) min\.?/gi, 'Истёк лимит времени этапа ($1 мин).')
+      .replace(/Run (?:budget exhausted: input token limit |stopped: input token budget exhausted \()(\d+)(?: \(reported cache reads excluded\)|; reported cache reads excluded\))?\.?/gi, 'Исчерпан лимит входных токенов ($1).')
+      .replace(/Run budget exhausted: agent call limit (\d+)\.?/gi, 'Исчерпан лимит вызовов агентов ($1).');
+  }
+  public static repairField(run: AgentRun, now: number): RunBudgetField | undefined {
+    const reason = this.reason(run, now, run.stage < run.settings.pipeline.length);
+    let key: RunBudgetKey;
+    if (reason?.includes('active time limit')) key = 'maxRunMinutes';
+    else if (reason?.includes('input token limit')) key = 'maxInputTokens';
+    else if (reason?.includes('agent call limit')) key = 'maxAgentCalls';
+    else {
+      const stageLimit = /Run stopped: stage time limit (\d+) min/i.exec(run.summary ?? '');
+      if (run.trustedExecution || !stageLimit || run.settings.timeoutMinutes > Number(stageLimit[1])) return undefined;
+      key = 'timeoutMinutes';
+    }
+    return RUN_BUDGET_FIELDS.find(field => field.key === key);
   }
   public static explain(run: AgentRun) {
     const observed = (run.usageAttempts ?? []).filter(attempt => attempt.usage);

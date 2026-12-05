@@ -23,7 +23,7 @@ test('worker aborts on live usage or total active time, persists usage and prese
       await git(['init', '-b', 'main']); await git(['config', 'user.email', 'fixture@example.invalid']);
       await git(['config', 'user.name', 'Fixture']); await writeFile(path.join(repo, 'source.txt'), 'fixture');
       await git(['add', '.']); await git(['commit', '-m', 'fixture']);
-      app.automationService.configure({ ...DEFAULT_AUTOMATION_SETTINGS, repositoryPath: repo, baseBranch: 'main', maxInputTokens: 100,
+      app.automationService.configure({ ...DEFAULT_AUTOMATION_SETTINGS, repositoryPath: repo, baseBranch: 'main', maxRunMinutes: 20, maxInputTokens: 100,
         connections: [{ id: 'fixture', label: 'Fixture', kind: 'native', supportsImages: false }],
         agents: (['developer', 'tester', 'reviewer'] as const).map(role => ({ id: role, role, runner: 'codex', connectionId: 'fixture', model: 'fixture', instructions: '' })),
         pipeline: ['developer', 'tester', 'reviewer'], checks: [{ command: process.execPath, args: ['--version'] }] });

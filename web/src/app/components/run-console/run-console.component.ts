@@ -3,6 +3,7 @@ import { DatePipe } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { ButtonModule } from 'primeng/button';
 import { SelectModule } from 'primeng/select';
+import { PopoverModule } from 'primeng/popover';
 import { PanelModule } from 'primeng/panel';
 import { DialogModule } from 'primeng/dialog';
 import { InputTextModule } from 'primeng/inputtext';
@@ -10,12 +11,13 @@ import { TooltipModule } from 'primeng/tooltip';
 import { HttpClient } from '@angular/common/http';
 import { firstValueFrom } from 'rxjs';
 import type { RunEvent } from '../../../../../shared/automation/contracts';
+import { RunBudget } from '../../../../../shared/automation/budget';
 import { CONSOLE_LIMITS, RunConsoleDecoder } from '../../../../../shared/automation/console';
 
 @Component({
   selector: 'sat-run-console',
   standalone: true,
-  imports: [DatePipe, FormsModule, ButtonModule, SelectModule, PanelModule, DialogModule, InputTextModule, TooltipModule],
+  imports: [DatePipe, FormsModule, ButtonModule, SelectModule, PopoverModule, PanelModule, DialogModule, InputTextModule, TooltipModule],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './run-console.component.html',
   styleUrl: './run-console.component.scss'
@@ -25,7 +27,11 @@ export class RunConsoleComponent {
   private readonly ngZone = inject(NgZone);
   public readonly runId = input.required<string>();
   public readonly events = input<readonly RunEvent[]>([]);
-  public readonly view = computed(() => RunConsoleDecoder.render(this.events()));
+  public readonly view = computed(() => {
+    const decoded = RunConsoleDecoder.render(this.events());
+    return { ...decoded, lines: decoded.lines.map(line => line.level === 'error'
+      ? { ...line, text: RunBudget.translate(line.text) } : line) };
+  });
   public readonly level = signal('all');
   public readonly stage = signal('all');
   public readonly searchQuery = signal('');

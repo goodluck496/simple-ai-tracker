@@ -276,15 +276,6 @@
                 Остановить
               </button>
             }
-            @if (item.proposedFix) {
-              <button pButton severity="secondary" size="small" icon="pi pi-wrench" (click)="openRunPage(item.id, 'diagnosis')">
-                {{ item.proposedFix.action === 'retry_stage' ? 'Анализ сбоя' : item.proposedFix.action === 'accept_risk' ? 'Проверить файлы и принять риск' : 'Проверить изменения' }}
-              </button>
-            } @else if (item.status === runStatus.Failed || item.status === runStatus.Interrupted) {
-              <button pButton severity="secondary" size="small" icon="pi pi-sparkles" [disabled]="busy()" (click)="diagnose(item)">
-                Анализ сбоя
-              </button>
-            }
             @if (item.canResume) {
               <button pButton size="small" icon="pi pi-play" [disabled]="busy() || resumeBudgetBlocked(item)" (click)="action(item, runAction.Resume)">
                 Продолжить
@@ -300,6 +291,15 @@
 
             <p-popover #runActions appendTo="body">
               <div class="run-popover-actions" (click)="runActions.hide()">
+                @if (item.proposedFix) {
+                  <button pButton severity="secondary" size="small" icon="pi pi-wrench" (click)="openRunPage(item.id, 'diagnosis')">
+                    {{ item.proposedFix.action === 'retry_stage' ? 'Анализ сбоя' : item.proposedFix.action === 'accept_risk' ? 'Проверить файлы и принять риск' : 'Проверить изменения' }}
+                  </button>
+                } @else if (item.status === runStatus.Failed || item.status === runStatus.Interrupted) {
+                  <button pButton severity="secondary" size="small" icon="pi pi-sparkles" [disabled]="busy()" (click)="diagnose(item)">
+                    Анализ сбоя
+                  </button>
+                }
                 @if (canRetryCurrent(item)) {
                   <button pButton severity="secondary" size="small" icon="pi pi-replay"
                     [disabled]="busy() || !item.canResume || resumeBudgetBlocked(item) || detail()?.previewPatch?.active"
@@ -341,7 +341,7 @@
                   <span>{{ runBudget.stopReason(run) || health(item) }}</span>
                   @if (resumeBudgetBlocked(item)) { <span>Продолжение недоступно: бюджет исчерпан.</span> }
                   @if (item.canResume) {
-                    <button pButton severity="secondary" size="small" (click)="failureInfo.hide(); inspectRun(true); editBudget(run)">Изменить бюджет запуска</button>
+                    <button pButton severity="secondary" size="small" (click)="failureInfo.hide(); editBudget(run)">Изменить бюджет запуска</button>
                     @if (item.status === runStatus.Failed && run.stage < run.settings.pipeline.length && !resumeBudgetBlocked(item)) {
                       <button pButton severity="secondary" size="small" [disabled]="replacementLoading()" (click)="chooseReplacement(run)">Сменить модель</button>
                       @if (replacement(); as choice) {
@@ -390,6 +390,21 @@
         @if (item.status === runStatus.Running || item.status === runStatus.Integrating) {
           <div class="selected-activity-wrap">
             <sat-run-activity class="selected-activity" [item]="item" [now]="now()" [connected]="dataFresh()" [compact]="true" />
+          </div>
+        }
+
+        @if (repairField(); as field) {
+          @if (detail()?.run; as run) {
+            <section class="run-stop-reason" aria-label="Причина остановки">
+              <strong><i class="pi pi-exclamation-circle"></i> {{ field.key === 'maxRunMinutes' ? 'Исчерпан общий лимит времени запуска' : 'Достигнут лимит' }} · {{ field.label }}: {{ runBudget.value(run, field) }}</strong>
+              @if (!runBudget.calculated(run, field.key) && runBudget.value(run, field) < field.max) {
+                <button pButton size="small" (click)="editBudget(run)">Увеличить лимит</button>
+              } @else { <span>{{ runBudget.calculated(run, field.key) ? 'Определяется планом фичи' : 'Достигнут максимум' }}</span> }
+            </section>
+          }
+        } @else if (item.status === runStatus.Failed || item.status === runStatus.MergeBlocked || item.status === runStatus.Interrupted) {
+          <div class="run-stop-reason"><span>{{ connectionFailure()?.title || progress(item.summary || health(item)) }}</span>
+            <button pButton size="small" severity="secondary" (click)="runConsole.openDetailModal('error')">К ошибкам журнала</button>
           </div>
         }
 
@@ -457,13 +472,7 @@
           @if (item.tokenUsage; as usage) {
             <span class="console-tokens-badge">{{ tokenMeter.label(usage) }}</span>
           }
-          <button pButton [severity]="runConsole.errorCount() > 0 ? 'danger' : 'secondary'" size="small" [text]="true" icon="pi pi-window-maximize"
-            class="header-detail-btn" (click)="runConsole.openDetailModal()" title="Развернуть подробный просмотр операций и ошибок в отдельном окне">
-            Подробный просмотр
-            @if (runConsole.errorCount() > 0) {
-              <span class="header-error-pill">Ошибок: {{ runConsole.errorCount() }}</span>
-            }
-          </button>
+
         </div>
         <sat-run-console #runConsole class="embedded-console" [runId]="item.id" [events]="detail()?.run?.id === item.id ? (detail()?.events ?? []) : []" />
       </section>
@@ -679,7 +688,7 @@
             <p-tabpanel value="tokens">
               @if (detail()?.run?.id === item.id && detail()?.run; as run) {
                 @let time = runBudget.time(run, now());
-                <div class="run-budget-summary" role="status">
+                <div class="run-budget-summary" [class.limit-exhausted]="!time.disabled && time.remainingMs === 0" role="status">
                   @if (time.disabled) {
                     Доверенный запуск без лимитов. Работа агентов: {{ time.usedMs / 60000 | number:'1.1-1' }} мин. Можно остановить вручную.
                   } @else {
@@ -709,8 +718,8 @@
                         @if (budgetEditing()) {
                           <div class="budget-edit-form" aria-label="Изменение бюджета запуска">
                             @for (field of budgetFields; track field.key) {
-                              <label>{{ field.label }}
-                                <p-inputnumber [ariaLabel]="field.label" [(ngModel)]="budgetDraft[field.key]"
+                              <label [class.limit-exhausted]="repairField()?.key === field.key" [attr.for]="'budget-' + field.key">{{ field.label }}
+                                <p-inputnumber [inputId]="'budget-' + field.key" [ariaLabel]="field.label" [(ngModel)]="budgetDraft[field.key]"
                                   [min]="runBudget.value(run, field)" [max]="field.max" [disabled]="runBudget.calculated(run, field.key)"
                                   [useGrouping]="false" [fluid]="true" />
                               </label>

@@ -576,3 +576,5 @@ pre { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; 
   .detail-header-stats { flex-direction: column; align-items: flex-start; }
   .detail-filter-bar { flex-direction: column; align-items: stretch; }
 }
+
+.log-actions { display: grid; gap: .4rem; }

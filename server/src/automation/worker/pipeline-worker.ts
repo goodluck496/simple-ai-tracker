@@ -81,8 +81,11 @@ export class PipelineWorker {
     const armBudget = () => {
       if (run.trustedExecution) return;
       const remainingMs = RunBudget.limits(run).minutes * 60000 - RunBudget.elapsed(run, Date.now());
-      timeout = setTimeout(() => { budgetError = 'Run stopped: execution time budget exhausted.'; controller.abort(); },
-        Math.max(0, Math.min(run.settings.timeoutMinutes * 60_000, remainingMs)));
+      const stageMs = run.settings.timeoutMinutes * 60_000;
+      const message = remainingMs <= stageMs
+        ? 'Run budget exhausted: active time limit ' + RunBudget.limits(run).minutes + ' min.'
+        : 'Run stopped: stage time limit ' + run.settings.timeoutMinutes + ' min.';
+      timeout = setTimeout(() => { budgetError = message; controller.abort(); }, Math.max(0, Math.min(stageMs, remainingMs)));
     };
     let recovery: { stage: string; error: string } | undefined;
     const pending = new ProgressBuffer(); let channelError: unknown;

@@ -162,11 +162,22 @@ export class AutomationQueueComponent implements OnInit {
       this.inspectorTab.set(value as 'overview' | 'pipeline' | 'evidence' | 'tokens');
     }
   }
+  public readonly repairField = computed(() => {
+    const run = this.detail()?.run;
+    if (!run || run.id !== this.selectedId() || !this.selected()?.canResume) return undefined;
+    return RunBudget.repairField(run, this.now());
+  });
+  private readonly budgetFocus = afterRenderEffect(() => {
+    const field = this.repairField();
+    if (field && this.budgetEditing() && this.showDetails() && this.inspectorTab() === 'tokens') {
+      document.getElementById('budget-' + field.key)?.focus();
+    }
+  });
   public editBudget(run: AgentRun): void {
     this.originalBudget = Object.fromEntries(this.budgetFields.map(field => [field.key, RunBudget.value(run, field)]));
     this.budgetDraft = { ...this.originalBudget };
     this.budgetEditing.set(true);
-    this.inspectorTab.set('tokens');
+    this.openInspectorTab('tokens');
   }
   public saveBudget(run: AgentRun): void {
     if (this.busy()) return;
@@ -371,7 +382,7 @@ export class AutomationQueueComponent implements OnInit {
   public role(role: string): string { return ROLE_OPTIONS.find((entry) => entry.value === role)?.label ?? role; }
   public currentRole(item: QueueItem): string { return item.status === RunStatus.Integrating ? 'Интеграция' : item.phase === 'waiting-slot' ? 'Ожидание слота' : this.role(item.pipeline.at(item.stage)?.role ?? ''); }
   public duration(at: string | undefined): string { return at ? `${Math.max(0, Math.floor((this.now() - Date.parse(at)) / 1000))} с` : 'нет данных'; }
-  public progress(text: string): string { return RunProgressText.format(text); }
+  public progress(text: string): string { return RunBudget.translate(RunProgressText.format(text)); }
   public ngOnInit(): void {
     this.applyRoute();
     this.router.events.pipe(filter(event => event instanceof NavigationEnd), takeUntilDestroyed(this.destroyRef))
