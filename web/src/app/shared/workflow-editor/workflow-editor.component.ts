@@ -78,7 +78,7 @@ export class WorkflowEditorComponent implements OnInit, OnChanges, OnDestroy {
   public selectedEdgeId: string | null = null;
   public contextMenuItems: MenuItem[] = [];
   public drillStack: { nodeId: string; label: string }[] = [];
-  public readonly maxDrillDepth = 3;
+  public readonly maxDrillDepth = 1;
   public planProgressSummary = '';
   public presetChoice = '';
   public addKindChoice: WorkflowNodeKind = WorkflowNodeKind.Agent;
@@ -1102,6 +1102,7 @@ export class WorkflowEditorComponent implements OnInit, OnChanges, OnDestroy {
             `Роль: ${node.role}`,
             `Модель: ${profile?.model || 'не выбрана'}`,
             node.accessMode === 'write' ? 'Может менять код в worktree' : 'Только чтение и анализ',
+            ...(node.contextInputs?.length ? [`Опора: ${node.contextInputs.join(', ')}`] : []),
           ],
         };
       }

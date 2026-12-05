@@ -8,6 +8,7 @@ import {
   WORKFLOW_ACTION_KINDS,
   WORKFLOW_CONDITION_FIELDS,
   WORKFLOW_CONDITION_OPS,
+  WORKFLOW_CONTEXT_INPUTS,
   WORKFLOW_EDGE_TRIGGERS,
   WORKFLOW_EXHAUSTED_ACTIONS,
   WORKFLOW_GRAPH_LIMITS,
@@ -19,6 +20,7 @@ import {
   WorkflowHumanKind,
   WorkflowNodeKind,
   type WorkflowConditionSpec,
+  type WorkflowContextInput,
   type WorkflowEdge,
   type WorkflowGraph,
   type WorkflowNode,
@@ -238,6 +240,9 @@ export class WorkflowGraphValidator {
           accessMode: node.accessMode,
           ...(node.skillIds?.length ? { skillIds: [...node.skillIds] } : {}),
           ...(node.mcpServers?.length ? { mcpServers: [...node.mcpServers] } : {}),
+          ...(node.contextInputs?.length ? {
+            contextInputs: [...new Set(node.contextInputs.filter((v): v is WorkflowContextInput => WORKFLOW_CONTEXT_INPUTS.includes(v)))],
+          } : {}),
           ...(node.maxToolCalls !== undefined ? { maxToolCalls: node.maxToolCalls } : {}),
           ...(node.subGraph ? { subGraph: this.sanitize(node.subGraph) } : {}),
         };

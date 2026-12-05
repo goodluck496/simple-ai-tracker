@@ -18,6 +18,7 @@ import {
   WORKFLOW_ACTION_KINDS,
   WORKFLOW_CONDITION_FIELDS,
   WORKFLOW_CONDITION_OPS,
+  WORKFLOW_CONTEXT_INPUTS,
   WORKFLOW_EDGE_TRIGGERS,
   WORKFLOW_EXHAUSTED_ACTIONS,
   WORKFLOW_HUMAN_KINDS,
@@ -31,6 +32,7 @@ import {
   BLOCK_USAGE_GUIDES,
   CONDITION_FIELD_META,
   CONDITION_OP_META,
+  CONTEXT_INPUT_META,
   EDGE_TRIGGER_META,
   HUMAN_KIND_META,
   getEdgeTriggerMeta,
@@ -39,6 +41,7 @@ import {
   type BlockUsageGuide,
   type ConditionFieldMeta,
   type ConditionOpMeta,
+  type ContextInputMeta,
   type EdgeTriggerMeta,
   type HumanKindMeta,
 } from './workflow-labels';
@@ -109,6 +112,21 @@ import {
               <strong>Жёсткий read-only:</strong> агент может только читать проект и выдавать макет/план/ревью. Любая правка файлов в git-worktree заблокирует этап.
             }
           </div>
+
+          <label class="field">Поля карточки задачи (на что опираться)
+            <p-multiselect [disabled]="!editable" [options]="contextInputOptions" optionLabel="label" optionValue="value"
+              [ngModel]="node.contextInputs ?? []"
+              (ngModelChange)="updateNode({ contextInputs: $event?.length ? $event : undefined })"
+              [maxSelectedLabels]="2" selectedItemsLabel="Выбрано полей: {0}"
+              placeholder="По умолчанию (весь пакет задачи)" appendTo="body" [fluid]="true">
+              <ng-template #item let-opt>
+                <div class="opt-rich">
+                  <span class="opt-title">{{ opt.label }}</span>
+                  <small class="opt-desc">{{ opt.description }}</small>
+                </div>
+              </ng-template>
+            </p-multiselect>
+          </label>
 
           @if (mcpOptions.length) {
             <label class="field">MCP-серверы узла
@@ -707,6 +725,7 @@ export class WorkflowInspectorComponent implements OnChanges {
   }));
   public readonly conditionFieldOptions: ConditionFieldMeta[] = WORKFLOW_CONDITION_FIELDS.map(v => CONDITION_FIELD_META[v]);
   public readonly conditionOpOptions: ConditionOpMeta[] = WORKFLOW_CONDITION_OPS.map(v => CONDITION_OP_META[v]);
+  public readonly contextInputOptions: ContextInputMeta[] = WORKFLOW_CONTEXT_INPUTS.map(v => CONTEXT_INPUT_META[v]);
   public readonly actionOptions = WORKFLOW_ACTION_KINDS.map(v => ({
     label: v === 'mcp_call' ? 'Функция: MCP-вызов'
       : v === 'shell_command' ? 'Функция: Shell-команда'

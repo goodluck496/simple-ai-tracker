@@ -1,6 +1,7 @@
 import {
   WorkflowConditionField,
   WorkflowConditionOp,
+  WorkflowContextInput,
   WorkflowEdgeTrigger,
   WorkflowHumanKind,
   WorkflowNodeKind,
@@ -8,6 +9,60 @@ import {
   type WorkflowEdge,
   type WorkflowNode,
 } from '../../../../../shared/automation/workflow-graph';
+
+export interface ContextInputMeta {
+  value: WorkflowContextInput;
+  label: string;
+  description: string;
+}
+
+export const CONTEXT_INPUT_META: Record<WorkflowContextInput, ContextInputMeta> = {
+  [WorkflowContextInput.Description]: {
+    value: WorkflowContextInput.Description,
+    label: 'Описание задачи',
+    description: 'Заголовок, требования и критерии приёмки из карточки задачи.',
+  },
+  [WorkflowContextInput.Plan]: {
+    value: WorkflowContextInput.Plan,
+    label: 'План реализации',
+    description: 'Утверждённый план работ от аналитика или пользователя.',
+  },
+  [WorkflowContextInput.Attachments]: {
+    value: WorkflowContextInput.Attachments,
+    label: 'Вложения карточки',
+    description: 'Прикреплённые файлы, ТЗ, документы и референсы.',
+  },
+  [WorkflowContextInput.Screenshots]: {
+    value: WorkflowContextInput.Screenshots,
+    label: 'Скриншоты и изображения',
+    description: 'Картинки из карточки и скриншоты, снятые на предыдущих шагах.',
+  },
+  [WorkflowContextInput.DesignMockup]: {
+    value: WorkflowContextInput.DesignMockup,
+    label: 'Макет дизайна (Penpot / превью)',
+    description: 'Спроектированный дизайнером макет, превью и UI-спецификация.',
+  },
+  [WorkflowContextInput.Comments]: {
+    value: WorkflowContextInput.Comments,
+    label: 'Комментарии задачи',
+    description: 'Обсуждение, замечания и история уточнений в карточке.',
+  },
+  [WorkflowContextInput.Questions]: {
+    value: WorkflowContextInput.Questions,
+    label: 'Ответы на вопросы',
+    description: 'Ответы пользователя на вопросы, заданные агентами.',
+  },
+  [WorkflowContextInput.Relations]: {
+    value: WorkflowContextInput.Relations,
+    label: 'Связанные задачи',
+    description: 'Родительская задача, подзадачи и зависимости (blockers).',
+  },
+  [WorkflowContextInput.GitDiff]: {
+    value: WorkflowContextInput.GitDiff,
+    label: 'Изменения кода (git diff)',
+    description: 'Текущие правки в ветке (полезно для Ревьюера и Тестировщика).',
+  },
+};
 
 export type EdgeVisualTone = 'pass' | 'true' | 'false' | 'retry' | 'questions' | 'danger' | 'default';
 

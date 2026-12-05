@@ -65,13 +65,46 @@ export class AgentPlaybooks {
   public static defaultForRole(role: AgentRole, profileId: string = role): WorkflowGraph {
     switch (role) {
       case AgentRole.Developer:
-      case AgentRole.Designer:
         return makeChain(`playbook-${role}`, `Микро-граф: ${role}`, [
           { id: 'step-context', kind: WorkflowNodeKind.Agent, label: 'Контекст и CodeGraph', description: 'Чтение задачи, связей и целевых символов', profileId, role, accessMode: 'read-only' },
           { id: 'step-plan-check', kind: WorkflowNodeKind.Condition, label: 'Есть план?', condition: { field: WorkflowConditionField.HasPlan, op: WorkflowConditionOp.Truthy } },
           { id: this.PLAN_EXECUTION_NODE_ID, kind: WorkflowNodeKind.Agent, label: 'Выполнение шагов плана', description: 'Пошаговая реализация по WorkOrder', profileId, role, accessMode: 'write' },
           { id: 'step-unit-tests', kind: WorkflowNodeKind.Check, label: 'Локальные unit-тесты', description: 'Точечная проверка изменений' },
           { id: 'step-commit', kind: WorkflowNodeKind.Action, label: 'Формирование коммита', action: WorkflowActionKind.Commit },
+        ]);
+
+      case AgentRole.Designer:
+        return makeChain('playbook-designer', 'Микро-граф: Дизайнер (макеты)', [
+          {
+            id: 'step-design-brief',
+            kind: WorkflowNodeKind.Agent,
+            label: 'Изучение задачи и референсов',
+            description: 'Прочитать описание, план, вложения и текущие скриншоты экрана без глубокого копания в коде',
+            profileId,
+            role,
+            accessMode: 'read-only',
+            contextInputs: ['description', 'plan', 'attachments', 'screenshots'],
+          },
+          {
+            id: 'step-design-mockup',
+            kind: WorkflowNodeKind.Agent,
+            label: 'Создание макета (Penpot / UI-спек)',
+            description: 'Спроектировать макет экрана в Penpot (через MCP) или составить компактную UI-спецификацию без правки исходного кода',
+            profileId,
+            role,
+            accessMode: 'read-only',
+            contextInputs: ['description', 'plan', 'screenshots', 'design_mockup'],
+          },
+          {
+            id: 'step-design-export',
+            kind: WorkflowNodeKind.Agent,
+            label: 'Экспорт превью макета',
+            description: 'Экспортировать PNG-превью макета в .sat/screenshots/ и приложить путь в outcome.screenshots для ревьюера и разработчика',
+            profileId,
+            role,
+            accessMode: 'read-only',
+            contextInputs: ['design_mockup', 'screenshots'],
+          },
         ]);
 
       case AgentRole.Analyst:

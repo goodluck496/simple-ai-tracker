@@ -131,6 +131,20 @@ export interface WorkflowNodeBase {
   position?: WorkflowNodePosition;
 }
 
+export const WorkflowContextInput = {
+  Description: 'description',
+  Plan: 'plan',
+  Attachments: 'attachments',
+  Screenshots: 'screenshots',
+  DesignMockup: 'design_mockup',
+  Comments: 'comments',
+  Questions: 'questions',
+  Relations: 'relations',
+  GitDiff: 'git_diff',
+} as const;
+export type WorkflowContextInput = typeof WorkflowContextInput[keyof typeof WorkflowContextInput];
+export const WORKFLOW_CONTEXT_INPUTS = Object.values(WorkflowContextInput);
+
 export interface AgentWorkflowNode extends WorkflowNodeBase {
   kind: typeof WorkflowNodeKind.Agent;
   profileId: string;
@@ -138,6 +152,8 @@ export interface AgentWorkflowNode extends WorkflowNodeBase {
   accessMode: 'read-only' | 'write';
   skillIds?: string[];
   mcpServers?: string[];
+  /** Task card fields/artifacts this agent should focus on (e.g. screenshots, design_mockup, plan, attachments). */
+  contextInputs?: WorkflowContextInput[];
   maxToolCalls?: number;
   /** Optional nested step-by-step micro-graph (playbook) executed inside this agent. */
   subGraph?: WorkflowGraph;

@@ -7,6 +7,7 @@ import {
   WorkflowNodeKind,
   type AgentWorkflowNode,
   type CheckWorkflowNode,
+  type WorkflowContextInput,
 } from './workflow-graph.js';
 
 export interface ResolvedWorkflowNodeContext {
@@ -17,6 +18,7 @@ export interface ResolvedWorkflowNodeContext {
   playbookSteps: { id: string; label: string; description?: string }[];
   mcpServers?: string[];
   skillIds?: string[];
+  contextInputs?: WorkflowContextInput[];
   maxToolCalls?: number;
   checkCommands?: CheckCommand[];
 }
@@ -65,6 +67,7 @@ export class WorkflowNodeContext {
       playbookSteps,
       ...(node.mcpServers?.length ? { mcpServers: [...node.mcpServers] } : {}),
       ...(node.skillIds?.length ? { skillIds: [...node.skillIds] } : {}),
+      ...(node.contextInputs?.length ? { contextInputs: [...node.contextInputs] } : {}),
       ...(node.maxToolCalls !== undefined ? { maxToolCalls: node.maxToolCalls } : {}),
       ...(checkCommands ? { checkCommands } : {}),
     };
@@ -89,6 +92,21 @@ export class WorkflowNodeContext {
       );
     } else {
       lines.push(`ACCESS MODE (node «${ctx.label}»): WRITE (allowed to edit repository source files in the worktree).`);
+    }
+    if (ctx.contextInputs?.length) {
+      const labels: Record<WorkflowContextInput, string> = {
+        description: 'Task description & acceptance criteria',
+        plan: 'Implementation plan',
+        attachments: 'Task attachments & reference files',
+        screenshots: 'Task screenshots & visual artifacts',
+        design_mockup: 'Design mockup / Penpot preview & UI spec',
+        comments: 'Task comments & discussion',
+        questions: 'Answered user questions',
+        relations: 'Related tasks (parent/subtasks/blockers)',
+        git_diff: 'Current branch git diff',
+      };
+      const picked = ctx.contextInputs.map(k => labels[k] ?? k).join(', ');
+      lines.push(`Primary task-card inputs configured for this node: ${picked}. Prioritize these artifacts over broad codebase exploration.`);
     }
     if (ctx.nodeInstructions) {
       lines.push(`Workflow node «${ctx.label}» instructions:\n${ctx.nodeInstructions}`);
