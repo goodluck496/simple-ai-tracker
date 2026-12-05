@@ -797,6 +797,20 @@ export class WorkflowInspectorComponent implements OnChanges {
     this.openDeleteEdgeConfirm(event.currentTarget as EventTarget, edge);
   }
 
+  public promptDeleteSelectedNode(): void {
+    const node = this.selectedNode;
+    if (this.editable && node && this.graph.entryNodeId !== node.id && this.deleteNodeBtn?.nativeElement) {
+      this.openDeleteNodeConfirm(this.deleteNodeBtn.nativeElement, node);
+    }
+  }
+
+  public promptDeleteSelectedEdge(): void {
+    const edge = this.selectedEdge;
+    if (this.editable && edge && this.deleteEdgeBtn?.nativeElement) {
+      this.openDeleteEdgeConfirm(this.deleteEdgeBtn.nativeElement, edge);
+    }
+  }
+
   @HostListener('document:keydown', ['$event'])
   public onKeyDown(event: KeyboardEvent): void {
     if (!this.editable || event.key !== 'Delete' || event.repeat || event.ctrlKey || event.altKey || event.metaKey) {

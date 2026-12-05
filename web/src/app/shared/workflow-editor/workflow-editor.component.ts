@@ -71,6 +71,7 @@ export class WorkflowEditorComponent implements OnInit, OnChanges, OnDestroy {
   @Output() public readonly graphCommitted = new EventEmitter<WorkflowGraph>();
 
   @ViewChild('canvasContextMenu') public canvasContextMenu?: ContextMenu;
+  @ViewChild(WorkflowInspectorComponent) public inspector?: WorkflowInspectorComponent;
 
   public selectedNodeId: string | null = null;
   public selectedEdgeId: string | null = null;
@@ -597,7 +598,11 @@ export class WorkflowEditorComponent implements OnInit, OnChanges, OnDestroy {
           {
             label: 'Удалить блок',
             icon: 'pi pi-trash',
-            command: () => this.deleteNode(node.id),
+            command: () => {
+              this.selectedNodeId = node.id;
+              this.selectedEdgeId = null;
+              setTimeout(() => this.inspector?.promptDeleteSelectedNode(), 0);
+            },
           },
         );
       }
@@ -632,7 +637,11 @@ export class WorkflowEditorComponent implements OnInit, OnChanges, OnDestroy {
         {
           label: 'Удалить переход',
           icon: 'pi pi-trash',
-          command: () => this.deleteEdge(edgeId),
+          command: () => {
+            this.selectedNodeId = null;
+            this.selectedEdgeId = edgeId;
+            setTimeout(() => this.inspector?.promptDeleteSelectedEdge(), 0);
+          },
         },
       );
       this.contextMenuItems = edgeItems;
