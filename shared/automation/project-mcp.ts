@@ -1,10 +1,16 @@
 import { AGENT_ROLES, type AgentRole } from './contracts.js';
 
+export const MCP_WORKER_TOKEN_ENV = 'SAT_MCP_STORED_TOKEN';
+
 interface McpOptions { name: string; tools: string[]; roles?: AgentRole[]; }
 export type ProjectMcp = McpOptions & (
   {command:string; args:string[]; envVars:string[]; url?:never} |
-  {url:string; bearerTokenEnvVar?:string; command?:never}
+  {url:string; bearerTokenEnvVar?:string; queryToken?: { parameter: string; envVar: string }; command?:never}
 );
+
+export function mcpSecretBinding(server: ProjectMcp): string {
+  return JSON.stringify([server.name, server.url, server.url !== undefined ? server.queryToken?.parameter ?? '' : '']);
+}
 
 /** Settings and repository manifests share the same connection format. */
 export function validMcp(value: unknown): value is ProjectMcp {
@@ -19,10 +25,16 @@ export function validMcp(value: unknown): value is ProjectMcp {
   if (v.url !== undefined) {
     if (typeof v.url !== 'string' || !URL.canParse(v.url)) return false;
     const url = new URL(v.url);
-    return !url.username && !url.password && !url.hash && !url.search &&
+    const queryToken = v.queryToken as Record<string, unknown> | undefined;
+    const validQueryToken = queryToken === undefined || (
+      !!queryToken && typeof queryToken.parameter === 'string' &&
+      /^[A-Za-z0-9_.~-]+$/.test(queryToken.parameter) && envName(queryToken.envVar) &&
+      Object.keys(queryToken).length === 2
+    );
+    return validQueryToken && !url.username && !url.password && !url.hash && !url.search &&
       (url.protocol === 'https:' || (url.protocol === 'http:' && ['localhost','127.0.0.1','[::1]'].includes(url.hostname))) &&
       (v.bearerTokenEnvVar === undefined || envName(v.bearerTokenEnvVar)) &&
-      Object.keys(v).every(key => [...keys,'url','bearerTokenEnvVar'].includes(key));
+      Object.keys(v).every(key => [...keys,'url','bearerTokenEnvVar','queryToken'].includes(key));
   }
   return typeof v.command === 'string' && !!v.command.trim() && list(v.args) && list(v.envVars) && v.envVars.every(envName)
     && Object.keys(v).every(key => [...keys,'command','args','envVars'].includes(key));

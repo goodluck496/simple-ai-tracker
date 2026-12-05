@@ -8,12 +8,12 @@ import { validMcp } from '../../../shared/automation/project-mcp.js';
 import { ProjectAction, ProjectRequestStatus, PROJECT_LIMITS, isProjectScript, type HostStatus, type PreviewPatch, type PreviewPatchState, type ProjectInput, type ProjectRequest, type ProjectResult, type ExecutionStatus, type ProjectPassport } from '../../../shared/automation/project.js';
 
 const STATE_KEY = 'automation_host_requests_v1';
-interface HostState { workerId?: string; lastSeen?: number; platform?: string; execution?: ExecutionStatus; executionDesired?: boolean; requests: ProjectRequest[]; passport?: ProjectPassport; previewRuns?: string[]; }
+interface HostState { mcpSecretPublicKey?: string; workerId?: string; lastSeen?: number; platform?: string; execution?: ExecutionStatus; executionDesired?: boolean; requests: ProjectRequest[]; passport?: ProjectPassport; previewRuns?: string[]; }
 /** Workspace-scoped mailbox: only the host worker touches its filesystem. */
 export class ProjectRequests {
   public constructor(private readonly meta: MetaRepository, private readonly db: SqlDatabase, private readonly now: () => number = Date.now) {}
   public passport(): ProjectPassport | undefined { return this.read().passport; }
-  public status(): HostStatus { const state = this.read(); return { online: !!state.lastSeen && this.now() - state.lastSeen < PROJECT_LIMITS.requestMs, workerId: state.workerId, lastSeen: state.lastSeen, platform: state.platform, execution: state.execution, executionDesired: state.executionDesired }; }
+  public status(): HostStatus { const state = this.read(); return { online: !!state.lastSeen && this.now() - state.lastSeen < PROJECT_LIMITS.requestMs, workerId: state.workerId, mcpSecretPublicKey: state.mcpSecretPublicKey, lastSeen: state.lastSeen, platform: state.platform, execution: state.execution, executionDesired: state.executionDesired }; }
   public previewPatchState(runId: string): PreviewPatchState {
     const state = this.read();
     const latest = state.requests.filter(request => request.previewPatch?.runId === runId).at(-1);
@@ -57,6 +57,12 @@ export class ProjectRequests {
     }
     return this.db.transaction(() => {
       const state = this.read();
+      const envelope = input.action === ProjectAction.ProbeMcp ? input.mcpSecretEnvelope : undefined;
+      if (envelope !== undefined && (typeof envelope !== 'string' || envelope.length > 25000 ||
+        !/^[A-Za-z0-9+/=]+\.[A-Za-z0-9+/=]+\.[A-Za-z0-9+/=]+$/.test(envelope) ||
+        !state.workerId || !state.mcpSecretPublicKey || this.now() - (state.lastSeen ?? 0) >= PROJECT_LIMITS.requestMs)) {
+        throw new TrackerError('VALIDATION_FAILED', 'Обновите подключение воркера и повторите ввод токена.');
+      }
       const control = input.action === ProjectAction.StartWorker || input.action === ProjectAction.StopWorker;
       if ((control || runScript) && (!state.lastSeen || this.now() - state.lastSeen >= PROJECT_LIMITS.requestMs)) {
         throw new TrackerError('CONFLICT', 'Локальный хост не подключён. Запустите supervisor на компьютере один раз.');
@@ -69,18 +75,18 @@ export class ProjectRequests {
       if ((!internal || runScript) && state.requests.some((r) => r.status === ProjectRequestStatus.Queued || r.status === ProjectRequestStatus.Running)) throw new TrackerError('CONFLICT', 'Предыдущий запрос к worker ещё выполняется.');
       const request: ProjectRequest = { action: input.action, path: input.path, baseBranch: input.baseBranch, newBranch: input.newBranch, catalog, model: input.action === ProjectAction.UnloadOllama ? input.model : undefined, cleanup: input.cleanup, diff: input.diff,
         ...(input.action === ProjectAction.PreviewPatch ? { previewPatch: input.previewPatch } : {}),
-        ...(input.action === ProjectAction.ProbeMcp ? {mcp: input.mcp} : {}),
+        ...(input.action === ProjectAction.ProbeMcp ? {mcp: input.mcp, mcpSecretEnvelope: envelope} : {}),
         ...(runScript ? { script: input.script } : {}),
-        id: randomUUID(), status: ProjectRequestStatus.Queued, createdAt: this.now(), ...(control || runScript ? { targetWorkerId: state.workerId } : {}) };
+        id: randomUUID(), status: ProjectRequestStatus.Queued, createdAt: this.now(), ...(control || runScript || envelope ? { targetWorkerId: state.workerId } : {}) };
       const retained = state.requests.filter((r, index) => r.status === ProjectRequestStatus.Queued || r.status === ProjectRequestStatus.Running || index >= state.requests.length - PROJECT_LIMITS.maxHistory + 1);
       if (control) state.executionDesired = input.action === ProjectAction.StartWorker;
-      state.requests = [...retained, request]; this.save(state); return request;
+      state.requests = [...retained, request]; this.save(state); return this.public(request);
     });
   }
   public get(id: string): ProjectRequest { const request = this.read().requests.find((r) => r.id === id); if (!request) throw new TrackerError('VALIDATION_FAILED', 'Запрос проекта не найден.'); return this.public(request); }
-  public poll(workerId: string, platform?: string, execution?: ExecutionStatus): ProjectRequest | null {
+  public poll(workerId: string, platform?: string, execution?: ExecutionStatus, mcpSecretPublicKey?: string): ProjectRequest | null {
     return this.db.transaction(() => {
-      const state = this.read(); state.workerId = workerId; state.lastSeen = this.now(); state.platform = platform; state.execution = this.execution(execution);
+      const state = this.read(); state.workerId = workerId; state.lastSeen = this.now(); state.platform = platform; state.mcpSecretPublicKey = mcpSecretPublicKey?.slice(0, 1024); state.execution = this.execution(execution);
       const request = state.requests.find((r) => r.status === ProjectRequestStatus.Queued && (!r.targetWorkerId || r.targetWorkerId === workerId));
       if (request) {
         request.status = ProjectRequestStatus.Running; request.workerId = workerId; request.token = randomUUID();
@@ -102,7 +108,7 @@ export class ProjectRequests {
         state.previewRuns = [...runs];
       }
       if (!error && request.action === ProjectAction.Research && result?.passport) state.passport = result.passport;
-      request.result = result; request.error = error?.slice(0, 4000); delete request.token; this.save(state);
+      request.result = result; request.error = error?.slice(0, 4000); delete request.token; delete request.mcpSecretEnvelope; this.save(state);
       if (!error && request.action === ProjectAction.PreviewPatch && request.previewPatch?.rollback && request.previewPatch.acceptAfterRollback && afterRollback) {
         try { afterRollback(request.previewPatch); }
         catch (cause) {
@@ -115,7 +121,7 @@ export class ProjectRequests {
       if (!error && (request.action === ProjectAction.StartWorker || request.action === ProjectAction.StopWorker) && result?.execution && state.workerId === request.workerId) { state.execution = this.execution(result.execution); this.save(state); }
     });
   }
-  private public(request: ProjectRequest): ProjectRequest { const { token: _token, ...value } = request; return value; }
+  private public(request: ProjectRequest): ProjectRequest { const { token: _token, mcpSecretEnvelope: _envelope, ...value } = request; return value; }
   private execution(value?: ExecutionStatus): ExecutionStatus | undefined {
     if (!value) return undefined;
     if (!['starting', 'running', 'stopping', 'stopped'].includes(value.state) || value.pid !== undefined && (!Number.isSafeInteger(value.pid) || value.pid < 1)) throw new TrackerError('VALIDATION_FAILED', 'Некорректное состояние исполнителя.');
@@ -134,7 +140,7 @@ export class ProjectRequests {
         ? wasQueued ? 'Воркер не забрал запрос исследования за минуту. Проверьте подключение воркера этого пространства.'
           : 'Воркер начал исследование, но SAT не получил результат за минуту. Проверьте журнал воркера.'
         : 'Истекло время ожидания ответа воркера. Проверьте, что он запущен для этого пространства, и повторите запрос.';
-      delete request.token;
+      delete request.token; delete request.mcpSecretEnvelope;
     }
     return state;
   }

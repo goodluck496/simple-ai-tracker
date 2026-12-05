@@ -11,7 +11,7 @@ export interface ExecutionStatus { state: 'starting' | 'running' | 'stopping' | 
 export const ProjectRequestStatus = { Queued: 'queued', Running: 'running', Completed: 'completed', Failed: 'failed' } as const;
 export type ProjectRequestStatus = typeof ProjectRequestStatus[keyof typeof ProjectRequestStatus];
 export const PROJECT_LIMITS = { requestMs: 60000, cleanupMs: 300000, deploymentMs: 300000, commandMs: 15000, pollMs: 1500, maxHistory: 20, maxEntries: 200, packageBytes: 1024 * 1024 } as const;
-export interface ProjectInput { action: ProjectAction; path: string; script?: ProjectScript; mcp?: import('./project-mcp.js').ProjectMcp; baseBranch?: string; newBranch?: string; catalog?: ModelCatalogInput; model?: string; cleanup?: import('./cleanup.js').CleanupSpec; diff?: { head: string; base?: string }; previewPatch?: PreviewPatch; }
+export interface ProjectInput { action: ProjectAction; path: string; script?: ProjectScript; mcpSecretEnvelope?: string; mcp?: import('./project-mcp.js').ProjectMcp; baseBranch?: string; newBranch?: string; catalog?: ModelCatalogInput; model?: string; cleanup?: import('./cleanup.js').CleanupSpec; diff?: { head: string; base?: string }; previewPatch?: PreviewPatch; }
 export interface PreviewPatch { runId: string; head: string; branch: string; rollback: boolean; deployment?: PostOperation[]; deploymentProject?: string; acceptAfterRollback?: boolean; }
 export interface PreviewPatchState {
   status: 'idle' | 'applied' | 'applying' | 'rolling_back' | 'rolling_back_for_merge';
@@ -55,7 +55,7 @@ export interface ProjectResult { path: string; passport?: ProjectPassport; clean
 export interface ProjectRequest extends ProjectInput { id: string; status: ProjectRequestStatus; createdAt: number;
   targetWorkerId?: string;
   workerId?: string; token?: string; result?: ProjectResult; error?: string; }
-export interface HostStatus { online: boolean; workerId?: string; lastSeen?: number; platform?: string; execution?: ExecutionStatus; executionDesired?: boolean; }
+export interface HostStatus { online: boolean; mcpSecretPublicKey?: string; workerId?: string; lastSeen?: number; platform?: string; execution?: ExecutionStatus; executionDesired?: boolean; }
 export const WorkerPlatform = { Windows: 'win32', Linux: 'linux', MacOS: 'darwin' } as const;
 export interface CommandPreset { id: string; label: string; description: string; value: CheckCommand; }
 export type PackageManager = 'npm' | 'pnpm';

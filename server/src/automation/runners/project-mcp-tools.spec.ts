@@ -7,12 +7,15 @@ import { createRequire } from 'node:module';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { ProjectWorker } from '../worker/project-worker.js';
-import { ProjectAction } from '../../../../shared/automation/project.js';
+import { ProjectAction, type ProjectInput } from '../../../../shared/automation/project.js';
 import { ModelApiRunner } from './model-api-runner.js';
 import { DEFAULT_AUTOMATION_SETTINGS } from '../../../../shared/automation/contracts.js';
 import { ProjectMcpTools } from './project-mcp-tools.js';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
+import { webcrypto } from 'node:crypto';
+import { MCP_WORKER_TOKEN_ENV, mcpSecretBinding } from '../../../../shared/automation/project-mcp.js';
+import { mcpSecretPublicKey, readMcpToken } from '../mcp-worker-secrets.js';
 import { openNativeProjectMcp } from './native-project-mcp.js';
 
 test('project MCP calls only whitelisted tools, bounds text and closes the isolated session', async () => {
@@ -62,10 +65,18 @@ test('MCP screenshot transport bounds images and explicitly marks unsupported ar
   assert.equal(ProjectMcpTools.result({content:Array.from({length:6},()=>({type:'image',mimeType:'image/png',data:'AAAA'}))}).images.length,4);
 });
 
-test('worker discovers HTTP tools without executing them and exposes only approved calls', async () => {
+test('worker securely stores an HTTP MCP token and exposes only approved tools', async () => {
   const calls: string[] = [];
+  const token = 'fixture+/&=';
+  const envVar = 'SAT_TEST_MCP_QUERY_TOKEN';
+  process.env[envVar] = token;
   const fixture = createServer(async (req, res) => {
     if (req.method !== 'POST') { res.writeHead(405).end(); return; }
+    const url = new URL(req.url ?? '/', 'http://localhost');
+    if (url.searchParams.get('access_key') !== token) {
+      res.writeHead(401).end();
+      return;
+    }
     let body = '';
     for await (const chunk of req) body += chunk;
     const message = JSON.parse(body);
@@ -79,7 +90,7 @@ test('worker discovers HTTP tools without executing them and exposes only approv
     res.writeHead(200, {'content-type':'application/json'}).end(JSON.stringify({jsonrpc:'2.0',id:message.id,result:results[message.method]}));
   });
   await new Promise<void>(resolve => fixture.listen(0, '127.0.0.1', resolve));
-  const server = {name:'search',url:'http://127.0.0.1:' + (fixture.address() as AddressInfo).port + '/mcp', tools:['lookup']};
+  const server = {name:'search',url:'http://127.0.0.1:' + (fixture.address() as AddressInfo).port + '/mcp', tools:['lookup'], queryToken:{parameter:'access_key', envVar}};
   const cwd = os.tmpdir();
   const tools = new ProjectMcpTools({cwd, signal:AbortSignal.timeout(20000),projectMcp:[server]});
   try {
@@ -90,7 +101,30 @@ test('worker discovers HTTP tools without executing them and exposes only approv
     await assert.rejects(tools.call(server.name, 'other', {}), /not enabled/);
     assert.match(JSON.stringify(await tools.call(server.name, 'lookup', {})), /fixture result/);
     assert.equal(calls.filter(name => name === 'tools/call').length, 1);
-    const bridge = await openNativeProjectMcp({ cwd, signal: AbortSignal.timeout(20000), projectMcp: [server] });
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), 'sat-mcp-secret-'));
+    const oldHome = process.env.LOCALAPPDATA;
+    process.env.LOCALAPPDATA = root;
+    const stored = { ...server, queryToken: { ...server.queryToken, envVar: MCP_WORKER_TOKEN_ENV } };
+    try {
+      const rsa = await webcrypto.subtle.importKey('spki', Buffer.from(mcpSecretPublicKey(), 'base64'),
+        { name: 'RSA-OAEP', hash: 'SHA-256' }, false, ['wrapKey']);
+      const aes = await webcrypto.subtle.generateKey({ name: 'AES-GCM', length: 256 }, true, ['encrypt']);
+      const iv = webcrypto.getRandomValues(new Uint8Array(12));
+      const wrapped = await webcrypto.subtle.wrapKey('raw', aes, rsa, 'RSA-OAEP');
+      const encrypted = await webcrypto.subtle.encrypt({ name: 'AES-GCM', iv, additionalData: Buffer.from(mcpSecretBinding(stored)) }, aes, Buffer.from(token));
+      const envelope = [wrapped, iv.buffer, encrypted].map(bytes => Buffer.from(bytes).toString('base64')).join('.');
+      const input: ProjectInput & { mcp: typeof stored } = { action: ProjectAction.ProbeMcp, path: cwd, mcp: {...stored, tools: []} };
+      await assert.rejects(worker.execute({ ...input, mcp: {...input.mcp, name: 'different'}, mcpSecretEnvelope: envelope }), /расшифровать/);
+      assert.deepEqual((await worker.execute({ ...input, mcpSecretEnvelope: envelope })).mcpTools, ['lookup','other']);
+      assert.equal(readMcpToken(stored), token);
+      assert.deepEqual((await worker.execute(input)).mcpTools, ['lookup','other']);
+    } catch (error) {
+      if (oldHome === undefined) delete process.env.LOCALAPPDATA;
+      else process.env.LOCALAPPDATA = oldHome;
+      await fs.rm(root, { recursive: true, force: true });
+      throw error;
+    }
+    const bridge = await openNativeProjectMcp({ cwd, signal: AbortSignal.timeout(20000), projectMcp: [stored] });
     const client = new Client({ name: 'cli-fixture', version: '1' });
     try {
       await client.connect(new StreamableHTTPClientTransport(new URL(bridge.urls.search)));
@@ -101,8 +135,12 @@ test('worker discovers HTTP tools without executing them and exposes only approv
     } finally {
       await client.close();
       await bridge.close();
+      if (oldHome === undefined) delete process.env.LOCALAPPDATA;
+      else process.env.LOCALAPPDATA = oldHome;
+      await fs.rm(root, { recursive: true, force: true });
     }
   } finally {
+    delete process.env[envVar];
     await tools.close();
     fixture.closeAllConnections();
     await new Promise<void>(resolve => fixture.close(() => resolve()));

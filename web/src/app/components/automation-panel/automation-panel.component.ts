@@ -1,3 +1,4 @@
+import { mcpSecretBinding } from '../../../../../shared/automation/project-mcp';
 import { ChangeDetectorRef, Component, DestroyRef, ElementRef, Injector, OnInit, ViewChild, afterNextRender, inject } from '@angular/core';
 import { ActivatedRoute, NavigationEnd, Router } from '@angular/router';
 import { NgTemplateOutlet } from '@angular/common';
@@ -102,9 +103,23 @@ export class AutomationPanelComponent implements OnInit {
   private assignedRoles(roles: AgentRole[], role: AgentRole, enabled: boolean): AgentRole[] {
     return enabled ? [...new Set([...roles,role])] : roles.filter(item => item !== role);
   }
-  public readonly probeMcp = async (mcp: ProjectMcp) => {
+  public readonly probeMcp = async (mcp: ProjectMcp, token?: string) => {
     if (this.projectBusy) throw new Error('Воркер обрабатывает другой запрос. Повторите получение инструментов.');
-    const result = await this.project({action:ProjectAction.ProbeMcp,path:mcp.url ? '' : this.settings.repositoryPath,mcp}, () => {});
+    let mcpSecretEnvelope: string | undefined;
+    if (token) {
+      const publicKey = this.host.mcpSecretPublicKey;
+      if (!publicKey || !globalThis.crypto?.subtle) throw new Error('Нужны обновлённый воркер и подключение к трекеру через HTTPS.');
+      if (token.length > 4096) throw new Error('Токен MCP слишком длинный.');
+      const rsa = await crypto.subtle.importKey('spki', Uint8Array.from(atob(publicKey), c => c.charCodeAt(0)),
+        { name: 'RSA-OAEP', hash: 'SHA-256' }, false, ['wrapKey']);
+      const aes = await crypto.subtle.generateKey({ name: 'AES-GCM', length: 256 }, true, ['encrypt']);
+      const iv = crypto.getRandomValues(new Uint8Array(12));
+      const encoder = new TextEncoder();
+      const wrapped = await crypto.subtle.wrapKey('raw', aes, rsa, 'RSA-OAEP');
+      const encrypted = await crypto.subtle.encrypt({ name: 'AES-GCM', iv, additionalData: encoder.encode(mcpSecretBinding(mcp)) }, aes, encoder.encode(token));
+      mcpSecretEnvelope = [wrapped, iv.buffer, encrypted].map(bytes => btoa(String.fromCharCode(...new Uint8Array(bytes)))).join('.');
+    }
+    const result = await this.project({action:ProjectAction.ProbeMcp,path:mcp.url ? '' : this.settings.repositoryPath,mcp,mcpSecretEnvelope}, () => {});
     if (!result?.mcpTools) throw new Error(this.error || 'Воркер не вернул список инструментов.');
     return result.mcpTools;
   };

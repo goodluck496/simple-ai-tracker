@@ -1,3 +1,4 @@
+import { mcpCredential } from './runners/mcp-transport.js';
 import { existsSync } from 'node:fs';
 import path from 'node:path';
 import type { AgentProfile, AgentRole, CheckCommand } from '../../../shared/automation/contracts.js';
@@ -118,12 +119,13 @@ export class PreflightChecker {
           });
           continue;
         }
-        if (server.bearerTokenEnvVar && !env[server.bearerTokenEnvVar]) {
+        for (const name of [server.bearerTokenEnvVar, server.queryToken?.envVar]) {
+          if (!name || mcpCredential(server, name, env)) continue;
           issues.push({
             severity: 'warning',
             code: 'MCP_ENV_MISSING',
             target: server.name,
-            message: `MCP «${server.name}»: не задана переменная окружения ${server.bearerTokenEnvVar}.`,
+            message: `MCP «${server.name}»: не задана переменная окружения ${name}.`,
           });
         }
         if (options.probeHttp !== false) {

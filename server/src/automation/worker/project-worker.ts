@@ -17,12 +17,16 @@ import { ProjectEnvironment } from '../runners/project-environment.js';
 import { bindProjectMcp } from '../runners/mcp-transport.js';
 import { TaskEnvironment } from '../runners/task-environment.js';
 
+import { MCP_WORKER_TOKEN_ENV } from '../../../../shared/automation/project-mcp.js';
+import { mcpSecretPublicKey, verifyAndSaveMcpToken } from '../mcp-worker-secrets.js';
+import { ExecutionScope } from '../runners/execution-scope.js';
+
 export class ProjectWorker {
   private readonly executor = new ProcessExecutor();
   public constructor(private readonly channel: TrackerChannel, private readonly workerId: string, private readonly picker: FolderPicker = new WindowsFolderPicker(),
     private readonly models: Pick<WorkerModelCatalog, 'list'> = new WorkerModelCatalog(), private readonly execution?: ExecutionControl) {}
   public async tick(): Promise<void> {
-    const request = await this.channel.call<ProjectRequest | null>(AutomationTool.HostPoll, { workerId: this.workerId, platform: process.platform, ...(this.execution ? { result: { execution: this.execution.status() } } : {}) });
+    const request = await this.channel.call<ProjectRequest | null>(AutomationTool.HostPoll, { workerId: this.workerId, platform: process.platform, result: { execution: this.execution?.status(), mcpSecretPublicKey: mcpSecretPublicKey() } });
     if (!request) return;
     let result: ProjectResult | undefined; let error: string | undefined;
     try { result = await this.execute(request); } catch (cause) { error = cause instanceof Error ? cause.message : String(cause); }
@@ -55,8 +59,13 @@ export class ProjectWorker {
     const directory = await selectedDirectory(target);
     if (input.action === ProjectAction.ProbeMcp) {
       if (!input.mcp) throw new Error('Не указано подключение MCP.');
-      const server = bindProjectMcp(input.mcp, directory);
-      return {path: directory, mcpTools: await ProjectEnvironment.probe(server, directory, AbortSignal.timeout(PROJECT_LIMITS.commandMs))};
+      const mcp = input.mcp;
+      const probe = () => ProjectEnvironment.probe(bindProjectMcp(mcp, directory), directory, AbortSignal.timeout(PROJECT_LIMITS.commandMs));
+      const mcpTools = input.mcpSecretEnvelope
+        ? await verifyAndSaveMcpToken(mcp, input.mcpSecretEnvelope, token =>
+          ExecutionScope.run({ env: { ...TaskEnvironment.create(), [MCP_WORKER_TOKEN_ENV]: token } }, probe))
+        : await probe();
+      return { path: directory, mcpTools };
     }
     if (input.action === ProjectAction.PreviewPatch) {
       if (!input.previewPatch) throw new Error('Не указан патч запуска.');
