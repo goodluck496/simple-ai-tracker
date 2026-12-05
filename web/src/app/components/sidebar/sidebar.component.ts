@@ -41,6 +41,7 @@ export class SidebarComponent {
   public readonly showWorkspaceDialog = signal(false);
 
   public readonly openQueue = output<string | null>();
+  public readonly openMetrics = output<void>();
   public readonly openAutomation = output<void>();
   public readonly showTags = output<boolean>();
   public readonly showBackups = output<boolean>();

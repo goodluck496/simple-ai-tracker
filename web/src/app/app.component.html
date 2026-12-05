@@ -78,6 +78,7 @@
       [activePage]="boardVisible() ? 'board' : runsVisible() ? 'runs' : 'settings'"
       (openBoard)="openBoard()"
       (openQueue)="openQueue($event)"
+      (openMetrics)="openMetrics()"
       (openAutomation)="openAutomation()"
       (showTags)="showTags.set($event)"
       (showBackups)="showBackups.set($event)"

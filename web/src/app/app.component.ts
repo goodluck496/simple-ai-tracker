@@ -89,6 +89,10 @@ export class AppComponent implements OnInit {
       catchError(() => { this.openAutomation(id); return EMPTY; }), takeUntilDestroyed(this.destroyRef)).subscribe();
   }
 
+  public openMetrics(): void {
+    void this.router.navigate(['/automation/runs', 'metrics']);
+  }
+
   public openQueue(id: string | null): void {
     void this.router.navigate(['/automation/runs', id ? 'queue' : 'history'], {
       queryParams: id ? { run: id, workspace: this.workspace.current() } : undefined,

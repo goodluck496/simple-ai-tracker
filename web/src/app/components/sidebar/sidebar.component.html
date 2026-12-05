@@ -55,6 +55,12 @@
           <span class="sidebar-text">Запуски агентов</span>
         </button>
 
+        <button pButton severity="secondary" [text]="true" class="sidebar-nav-btn" aria-label="Метрики"
+          (click)="openMetrics.emit()">
+          <i class="pi pi-chart-bar"></i>
+          <span class="sidebar-text">Метрики</span>
+        </button>
+
         <button
           pButton
           severity="secondary"
