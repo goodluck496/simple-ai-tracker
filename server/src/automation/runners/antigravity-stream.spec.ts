@@ -1,3 +1,4 @@
+import { TerminalAgentError } from './terminal-agent-error.js';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import fs from 'node:fs/promises';
@@ -5,7 +6,7 @@ import path from 'node:path';
 import os from 'node:os';
 import { AntigravityStream } from './antigravity-stream.js';
 import { NativeAgentRunner } from './native-runner.js';
-import { ProcessExecutor, type ProcessRequest } from './process-executor.js';
+import { ProcessExecutionError, ProcessExecutor, type ProcessRequest } from './process-executor.js';
 import { DEFAULT_AUTOMATION_SETTINGS, type AgentJob } from '../../../../shared/automation/contracts.js';
 
 test('Antigravity stream emits safe tool metadata and idempotent partial usage replaced by terminal totals', () => {
@@ -84,6 +85,7 @@ test('native Antigravity resumes only explicit conversation and stops on observe
       calls++;
       assert.equal(request.args[request.args.indexOf('--conversation') + 1], 'session-1');
       assert.equal(request.args.includes('--continue'), false);
+      if (mode === 'model') throw new ProcessExecutionError('fixture failed', 1, '', 'error: invalid model selection');
       const send = (value: unknown) => request.onStdout?.(JSON.stringify(value) + '\n');
       send({ event: 'init', conversation_id: mode === 'wrong' ? 'session-2' : 'session-1', init: { permission_mode: 'always-proceed' } });
       for (const index of [1, 1, 2, 2, ...(mode === 'limit' ? [3] : [])])
@@ -101,8 +103,13 @@ test('native Antigravity resumes only explicit conversation and stops on observe
     const runner = new NativeAgentRunner('antigravity', new Fixture(), { async verify() {} });
     assert.equal(JSON.parse((await runner.run(job, () => {})).text).verdict, 'pass');
     assert.deepEqual(sessions, ['session-1']);
-    mode = 'limit'; await assert.rejects(runner.run(job, () => {}), /предел 2/);
+    mode = 'limit';
+    await assert.rejects(runner.run(job, () => {}), (error: unknown) =>
+      error instanceof TerminalAgentError && /предел 2/.test(error.message));
+    mode = 'model';
+    await assert.rejects(runner.run(job, () => {}), (error: unknown) =>
+      error instanceof TerminalAgentError && error.message.includes('«fixture»'));
     mode = 'wrong'; await assert.rejects(runner.run(job, () => {}), /different conversation/);
-    assert.equal(calls, 3, 'Exactly one native process per runner invocation');
+    assert.equal(calls, 4, 'Exactly one native process per runner invocation');
   } finally { await fs.rm(cwd, { recursive: true, force: true }); }
 });
