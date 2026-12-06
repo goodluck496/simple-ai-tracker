@@ -293,7 +293,7 @@
         </div>
       }
       @else if (activeTab === tab.Team) {
-        <div class="tab-pane-content" [attr.inert]="settingsScope === 'task' && !taskTeamReady ? '' : null">
+        <div class="tab-pane-content team-tab-content" [attr.inert]="settingsScope === 'task' && !taskTeamReady ? '' : null">
           @if (settingsScope === 'task') {
             <p class="hint">Здесь настраиваются роли, модели и инструкции для задачи {{ selectedTask }}. Новые подключения моделей добавляются в настройках проекта.</p>
           } @else if (baseTeam) {
@@ -339,7 +339,7 @@
               <!-- MASTER: Table of agents -->
               <div class="team-master-panel">
                 @if (settings.agents.length) {
-                  <div class="team-table-scroll">
+                  <div class="team-table-scroll" tabindex="0" role="region" aria-label="Таблица профилей агентов">
                     <p-table
                       [value]="settings.agents"
                       dataKey="id"
@@ -371,7 +371,7 @@
                             <span class="team-cell-primary" [title]="profileName(row)">{{ profileName(row) }}</span>
                           </td>
                           <td class="col-role">
-                            <span class="team-cell-text" [title]="roleLabel(row.role)">{{ roleLabel(row.role) }}</span>
+                            <span class="team-cell-text" [title]="roleLabel(row.role)">{{ roleLabel(row.role).split(' — ')[0] }}</span>
                           </td>
                           <td class="col-runner">
                             <span class="team-cell-text" [title]="runnerLabel(row.runner)">{{ runnerLabel(row.runner) }}</span>
