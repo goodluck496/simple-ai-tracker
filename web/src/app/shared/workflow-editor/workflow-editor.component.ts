@@ -28,6 +28,7 @@ import {
   type WorkflowRunState,
 } from '../../../../../shared/automation/workflow-graph';
 import { WorkflowEngine } from '../../../../../shared/automation/workflow-engine';
+import { compareWorkflowGraphs, type WorkflowDifference } from '../../../../../shared/automation/workflow-diff';
 import { AgentPlaybooks } from '../../../../../shared/automation/agent-playbooks';
 import { WORKFLOW_PRESETS } from '../../../../../shared/automation/workflow-migration';
 import { WorkflowGraphValidator, type WorkflowValidationIssue } from '../../../../../shared/automation/workflow-validator';
@@ -407,6 +408,26 @@ export class WorkflowEditorComponent implements OnInit, OnChanges, OnDestroy {
 
   public get graphHistory(): WorkflowGraphSnapshot[] {
     return this.settings?.workflowGraphHistory ?? [];
+  }
+
+  public historyComparison?: { version: string; target: string; changes: WorkflowDifference[] };
+  public readonly changeNames = { added: 'Добавлено', removed: 'Удалено', changed: 'Изменено' };
+  public readonly fieldNames: Partial<Record<string, string>> = {
+    name: 'название', label: 'подпись', description: 'инструкции', entryNodeId: 'стартовый узел',
+    profileId: 'профиль агента', accessMode: 'права', role: 'роль', kind: 'тип',
+    commands: 'команды проверок', checkIndices: 'выбранные проверки', on: 'исход',
+    from: 'источник', to: 'назначение', condition: 'условие', conditionExpr: 'условие',
+    config: 'настройки действия', maxTraversals: 'лимит проходов', policies: 'правила',
+    mcpServers: 'MCP', skillIds: 'навыки', subGraph: 'микро-граф',
+  };
+
+  public compareHistorySnapshot(snapshot: WorkflowGraphSnapshot): void {
+    const graph = this.draftGraph ?? WorkflowEngine.resolveGraph(this.settings);
+    this.historyComparison = {
+      version: snapshot.version,
+      target: this.draftGraph ? 'текущий черновик' : 'текущий граф',
+      changes: compareWorkflowGraphs(snapshot.graph, graph),
+    };
   }
 
   public commitDraft(): void {

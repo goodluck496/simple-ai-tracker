@@ -178,7 +178,8 @@
 <p-contextmenu #canvasContextMenu [model]="contextMenuItems" appendTo="body" />
 
 <p-dialog [(visible)]="showHistoryDialog" [modal]="true" [dismissableMask]="true" [draggable]="false"
-  header="История версий графа и резервные копии" [style]="{ width: 'min(700px, 94vw)' }" appendTo="body">
+  header="История версий графа и резервные копии" [style]="{ width: 'min(800px, 94vw)' }"
+  (onHide)="historyComparison = undefined" appendTo="body">
   <div class="history-dialog">
     <div class="history-top-actions">
       <button pButton type="button" size="small" severity="secondary" [outlined]="true"
@@ -202,16 +203,41 @@
                 {{ snap.savedAt | date:'dd.MM.yyyy HH:mm:ss' }} · {{ snap.nodeCount }} узлов · {{ snap.edgeCount }} связей
               </div>
             </div>
+            <div class="history-version-actions">
+              <button pButton type="button" size="small" severity="secondary" [outlined]="true"
+                label="Сравнить" (click)="compareHistorySnapshot(snap)"></button>
             @if (editable) {
               <button pButton type="button" size="small" severity="info" [outlined]="true"
                 icon="pi pi-replay" label="Загрузить в черновик"
                 (click)="restoreHistorySnapshot(snap)"></button>
             }
+            </div>
           </div>
         }
       </div>
     } @else {
       <p class="history-empty">История пока пуста — первый снимок появится после следующего нажатия «Применить и сохранить граф».</p>
+    }
+
+    @if (historyComparison; as comparison) {
+      <section aria-live="polite">
+        <h3>{{ comparison.version }} → {{ comparison.target }}</h3>
+        @if (comparison.changes.length) {
+          <ul>
+            @for (change of comparison.changes; track change.key) {
+              <li>
+                {{ changeNames[change.change] }} · {{ change.name }}
+                @for (field of change.fields ?? []; track field) {
+                  <span> · {{ fieldNames[field] ?? field }}</span>
+                }
+              </li>
+            }
+          </ul>
+        } @else {
+          <p>Различий в настройках маршрута нет.</p>
+        }
+        <small>Сравнение учитывает привязку к профилю. Модели хранятся в профилях команды.</small>
+      </section>
     }
 
     @if (editable) {

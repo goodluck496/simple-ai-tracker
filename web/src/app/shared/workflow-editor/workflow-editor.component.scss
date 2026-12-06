@@ -417,3 +417,9 @@
   padding: .75rem;
   overflow-wrap: anywhere;
 }
+.history-version-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: .5rem;
+}

@@ -263,3 +263,15 @@ test('SAT-97: branch acceptance checks before reviewing the diff and branches on
     assert.equal(result.nextNode?.id, requiresManualTest ? 'branch-manual-review' : 'branch-report');
   }
 });
+
+test('SAT-105: graph comparison reports semantic changes and ignores editor positions', async () => {
+  const { compareWorkflowGraphs } = await import('../../../shared/automation/workflow-diff.js');
+  const graph = WORKFLOW_PRESETS.find(item => item.id === 'clarify-task')!.build(fixtureSettings());
+  const changed = structuredClone(graph);
+  changed.nodes[0].position = { x: 5, y: 15 };
+  assert.deepEqual(compareWorkflowGraphs(graph, changed), []);
+  const removed = changed.edges.pop()!;
+  changed.nodes[0].label = 'Изменённое условие';
+  assert.deepEqual(compareWorkflowGraphs(graph, changed).map(change => [change.key, change.change, change.fields]),
+    [['node:' + changed.nodes[0].id, 'changed', ['label']], ['edge:' + removed.id, 'removed', undefined]]);
+});
