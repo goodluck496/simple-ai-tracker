@@ -6,18 +6,27 @@ import { CompactProgress } from '../../../../shared/automation/compact-progress.
 /** A graph belongs to this worktree; never reuse the primary checkout's index. */
 export class WorktreeCodeGraph {
   public constructor(private readonly executor = new ProcessExecutor()) {}
-  public async prepare(cwd: string, signal: AbortSignal, progress: (text: string) => void): Promise<void> {
-    try {
-      const stat = await fs.lstat(path.join(cwd, '.codegraph'));
-      if (!stat.isDirectory() || stat.isSymbolicLink()) throw new Error('CodeGraph index must be a private worktree directory.');
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+  public async prepare(cwd: string, signal: AbortSignal, progress: (text: string) => void, sourceProject?: string): Promise<void> {
+    const indexed = await this.hasPrivateIndex(cwd);
+    if (!indexed && (!sourceProject || !await this.hasPrivateIndex(sourceProject))) {
       progress('Индекс CodeGraph отсутствует. Доступен обычный поиск по исходникам.\n');
       return;
     }
     try {
-      await this.executor.run({ command: 'codegraph', args: ['sync', '--quiet', cwd], cwd, signal: AbortSignal.any([signal, AbortSignal.timeout(120000)]), compactProgress: true });
+      await this.executor.run({ command: 'codegraph', args: indexed ? ['sync', '--quiet', cwd] : ['init', cwd],
+        cwd, signal: AbortSignal.any([signal, AbortSignal.timeout(120000)]), compactProgress: true });
     } catch (error) { throw new Error(`CodeGraph preparation failed before calling the agent. Check the host installation/worktree index; no model retry was started. ${CompactProgress.diagnostics(`Error: ${error instanceof Error ? error.message : String(error)}`)}`); }
     progress('Навигация по коду готова: CodeGraph текущей рабочей копии.\n');
+  }
+
+  private async hasPrivateIndex(cwd: string): Promise<boolean> {
+    try {
+      const stat = await fs.lstat(path.join(cwd, '.codegraph'));
+      if (!stat.isDirectory() || stat.isSymbolicLink()) throw new Error('CodeGraph index must be a private worktree directory.');
+      return true;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false;
+      throw error;
+    }
   }
 }

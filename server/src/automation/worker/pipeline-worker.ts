@@ -261,7 +261,7 @@ export class PipelineWorker {
           await phase(RunPhase.Setup, 'Проверка и подготовка зависимостей worktree.');
           await prepareStage();
         }
-        await this.navigation?.prepare(cwd, controller.signal, progress);
+        await this.navigation?.prepare(cwd, controller.signal, progress, path.join(repository, relative));
         const connection = run.settings.connections.find((entry) => entry.id === profile.connectionId)!;
         const stageTaskId = child?.taskId ?? run.taskId;
         const pack = await this.channel.call<Record<string, unknown>>('tracker_get_task', { id: stageTaskId, commentsLimit: 5 });

@@ -10,7 +10,7 @@ test('CodeGraph skips unindexed worktrees and syncs only the existing private in
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'sat-graph-test-')); const calls: ProcessRequest[] = []; const logs: string[] = [];
   class Fixture extends ProcessExecutor {
     public override async run(request: ProcessRequest) {
-      calls.push(request); assert.equal(request.cwd, root); assert.equal(request.compactProgress, true);
+      calls.push(request); assert.equal(request.compactProgress, true);
       return 'PRIVATE_INDEX_OUTPUT';
     }
   }
@@ -26,6 +26,9 @@ test('CodeGraph skips unindexed worktrees and syncs only the existing private in
     class Missing extends ProcessExecutor { public override async run(): Promise<string> { throw new Error('missing'); } }
     await assert.rejects(new WorktreeCodeGraph(new Missing()).prepare(root, signal, () => undefined), /before calling the agent/);
     const sibling = await fs.mkdtemp(path.join(root, 'worktree-'));
+    await graph.prepare(sibling, signal, () => undefined, root);
+    assert.equal(calls.at(-1)?.cwd, sibling);
+    assert.deepEqual(calls.at(-1)?.args, ['init', sibling]);
     await fs.symlink(index, path.join(sibling, '.codegraph'), 'junction');
     await assert.rejects(graph.prepare(sibling, signal, () => undefined), /private worktree directory/);
   } finally { await fs.rm(root, { recursive: true, force: true }); }
