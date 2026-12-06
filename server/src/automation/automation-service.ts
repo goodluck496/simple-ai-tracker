@@ -1140,6 +1140,14 @@ export class AutomationService {
             || typeof receipt.summary !== 'string') {
             throw new TrackerError('VALIDATION_FAILED', 'Workflow node result does not match the selected route.');
           }
+          const evidence = receipt.checkEvidence;
+          if (evidence !== undefined && (node.kind !== WorkflowNodeKind.Check || !evidence || evidence.sha !== commitSha
+            || !Array.isArray(evidence.commands) || evidence.commands.length > 128
+            || evidence.commands.some(command => !command || typeof command.label !== 'string' || command.label.length > 320
+              || (command.exitCode !== null && !Number.isSafeInteger(command.exitCode))
+              || (receipt.trigger === WorkflowEdgeTrigger.Pass && command.exitCode !== 0)))) {
+            throw new TrackerError('VALIDATION_FAILED', 'Workflow check evidence does not match the commit or result.');
+          }
           return receipt;
         };
         while (wfStepped.outcome === 'continue' && wfStepped.nextNode && actionHops < 6) {
@@ -1154,6 +1162,7 @@ export class AutomationService {
               trigger: result.trigger,
               now,
               summary: result.summary,
+              checkEvidence: result.checkEvidence,
               conditionContext: wfConditionCtx,
             });
             continue;

@@ -159,6 +159,16 @@
           @if (detail.verdict) { <p>Вердикт · {{ detail.verdict }}</p> }
           @if (detail.elapsedSeconds !== undefined) { <p>Время · {{ detail.elapsedSeconds }} с</p> }
           @if (detail.tokens !== undefined) { <p>Токены · {{ detail.tokens }}</p> }
+          @if (detail.checkEvidence; as evidence) {
+            <p>Коммит <code [title]="evidence.sha">{{ evidence.sha.slice(0, 12) }}</code></p>
+            <ul>
+              @for (command of evidence.commands; track $index) {
+                <li><code>{{ command.label }}</code> · {{ command.exitCode === null ? 'код выхода недоступен' : 'код ' + command.exitCode }}</li>
+              } @empty {
+                <li>Команды не выполнялись</li>
+              }
+            </ul>
+          }
         </section>
       }
     </div>

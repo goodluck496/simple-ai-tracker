@@ -678,6 +678,9 @@ export class PipelineWorker {
           if ((await git(['rev-parse', 'HEAD'], cwd)).trim() !== sha || await checkpoint.fingerprint() !== before) {
             throw new Error('Workflow node changed the tested commit or worktree.');
           }
+          if (receipt.checkEvidence) {
+            for (const command of receipt.checkEvidence.commands) command.label = redact(command.label).slice(0, 320);
+          }
           workflowReceipts.push({ ...receipt, summary: redact(receipt.summary).slice(0, 400) });
           saved.workflowReceipts = workflowReceipts;
           saved.pendingWorkflowNode = undefined;

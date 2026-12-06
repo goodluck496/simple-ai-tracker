@@ -399,6 +399,7 @@ export class WorkflowEditorComponent implements OnInit, OnChanges, OnDestroy {
       limit: edge?.maxTraversals,
       condition: condition ? describeCondition(condition) : undefined,
       actual: result?.conditionValue,
+      checkEvidence: result?.checkEvidence,
       summary: result?.summary, verdict: result?.verdict, tokens: result?.tokens,
       elapsedSeconds: Number.isFinite(elapsed) && elapsed >= 0 ? Math.round(elapsed / 1000) : undefined,
     };

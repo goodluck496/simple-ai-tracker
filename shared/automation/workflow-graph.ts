@@ -256,6 +256,11 @@ export const WorkflowNodeStatus = {
 } as const;
 export type WorkflowNodeStatus = typeof WorkflowNodeStatus[keyof typeof WorkflowNodeStatus];
 
+export interface WorkflowCheckEvidence {
+  sha: string;
+  commands: { label: string; exitCode: number | null }[];
+}
+
 export interface WorkflowTraceEntry {
   nodeId: string;
   edgeId?: string;
@@ -266,6 +271,7 @@ export interface WorkflowTraceEntry {
   tokens?: number;
   summary?: string;
   conditionValue?: string;
+  checkEvidence?: WorkflowCheckEvidence;
 }
 
 export interface WorkflowParallelBranchState {

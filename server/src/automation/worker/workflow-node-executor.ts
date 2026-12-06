@@ -5,7 +5,8 @@ import type { ExecutableWorkflowNode, WorkflowNodeReceipt } from '../../../../sh
 import { WorkflowEdgeTrigger, WorkflowNodeKind } from '../../../../shared/automation/workflow-graph.js';
 import { assertProjectCheckScripts, readProjectPackageManager } from '../package-manager.js';
 import { bindProjectMcp, projectMcpTransport } from '../runners/mcp-transport.js';
-import type { ProcessExecutor } from '../runners/process-executor.js';
+import { CompactProgress } from '../../../../shared/automation/compact-progress.js';
+import { ProcessExecutionError, type ProcessExecutor } from '../runners/process-executor.js';
 import { TaskEnvironment } from '../runners/task-environment.js';
 import { WorkflowActionRunner } from '../workflow-action-runner.js';
 
@@ -46,19 +47,26 @@ export async function executeWorkflowNode(
   const commands = node.commands?.length ? node.commands
     : node.checkIndices?.length ? node.checkIndices.map(index => run.settings.checks[index]).filter(command => command !== undefined)
       : run.settings.checks;
+  const checkEvidence: NonNullable<WorkflowNodeReceipt['checkEvidence']> = { sha, commands: [] };
   let commandLabel = node.label;
   try {
     await assertProjectCheckScripts(cwd, commands);
     const project = await readProjectPackageManager(cwd);
     for (const configured of commands) {
       const command = projectCommand(configured, project);
-      commandLabel = `${command.command} ${command.args.join(' ')}`;
-      await executor.run({ ...command, cwd, env, signal, compactProgress: true });
+      commandLabel = CompactProgress.command(command.command, command.args);
+      try {
+        await executor.run({ ...command, cwd, env, signal, compactProgress: true });
+        checkEvidence.commands.push({ label: commandLabel, exitCode: 0 });
+      } catch (error) {
+        checkEvidence.commands.push({ label: commandLabel, exitCode: error instanceof ProcessExecutionError ? error.exitCode : null });
+        throw error;
+      }
     }
-    return { nodeId: node.id, trigger: WorkflowEdgeTrigger.Pass, summary: `${node.label} · выполнено проверок ${commands.length}` };
+    return { nodeId: node.id, trigger: WorkflowEdgeTrigger.Pass, checkEvidence, summary: `${node.label} · выполнено проверок ${commands.length}` };
   } catch (error) {
     signal.throwIfAborted();
     return { nodeId: node.id, trigger: WorkflowEdgeTrigger.CheckFailed,
-      summary: `${commandLabel} · ${error instanceof Error ? error.message : String(error)}` };
+      checkEvidence, summary: `${commandLabel} · ${error instanceof Error ? error.message : String(error)}` };
   }
 }

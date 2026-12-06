@@ -323,6 +323,13 @@ it('SAT-91: queue uses actual HTTP and per-node check outcomes', async () => {
       const receipts: WorkflowNodeReceipt[] = [];
       let completed;
       for (let index = 0; index <= expected.length; index++) {
+        if (index === expected.length && status === 200) {
+          const forged = receipts.map(receipt => receipt.checkEvidence
+            ? { ...receipt, checkEvidence: { ...receipt.checkEvidence, sha: '0'.repeat(40) } } : receipt);
+          assert.throws(() => automation.completeWorkerStage([run.id, run.leaseToken!, {
+            verdict: AgentVerdict.Pass, summary: 'Development finished',
+          }, 'sat/fixture', sha], forged), /evidence does not match/);
+        }
         const result = automation.completeWorkerStage([run.id, run.leaseToken, {
           verdict: AgentVerdict.Pass, summary: 'Development finished',
         }, 'sat/fixture', sha], receipts);
@@ -340,7 +347,14 @@ it('SAT-91: queue uses actual HTTP and per-node check outcomes', async () => {
       assert.equal(completed?.workflowState?.activeNodeId, 'error');
       assert.equal(receipts.length, expected.length);
       assert.equal(receipts.at(-1)?.trigger, status === 503 ? WorkflowEdgeTrigger.Error : WorkflowEdgeTrigger.CheckFailed);
-      if (status === 200) assert.equal(receipts[1]?.trigger, WorkflowEdgeTrigger.Pass);
+      if (status === 200) {
+        assert.equal(receipts[1]?.trigger, WorkflowEdgeTrigger.Pass);
+        const evidence = automation.detail(run.id).run.workflowState?.trace
+          .filter(entry => entry.checkEvidence).map(entry => [
+            entry.nodeId, entry.checkEvidence?.sha, entry.checkEvidence?.commands.map(command => command.exitCode),
+          ]);
+        assert.deepEqual(evidence, [['check-a', sha, [0]], ['check-b', sha, [7]]]);
+      }
       status = 200;
     }
     assert.equal(requests, 2);

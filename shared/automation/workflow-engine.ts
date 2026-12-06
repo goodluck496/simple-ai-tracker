@@ -25,6 +25,7 @@ import {
   type WorkflowParallelBranchState,
   type WorkflowRunState,
   type WorkflowTraceEntry,
+  type WorkflowCheckEvidence,
 } from './workflow-graph.js';
 
 export interface WorkflowConditionContext {
@@ -45,6 +46,7 @@ export interface WorkflowStepInput {
   verdict?: AgentVerdict;
   tokens?: number;
   summary?: string;
+  checkEvidence?: WorkflowCheckEvidence;
   conditionContext?: WorkflowConditionContext;
 }
 
@@ -293,6 +295,7 @@ export class WorkflowEngine {
         if (input.verdict) last.verdict = input.verdict;
         if (input.tokens !== undefined) last.tokens = input.tokens;
         if (input.summary) last.summary = input.summary.slice(0, 400);
+        if (input.checkEvidence) last.checkEvidence = input.checkEvidence;
       } else {
         trace.push({
           nodeId: currentId,
@@ -302,6 +305,7 @@ export class WorkflowEngine {
           ...(input.verdict ? { verdict: input.verdict } : {}),
           ...(input.tokens !== undefined ? { tokens: input.tokens } : {}),
           ...(input.summary ? { summary: input.summary.slice(0, 400) } : {}),
+          ...(input.checkEvidence ? { checkEvidence: input.checkEvidence } : {}),
         });
       }
     };
