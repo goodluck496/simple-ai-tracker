@@ -119,12 +119,12 @@ function formatUptime(ms) {
   return `${seconds} сек.`;
 }
 
-function isDockerContainerRunning(container = 'simple-ai-tracker') {
+function dockerContainerState(container) {
   try {
-    const res = spawnSync('docker', ['ps', '-q', '-f', `name=^/${container}$`, '-f', `name=^${container}$`], { windowsHide: true, encoding: 'utf8' });
-    return res.status === 0 && res.stdout.trim().length > 0;
+    const res = spawnSync('docker', ['inspect', '-f', '{{.State.Status}}', container], { windowsHide: true, encoding: 'utf8' });
+    return res.status === 0 ? res.stdout.trim() : undefined;
   } catch {
-    return false;
+    return undefined;
   }
 }
 
@@ -166,7 +166,9 @@ function parseCliArgs() {
   const container = getArgValue('--container') ?? process.env.SAT_CONTAINER ?? 'simple-ai-tracker';
   const rawWorkspace = getArgValue('--workspace') || process.env.SAT_WORKSPACE;
   const discovered = command === 'start' && Boolean(rawWorkspace) && flags.includes('--discovered-workspace');
-  const isDocker = flags.includes('--docker') ? true : flags.includes('--local') ? false : isDockerContainerRunning(container);
+  const containerState = dockerContainerState(container);
+  const explicitLocal = flags.includes('--local');
+  const isDocker = flags.includes('--docker') || (!explicitLocal && !!containerState);
   const isLocal = !isDocker;
   const workspace = discovered ? rawWorkspace : resolveWorkspace(rawWorkspace, workspaceRegistry(isLocal));
   const lines = parseInt(getArgValue('--lines') ?? '40', 10);
@@ -179,6 +181,7 @@ function parseCliArgs() {
     workspace,
     isLocal,
     isDocker,
+    explicitLocal,
     container,
     lines,
     follow,
@@ -286,6 +289,11 @@ async function startOneService(workspace, opts, discovery) {
 }
 
 async function startService(opts) {
+  const state = dockerContainerState(opts.container);
+  if (opts.isDocker ? state !== 'running' : fs.existsSync(path.join(ROOT, '.docker-starting'))
+    || (!!state && (!opts.explicitLocal || ['running', 'restarting', 'paused', 'removing'].includes(state)))) {
+    throw new Error('Нельзя запустить воркер в выбранном режиме. Для Docker дождитесь готовности контейнера, для локального режима сначала остановите контейнер.');
+  }
   const registry = workspaceRegistry(opts.isLocal);
   const knownWorkspaces = getRegisteredWorkspaces(registry).map(w => w.name);
   const discovery = { knownWorkspaces, registry, container: opts.isDocker ? opts.container : undefined };
@@ -344,6 +352,11 @@ async function stopOneHost(host) {
   for (const childPid of host.children || []) {
     if (isAlive(childPid)) killProcessTree(childPid);
   }
+  const pids = [host.pid, ...(host.children || [])];
+  const killDeadline = Date.now() + 2500;
+  while (Date.now() < killDeadline && pids.some(isAlive)) await delay(150);
+  const remaining = pids.filter(isAlive);
+  if (remaining.length) throw new Error(`Старый воркер не остановлен (PID: ${remaining.join(', ')}). Запуск прерван, чтобы избежать блокировки SQLite.`);
 
   // Очистка coordination.sqlite
   if (host.dbPath && fs.existsSync(host.dbPath)) {

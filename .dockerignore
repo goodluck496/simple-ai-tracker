@@ -4,6 +4,7 @@ node_modules/
 # Build output
 dist/
 .angular/
+.docker-starting
 
 # Database and runtime data
 data/

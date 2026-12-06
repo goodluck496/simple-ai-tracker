@@ -19,8 +19,8 @@ import { pathToFileURL } from 'node:url';
  * пробрасываются, и запросы падают с `SQLITE_PROTOCOL: locking protocol`.
  * Поэтому при живом контейнере stdio MCP просто проксируется внутрь него:
  * `docker exec -i <container> node dist/server/mcp.mjs`. Тогда базу открывает
- * ровно один процесс — сервер трекера в контейнере.
- * Отключить проксирование: SAT_MCP_LOCAL=1. Другое имя контейнера: SAT_DOCKER_CONTAINER.
+ * процессы одной ОС. Если контейнер существует, но не работает, не открываем
+ * его БД с хоста. Для локального режима остановите Docker и задайте SAT_MCP_LOCAL=1.
  */
 const dockerContainer = process.env.SAT_DOCKER_CONTAINER ?? 'simple-ai-tracker';
 const useLocal = process.env.SAT_MCP_LOCAL === '1';
@@ -83,11 +83,11 @@ function build() {
 }
 
 /** Контейнер трекера реально запущен? `docker inspect` отвечает быстро и не шумит в stdout. */
-function dockerContainerRunning() {
-  if (useLocal || !dockerContainer) return false;
-  const probe = spawnSync('docker', ['inspect', '-f', '{{.State.Running}}', dockerContainer],
+function dockerContainerState() {
+  if (!dockerContainer) return undefined;
+  const probe = spawnSync('docker', ['inspect', '-f', '{{.State.Status}}', dockerContainer],
     { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true });
-  return probe.status === 0 && probe.stdout.trim() === 'true';
+  return probe.status === 0 ? probe.stdout.trim() : undefined;
 }
 
 /** Прозрачный stdio-прокси в контейнер: JSON-RPC идёт через `docker exec -i`. */
@@ -105,7 +105,15 @@ function runInDocker(container) {
   child.on('exit', code => process.exit(code ?? 1));
 }
 
-if (dockerContainerRunning()) {
+const containerState = dockerContainerState();
+const dockerStarting = fs.existsSync(path.join(appRoot, '.docker-starting'));
+if (dockerStarting || (containerState && containerState !== 'running' && !useLocal)
+  || (useLocal && ['running', 'restarting', 'paused', 'removing'].includes(containerState))) {
+  logToStderr('Docker запускается или удерживает БД. Дождитесь npm run docker:check, затем переподключите MCP. Для локального режима сначала остановите контейнер.');
+  process.exit(1);
+}
+
+if (containerState === 'running') {
   // Локальная сборка в docker-режиме не нужна: сервер уже собран в образе.
   runInDocker(dockerContainer);
 } else {

@@ -8,7 +8,8 @@
     "node": ">=22.5.0"
   },
   "scripts": {
-    "docker:run": "npm run audit:workspaces && npm run worker:stop && docker compose up -d --build && node scripts/worker-service.mjs start --docker",
+    "docker:run": "node scripts/docker-run.mjs",
+    "docker:check": "node scripts/check-docker-app.mjs",
     "build": "npm run build:server && npm run build:web",
     "build:server": "node scripts/build-server.mjs",
     "build:web": "ng build",

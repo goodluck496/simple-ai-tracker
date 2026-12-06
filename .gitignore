@@ -27,6 +27,7 @@ Thumbs.db
 
 # Local automation runtime artifacts
 .sat/
+.docker-starting
 patches/
 *.patch
 

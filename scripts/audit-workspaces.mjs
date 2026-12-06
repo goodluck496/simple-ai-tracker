@@ -116,7 +116,7 @@ function auditDbFile(filePath) {
   }
 
   for (const mcp of settings.mcpServers || []) {
-    if (mcp.command && !commandExists(mcp.command)) {
+    if (mcp.command && !args.includes('--skip-host-executables') && !commandExists(mcp.command)) {
       issues.push({
         severity: 'error',
         code: 'MCP_COMMAND_MISSING',

@@ -88,6 +88,12 @@ export function createApiServer(app: AppContainer, options: ApiServerOptions = {
     let url: URL;
     try { url = resolveUrl(req); }
     catch { sendJson(res, 400, { error: { code: 'VALIDATION_FAILED', message: 'Invalid request URL.' } }); return; }
+    if (req.method === 'GET' && url.pathname === '/healthz') {
+      const ready = staticServer.available;
+      res.setHeader('Cache-Control', 'no-store');
+      sendJson(res, ready ? 200 : 503, { app: 'simple-ai-tracker', status: ready ? 'ok' : 'ui_missing' });
+      return;
+    }
     if (!options.auth) { dispatch(req, res, url); return; }
     void options.auth.handle(req, res, url).then(handled => { if (!handled) dispatch(req, res, url); }).catch(() => {
       if (!res.headersSent) sendJson(res, 500, { error: { code: 'INTERNAL', message: 'Request failed.' } });

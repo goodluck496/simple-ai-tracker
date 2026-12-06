@@ -151,6 +151,30 @@ test('AUTH=false serves UI and permits API reads and mutations without OAuth or 
   }
 });
 
+test('readiness works without Google login and requires a built UI', async () => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'sat-readiness-'));
+  const auth = new GoogleAuth({ enabled: true, clientId: 'test-client', clientSecret: 'test-secret',
+    sessionSecret: secret, redirectUri: 'https://example.com/tracker/api/auth/google/callback' });
+  const app = createContainer({ config: { dbPath: ':memory:', webDistDir: directory }, logger: new SilentLogger() });
+  const server = createApiServer(app, { auth });
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  try {
+    const unavailable = await fetch(base + '/healthz');
+    assert.equal(unavailable.status, 503);
+    assert.deepEqual(await unavailable.json(), { app: 'simple-ai-tracker', status: 'ui_missing' });
+    fs.writeFileSync(path.join(directory, 'index.html'), '<html>Tracker UI</html>');
+    const ready = await fetch(base + '/tracker/healthz');
+    assert.equal(ready.status, 200);
+    assert.deepEqual(await ready.json(), { app: 'simple-ai-tracker', status: 'ok' });
+    assert.equal((await fetch(base + '/api/health')).status, 401);
+  } finally {
+    await new Promise<void>(resolve => server.close(() => resolve()));
+    app.close();
+    fs.rmSync(directory, { recursive: true, force: true });
+  }
+});
+
 test('direct requests work under the configured base path even without nginx', async () => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'sat-base-path-'));
   fs.writeFileSync(path.join(directory, 'index.html'),

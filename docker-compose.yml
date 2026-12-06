@@ -10,6 +10,12 @@ services:
       - ./data:/app/data
     env_file:
       - .env.auth
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4317/healthz', { signal: AbortSignal.timeout(3000) }).then(r => { if (!r.ok) process.exitCode = 1; }).catch(() => { process.exitCode = 1; })"]
+      interval: 5s
+      timeout: 4s
+      retries: 10
+      start_period: 10s
     restart: unless-stopped
 #    environment:
       # Override if needed:
