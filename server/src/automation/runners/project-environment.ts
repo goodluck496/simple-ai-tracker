@@ -140,6 +140,10 @@ export class ProjectEnvironment {
         await client.connect(transport);
         const tools = new Set((await listProjectMcpTools(client, signal)).map(tool => tool.name));
         for (const name of server.tools) if (!tools.has(name)) throw new Error('Required MCP tool unavailable: ' + name);
+        if (server.probeResourceUri) {
+          try { await client.readResource({ uri: server.probeResourceUri }, { signal }); }
+          catch { throw new Error('Configured MCP resource is not readable.'); }
+        }
         return [...tools].sort();
       })(), new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error('MCP preflight timed out.')), 15000); })]);
       signal.throwIfAborted();

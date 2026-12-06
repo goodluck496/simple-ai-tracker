@@ -71,7 +71,10 @@ import { McpRegistryComponent } from './mcp-registry.component';
             <label>Переменная воркера с bearer-токеном<input pInputText [(ngModel)]="tokenEnv" (ngModelChange)="clearInventory()" placeholder="Необязательно" /></label>
           }
         }
-        <label class="token-option"><p-checkbox [(ngModel)]="required" [binary]="true" /> Остановить этап, если подключение недоступно</label>
+        <label>URI ресурса для проверки чтения (необязательно)
+          <input pInputText [(ngModel)]="probeResourceUri" (ngModelChange)="clearInventory()" placeholder="project://status" />
+        </label>
+        <label class="token-option"><p-checkbox [(ngModel)]="required"  [binary]="true" /> Остановить этап, если подключение недоступно</label>
         <p-button label="Получить инструменты с воркера" severity="secondary" [disabled]="!canDiscover || checking" [loading]="checking" (onClick)="discover()" />
         @if (!online) { <p>Воркер не подключён. Можно ввести имена инструментов вручную или добавить подключение и выбрать их позже.</p> }
         @else if (!canDiscover) { <p>Для запуска команды укажите папку проекта в разделе «Проект и проверки».</p> }
@@ -98,6 +101,7 @@ export class ProjectMcpComponent {
   checking = false;
   original?: ProjectMcp;
   required = true;
+  probeResourceUri = '';
   profileId = '';
   profileResults: Record<string, string> = {};
   probingProfile = '';
@@ -157,6 +161,7 @@ export class ProjectMcpComponent {
     this.source = source;
     this.registryOpen = false;
     this.required = server?.required !== false;
+    this.probeResourceUri = server?.probeResourceUri ?? '';
     this.name = server?.name ?? ''; this.transport = server?.url ? 'HTTP' : 'stdio';
     this.url = server?.url ?? ''; this.tokenEnv = server?.url !== undefined ? server.bearerTokenEnvVar ?? '' : '';
     this.queryTokenParameter = server?.url !== undefined ? server.queryToken?.parameter ?? '' : '';
@@ -172,7 +177,9 @@ export class ProjectMcpComponent {
   }
   toolNames(): string[] { return this.tools.split(/[\s,]+/).filter(Boolean); }
   private value(): ProjectMcp {
-    const common = {name:this.name.trim(),roles:this.original?.roles ?? [],tools:this.toolNames(),...(this.required ? {} : {required:false})};
+    const common = {name:this.name.trim(),roles:this.original?.roles ?? [],tools:this.toolNames(),
+      ...(this.required ? {} : {required:false}),
+      ...(this.probeResourceUri.trim() ? {probeResourceUri:this.probeResourceUri.trim()} : {})};
     if (!/^[A-Za-z][\w-]*$/.test(common.name)) throw new Error('Укажите имя MCP без пробелов, например penpot-design.');
     const queryToken = this.queryTokenParameter.trim()
       ? { parameter: this.queryTokenParameter.trim(), envVar: this.storeToken ? MCP_WORKER_TOKEN_ENV : this.queryTokenEnv.trim() }

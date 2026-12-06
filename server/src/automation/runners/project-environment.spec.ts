@@ -53,8 +53,9 @@ test('project MCP probes real stdio handshake and paginated tools; rejects unsup
     await fs.writeFile(path.join(cwd, 'fixture.cjs'), `require('readline').createInterface({input:process.stdin}).on('line',line=>{
       const r=JSON.parse(line); if(r.id===undefined)return;
       let result;
-      if(r.method==='initialize') result={protocolVersion:r.params.protocolVersion,capabilities:{tools:{}},serverInfo:{name:'fixture',version:'1'}};
+      if(r.method==='initialize') result={protocolVersion:r.params.protocolVersion,capabilities:{tools:{},resources:{}},serverInfo:{name:'fixture',version:'1'}};
       else if(r.method==='tools/list') result=r.params?.cursor ? {tools:[{name:'lookup',inputSchema:{type:'object'}}]} : {tools:[],nextCursor:'second'};
+      else if(r.method==='resources/read' && r.params.uri==='project://status') result={contents:[{uri:r.params.uri,text:'private resource receipt'}]};
       else throw Error('Preflight must never call application tools');
       process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:r.id,result})+'\\n');
     });`);
@@ -78,6 +79,9 @@ test('project MCP probes real stdio handshake and paginated tools; rejects unsup
       }
     }
     await assert.rejects(new ProjectEnvironment().prepare({ ...job, profile: { ...job.profile, runner: 'claude-code' } }, () => {}), /does not support managed project MCP/);
+    await fs.writeFile(path.join(cwd, 'docs/agent-environment.json'), JSON.stringify({ version: 1, mcp: [{ ...server, probeResourceUri: 'project://status' }] }));
+    assert.equal((await new ProjectEnvironment().prepare(job, text => lines.push(text))).projectMcp?.length, 1);
+    assert.doesNotMatch(lines.join(''), /private resource receipt/);
     server.tools = ['missing']; await profile();
     await assert.rejects(new ProjectEnvironment().prepare(job, () => {}), /preflight failed: project-data/);
     await fs.writeFile(path.join(cwd, 'docs/agent-environment.json'), JSON.stringify({ version: 1, mcp: [{ ...server, required: false }] }));

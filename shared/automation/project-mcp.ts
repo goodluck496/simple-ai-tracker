@@ -2,7 +2,7 @@ import { AGENT_ROLES, RunnerId, type AgentRole } from './contracts.js';
 
 export const MCP_WORKER_TOKEN_ENV = 'SAT_MCP_STORED_TOKEN';
 
-interface McpOptions { name: string; tools: string[]; roles?: AgentRole[]; required?: boolean; }
+interface McpOptions { name: string; tools: string[]; roles?: AgentRole[]; required?: boolean; probeResourceUri?: string; }
 export type ProjectMcp = McpOptions & (
   {command:string; args:string[]; envVars:string[]; url?:never} |
   {url:string; bearerTokenEnvVar?:string; queryToken?: { parameter: string; envVar: string }; command?:never}
@@ -22,7 +22,9 @@ export function validMcp(value: unknown): value is ProjectMcp {
     || !list(v.tools) || !v.tools.every(tool => !!tool.trim())
     || (v.roles !== undefined && (!list(v.roles) || !v.roles.every(role => AGENT_ROLES.includes(role as AgentRole))))) return false;
   if (v.required !== undefined && typeof v.required !== 'boolean') return false;
-  const keys = ['name','tools','roles','required'];
+  if (v.probeResourceUri !== undefined && (typeof v.probeResourceUri !== 'string'
+    || v.probeResourceUri.length > 2048 || !URL.canParse(v.probeResourceUri))) return false;
+  const keys = ['name','tools','roles','required','probeResourceUri'];
   if (v.url !== undefined) {
     if (typeof v.url !== 'string' || !URL.canParse(v.url)) return false;
     const url = new URL(v.url);
