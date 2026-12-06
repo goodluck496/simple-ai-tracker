@@ -182,10 +182,7 @@ export class WorkflowEngine {
         return idx;
       }
     }
-    const byProfile = settings.pipeline.indexOf(node.profileId);
-    if (byProfile >= 0) return byProfile;
-    const byRole = settings.pipeline.findIndex(pid => settings.agents.find(a => a.id === pid)?.role === node.role);
-    return byRole;
+    return settings.pipeline.indexOf(node.profileId);
   }
 
   public static evaluateCondition(spec: WorkflowConditionSpec, ctx: WorkflowConditionContext): boolean {

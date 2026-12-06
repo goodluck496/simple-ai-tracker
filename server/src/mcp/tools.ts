@@ -432,6 +432,8 @@ export class TrackerToolRegistry {
         case AutomationTool.CheckExecution: return json(service.checkExecution(id(), token(), args['result'], args['phase'] === 'begin'));
         case AutomationTool.Usage: service.usage(id(), token(), requireString(args, 'attemptId'), args['usage'], args['finished'] === true); return json({ ok: true });
         case AutomationTool.Checkpoint: return json(service.checkpoint(id(), token(), requireString(args, 'attemptId'), args['result']));
+        case AutomationTool.CompleteWorkflowNode:
+          return json(service.completeWorkflowNode(id(), token(), requireString(args, 'branch'), requireString(args, 'commitSha'), args['result']));
         case AutomationTool.CompleteStage: {
           const result = args['result'] as {
             screenshots?: unknown; checkFailed?: unknown; checkIds?: string[]; criterionImages?: unknown;

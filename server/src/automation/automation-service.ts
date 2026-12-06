@@ -25,7 +25,7 @@ import { WorkflowEngine } from '../../../shared/automation/workflow-engine.js';
 import { AgentPlaybooks } from '../../../shared/automation/agent-playbooks.js';
 import { WORKFLOW_PRESETS } from '../../../shared/automation/workflow-migration.js';
 import { WorkflowNodeContext } from '../../../shared/automation/workflow-prompt.js';
-import { isWorkerAction, type ExecutableWorkflowNode, type WorkflowNodeReceipt, type WorkflowNodeRequest } from '../../../shared/automation/workflow-execution.js';
+import { isExecutableWorkflowNode, isWorkerAction, type ExecutableWorkflowNode, type WorkflowNodeReceipt, type WorkflowNodeRequest } from '../../../shared/automation/workflow-execution.js';
 import { WorkflowActionKind, WorkflowEdgeTrigger, WorkflowHumanKind, WorkflowNodeKind, WorkflowNodeStatus } from '../../../shared/automation/workflow-graph.js';
 import { supportsProjectMcp } from '../../../shared/automation/project-mcp.js';
 import { PreflightChecker, type PreflightReport } from './preflight.js';
@@ -120,8 +120,10 @@ export class AutomationService {
     if (task.openQuestionsCount) problems.push('В карточке есть открытые вопросы.');
     if (PipelinePolicy.needsPlan(settings, !!task.plan)) problems.push('Для выбранного маршрута нужен план.');
     const nodes = graph.nodes.filter(node => node.kind === WorkflowNodeKind.Agent && reachable.has(node.id));
-    if (settings.workflowGraph && !nodes.some(node => node.id === initial.activeNodeId)) {
-      problems.push('Первый исполняемый узел должен быть агентом.');
+    const entry = graph.nodes.find(node => node.id === initial.activeNodeId);
+    if (settings.workflowGraph && entry?.kind !== WorkflowNodeKind.Agent && !isExecutableWorkflowNode(entry)
+      && !this.isTerminalPlanGate(graph, entry)) {
+      problems.push('Стартовый узел должен быть агентом, проверкой, действием воркера или финальным согласованием плана.');
     }
     const profiles = settings.agents.filter(agent => nodes.some(node => node.kind === WorkflowNodeKind.Agent && agent.id === node.profileId));
     const report = await PreflightChecker.check({ agents: profiles });
@@ -625,9 +627,9 @@ export class AutomationService {
       });
       if (settings.workflowGraph && !integrationRestart) {
         const entry = graph.nodes.find(node => node.id === initialWfState.activeNodeId);
-        if (entry?.kind !== WorkflowNodeKind.Agent) {
+        if (entry?.kind !== WorkflowNodeKind.Agent && !isExecutableWorkflowNode(entry) && !this.isTerminalPlanGate(graph, entry)) {
           throw new TrackerError('VALIDATION_FAILED',
-            'Маршрут запуска должен начинаться с агента после вычисления стартовых условий. Поместите проверки и действия после агента.');
+            'Стартовый узел должен быть агентом, проверкой, действием воркера или финальным согласованием плана.');
         }
       }
       let initialStage = 0;
@@ -772,6 +774,9 @@ export class AutomationService {
     const reason = RunBudget.reason(run, Date.parse(this.clock.now()), true);
     if (reason) throw new TrackerError('CONFLICT', reason);
     if (resolver !== (run.status === RunStatus.Integrating)) throw new TrackerError('CONFLICT', 'Execution phase does not match the requested agent.');
+    if (!resolver && this.hasActiveWorkflowGate(run)) {
+      throw new TrackerError('CONFLICT', 'The active workflow node must complete before starting an agent.');
+    }
     if (!run.trustedExecution && resolver && (run.usageAttempts ?? []).filter(a => a.kind === 'resolver').length >= (run.settings.maxResolverCalls ?? 1)) throw new TrackerError('CONFLICT', 'Conflict resolver call budget exhausted.');
     const agent = resolver ? run.settings.agents.find(entry => entry.role === AgentRole.Developer) : TaskRouting.profile(run.settings, run.stage, run.routing);
     if (!agent) throw new TrackerError('CONFLICT', 'Pipeline has no current stage.');
@@ -906,6 +911,100 @@ export class AutomationService {
         finished: a.finished || finished, usage: sample ?? a.usage }) });
     });
   }
+  public completeWorkflowNode(id: string, token: string, branch: string, sha: string, value: unknown): AgentRun {
+    return this.runs.db.transaction(() => {
+      const run = this.owned(id, token);
+      const graph = run.settings.workflowGraph;
+      const state = run.workflowState;
+      const node = graph?.nodes.find(item => item.id === state?.activeNodeId);
+      if (run.status !== RunStatus.Running || !graph || !state
+        || !run.checkout || branch !== `sat/${id}` || sha !== run.checkout.baseSha) {
+        throw new TrackerError('CONFLICT', 'Workflow node requires the original run checkout and an active lease.');
+      }
+      const completion = value as { edgeTraversals?: unknown; receipt?: unknown } | undefined;
+      if (JSON.stringify(completion?.edgeTraversals) !== JSON.stringify(state.edgeTraversals)) {
+        throw new TrackerError('CONFLICT', 'Workflow route changed before receipt submission.');
+      }
+      if (this.isTerminalPlanGate(graph, node) && completion?.receipt === undefined) {
+        const now = this.clock.now();
+        const summary = 'Ожидается ручное согласование плана.';
+        const updated: AgentRun = { ...run, branch, commitSha: sha, summary, updatedAt: now,
+          status: RunStatus.Waiting, leaseToken: null, workflowState: { ...state, nodeStatus: WorkflowNodeStatus.WaitingHuman,
+            trace: state.trace.map((entry, index) => index === state.trace.length - 1
+              ? { ...entry, status: WorkflowNodeStatus.WaitingHuman, summary } : entry) } };
+        this.runs.save(updated);
+        this.runs.event(id, 'workflow_action', summary, now);
+        return updated;
+      }
+      if (!isExecutableWorkflowNode(node)) throw new TrackerError('CONFLICT', 'Active workflow node cannot accept a worker result.');
+      const receipt = this.validateWorkflowReceipt(node, completion?.receipt, sha);
+      if (node.kind === WorkflowNodeKind.Check && !receipt.checkEvidence) {
+        throw new TrackerError('VALIDATION_FAILED', 'Startup check requires evidence for the original commit.');
+      }
+      const task = this.tasks.getTaskCard(run.taskId);
+      const now = this.clock.now();
+      let { trigger, summary } = receipt;
+      if (node.kind === WorkflowNodeKind.Check && (node.baselineCheckId || (node.requireReproducedFailure
+        && (trigger !== WorkflowEdgeTrigger.CheckFailed || !receipt.checkEvidence?.commands.some(command => (command.exitCode ?? 0) > 0))))) {
+        trigger = WorkflowEdgeTrigger.Error;
+        summary = node.baselineCheckId ? 'Для повторной проверки нужен исправленный коммит.'
+          : 'Регрессия не воспроизведена на исходном коммите.';
+      }
+      const step = WorkflowEngine.step(graph, state, { trigger, now, summary, checkEvidence: receipt.checkEvidence,
+        conditionContext: { taskType: task.type, hasPlan: !!task.plan, requiresManualTest: task.requiresManualTest,
+          touchesUi: WorkflowEngine.detectTouchesUi({ tags: task.tags, planContent: task.plan?.content }) } });
+      const next = step.nextNode;
+      let updated: AgentRun = { ...run, branch, commitSha: sha, summary, updatedAt: now, workflowState: step.state };
+      if ((step.outcome === 'continue' || step.outcome === 'escalated') && next?.kind === WorkflowNodeKind.Agent) {
+        let stage = WorkflowEngine.resolveStageIndex(graph, next.id, run.settings);
+        if (stage < 0 && run.settings.agents.some(agent => agent.id === next.profileId)) {
+          stage = run.settings.pipeline.length;
+          updated.settings = { ...run.settings, pipeline: [...run.settings.pipeline, next.profileId] };
+        }
+        if (stage < 0) throw new TrackerError('VALIDATION_FAILED', 'Workflow agent profile is not configured.');
+        updated.stage = stage;
+      } else if (step.outcome === 'waiting_human') {
+        updated.status = next?.kind === WorkflowNodeKind.Human && next.humanKind === 'review' ? RunStatus.Review : RunStatus.Waiting;
+      } else if (step.outcome === 'completed') {
+        updated.status = RunStatus.Review;
+      } else if (step.outcome !== 'continue' || !isExecutableWorkflowNode(next)) {
+        updated.status = RunStatus.Failed;
+        if (step.outcome === 'continue') updated.summary = `Узел «${next?.label ?? '?'}» требует результата этапа агента.`;
+      }
+      if (updated.status !== RunStatus.Running) {
+        updated.leaseToken = null;
+        if (updated.status !== RunStatus.Waiting) updated.finishedAt = now;
+      }
+      this.runs.save(updated);
+      this.runs.event(id, updated.status === RunStatus.Failed ? 'failed' : 'workflow_action', updated.summary.slice(0, 400), now);
+      return updated;
+    });
+  }
+
+  private hasActiveWorkflowGate(run: AgentRun): boolean {
+    const graph = run.settings.workflowGraph;
+    const node = graph?.nodes.find(item => item.id === run.workflowState?.activeNodeId);
+    return !!graph && (isExecutableWorkflowNode(node) || this.isTerminalPlanGate(graph, node));
+  }
+
+  private validateWorkflowReceipt(node: ExecutableWorkflowNode, value: unknown, sha: string): WorkflowNodeReceipt {
+    const receipt = value as WorkflowNodeReceipt | undefined;
+    const failure = node.kind === WorkflowNodeKind.Check ? WorkflowEdgeTrigger.CheckFailed : WorkflowEdgeTrigger.Error;
+    if (!receipt || receipt.nodeId !== node.id || (receipt.trigger !== WorkflowEdgeTrigger.Pass && receipt.trigger !== failure)
+      || typeof receipt.summary !== 'string' || receipt.summary.length > 400) {
+      throw new TrackerError('VALIDATION_FAILED', 'Workflow node result does not match the selected route.');
+    }
+    const evidence = receipt.checkEvidence;
+    if (evidence !== undefined && (node.kind !== WorkflowNodeKind.Check || !evidence || evidence.sha !== sha
+      || !Array.isArray(evidence.commands) || evidence.commands.length > 128
+      || evidence.commands.some(command => !command || typeof command.label !== 'string' || command.label.length > 320
+        || (command.exitCode !== null && !Number.isSafeInteger(command.exitCode))
+        || (receipt.trigger === WorkflowEdgeTrigger.Pass && command.exitCode !== 0)))) {
+      throw new TrackerError('VALIDATION_FAILED', 'Workflow check evidence does not match the commit or result.');
+    }
+    return receipt;
+  }
+
   public completeWorkerStage(
     args: [id: string, token: string, outcome: AgentOutcome, branch: string, sha: string,
       screenshots?: unknown, checkFailed?: boolean, checkIds?: string[], criterionImages?: unknown],
@@ -925,6 +1024,9 @@ export class AutomationService {
     return this.runs.db.transaction(() => {
       const run = this.owned(id, token);
       if (run.status !== RunStatus.Running) throw new TrackerError('CONFLICT', 'Pipeline is already complete.');
+      if (this.hasActiveWorkflowGate(run)) {
+        throw new TrackerError('CONFLICT', 'An agent result cannot complete the active workflow node.');
+      }
       if (!outcome || !AGENT_VERDICTS.includes(outcome.verdict) || typeof outcome.summary !== 'string') throw new TrackerError('VALIDATION_FAILED', 'Invalid agent verdict.');
       if (!/^[a-f0-9]{40,64}$/.test(commitSha) || !/^sat\/[\w-]+$/.test(branch)) throw new TrackerError('VALIDATION_FAILED', 'Worker must provide branch and commit SHA.');
       const profile = run.settings.agents.find((agent) => agent.id === run.settings.pipeline[run.stage])!;
@@ -1182,20 +1284,7 @@ export class AutomationService {
           const index = receiptIndex++;
           const receipt = receipts[index];
           if (!receipt) throw new WorkflowNodePending({ index, node });
-          const failure = node.kind === WorkflowNodeKind.Check ? WorkflowEdgeTrigger.CheckFailed : WorkflowEdgeTrigger.Error;
-          if (receipt.nodeId !== node.id || (receipt.trigger !== WorkflowEdgeTrigger.Pass && receipt.trigger !== failure)
-            || typeof receipt.summary !== 'string') {
-            throw new TrackerError('VALIDATION_FAILED', 'Workflow node result does not match the selected route.');
-          }
-          const evidence = receipt.checkEvidence;
-          if (evidence !== undefined && (node.kind !== WorkflowNodeKind.Check || !evidence || evidence.sha !== commitSha
-            || !Array.isArray(evidence.commands) || evidence.commands.length > 128
-            || evidence.commands.some(command => !command || typeof command.label !== 'string' || command.label.length > 320
-              || (command.exitCode !== null && !Number.isSafeInteger(command.exitCode))
-              || (receipt.trigger === WorkflowEdgeTrigger.Pass && command.exitCode !== 0)))) {
-            throw new TrackerError('VALIDATION_FAILED', 'Workflow check evidence does not match the commit or result.');
-          }
-          return receipt;
+          return this.validateWorkflowReceipt(node, receipt, commitSha);
         };
         while (wfStepped.outcome === 'continue' && wfStepped.nextNode && actionHops < 6) {
           const nextNode = wfStepped.nextNode;
@@ -1236,7 +1325,6 @@ export class AutomationService {
           }
           if (nextNode.kind === WorkflowNodeKind.Action) {
             actionHops++;
-            this.runs.event(id, 'workflow_action', `Граф выполнил действие «${nextNode.label}» (${nextNode.action}).`, now);
             if (nextNode.action === WorkflowActionKind.SquashMerge) {
               const writes = PipelinePolicy.writes(run.settings);
               const hasManualCriterion = updated.acceptance?.results.some(r => r.status === 'manual') ?? false;
@@ -1252,10 +1340,21 @@ export class AutomationService {
                 break;
               }
             }
+            const committed = nextNode.action === WorkflowActionKind.Commit
+              && WRITABLE_AGENT_ROLES.includes(profile.role) && outcome.verdict === AgentVerdict.Pass
+              && !checkFailed && !graphCheckFailed && !!run.checkout && commitSha !== (run.commitSha ?? run.checkout.baseSha);
+            const decomposed = nextNode.action === WorkflowActionKind.DecomposeDag && !!updated.feature?.children.length;
+            const supported = committed || decomposed;
+            const summary = committed ? `Коммит этапа подтверждён: ${commitSha}.`
+              : decomposed ? `Декомпозиция подтверждена: ${updated.feature!.children.length} подзадач.`
+                : `Действие «${nextNode.label}» (${nextNode.action}) не выполнено: нет подтверждённого результата или обработчика.`;
+            if (!supported) updated.summary = summary;
+            graphCheckFailed ||= !supported;
+            this.runs.event(id, 'workflow_action', summary, now);
             wfStepped = WorkflowEngine.step(wfGraph, wfStepped.state, {
-              trigger: WorkflowEdgeTrigger.Pass,
+              trigger: supported ? WorkflowEdgeTrigger.Pass : WorkflowEdgeTrigger.Error,
               now,
-              summary: `Action ${nextNode.action} completed`,
+              summary,
               conditionContext: wfConditionCtx,
             });
             continue;
@@ -1613,11 +1712,15 @@ export class AutomationService {
     });
   }
 
+  private isTerminalPlanGate(graph: ReturnType<typeof WorkflowEngine.resolveGraph>, node: ReturnType<typeof WorkflowEngine.resolveGraph>['nodes'][number] | undefined): boolean {
+    return node?.kind === WorkflowNodeKind.Human && node.humanKind === WorkflowHumanKind.PlanApproval
+      && !graph.edges.some(edge => edge.from === node.id);
+  }
+
   private isAwaitingPlanApproval(run: AgentRun): boolean {
     const graph = run.settings.workflowGraph;
     const node = graph?.nodes.find(item => item.id === run.workflowState?.activeNodeId);
-    return run.status === RunStatus.Waiting && node?.kind === WorkflowNodeKind.Human
-      && node.humanKind === WorkflowHumanKind.PlanApproval && !graph?.edges.some(edge => edge.from === node.id);
+    return run.status === RunStatus.Waiting && !!graph && this.isTerminalPlanGate(graph, node);
   }
 
   public acceptManually(id: string): AgentRun {

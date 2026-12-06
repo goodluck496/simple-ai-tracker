@@ -10,6 +10,7 @@ export const AutomationTool = {
   Checkpoint: `${AUTOMATION_TOOL_PREFIX}checkpoint`,
   CheckExecution: `${AUTOMATION_TOOL_PREFIX}check_execution`,
   BeginStage: `${AUTOMATION_TOOL_PREFIX}begin_stage`, CompleteStage: `${AUTOMATION_TOOL_PREFIX}complete_stage`,
+  CompleteWorkflowNode: `${AUTOMATION_TOOL_PREFIX}complete_workflow_node`,
   Fail: `${AUTOMATION_TOOL_PREFIX}fail`, Cancel: `${AUTOMATION_TOOL_PREFIX}cancel`,
   Resume: `${AUTOMATION_TOOL_PREFIX}resume`, Merged: `${AUTOMATION_TOOL_PREFIX}merged`,
   ExtendBudget: `${AUTOMATION_TOOL_PREFIX}extend_budget`,

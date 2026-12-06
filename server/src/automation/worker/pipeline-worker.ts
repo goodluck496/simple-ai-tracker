@@ -21,8 +21,8 @@ import { AgentHandoff, HANDOFF_LIMITS } from '../../../../shared/automation/hand
 import { ProgressBuffer } from '../../../../shared/automation/progress-buffer.js';
 import { RunBudget } from '../../../../shared/automation/budget.js';
 import { PipelinePolicy } from '../../../../shared/automation/pipeline-policy.js';
-import { WorkflowNodeKind } from '../../../../shared/automation/workflow-graph.js';
-import type { WorkflowNodeRequest } from '../../../../shared/automation/workflow-execution.js';
+import { WorkflowHumanKind, WorkflowNodeKind } from '../../../../shared/automation/workflow-graph.js';
+import { isExecutableWorkflowNode, type WorkflowNodeReceipt, type WorkflowNodeRequest } from '../../../../shared/automation/workflow-execution.js';
 import { executeWorkflowNode } from './workflow-node-executor.js';
 import { WorkflowNodeContext } from '../../../../shared/automation/workflow-prompt.js';
 import { PreflightChecker } from '../preflight.js';
@@ -218,6 +218,63 @@ export class PipelineWorker {
           dependencyKey: dependency.key, dependencyNote: dependency.note };
         await this.channel.call(AutomationTool.Checkout, { id: run.id, leaseToken: token, result: run.checkout });
       };
+      let startupPrepared = false;
+      const startupVars: Record<string, string> = {};
+      armBudget();
+      while (run.status === RunStatus.Running) {
+        const state = run.workflowState;
+        const node = run.settings.workflowGraph?.nodes.find(item => item.id === state?.activeNodeId);
+        if (node?.kind === WorkflowNodeKind.Human && node.humanKind === WorkflowHumanKind.PlanApproval) {
+          run = await this.channel.call<AgentRun>(AutomationTool.CompleteWorkflowNode, { id: run.id, leaseToken: token,
+            branch, commitSha: (await git(['rev-parse', 'HEAD'], featureWorktree)).trim(),
+            result: { edgeTraversals: state?.edgeTraversals } });
+          break;
+        }
+        if (!isExecutableWorkflowNode(node)) break;
+        controller.signal.throwIfAborted();
+        const sha = (await git(['rev-parse', 'HEAD'], featureWorktree)).trim();
+        if (sha !== baseSha) throw new Error('Стартовый узел графа требует исходный коммит.');
+        const key = StageCheckpoint.key([node.id, state?.edgeTraversals]);
+        const directory = await RunWorkspace.localDirectory(featureWorktree, '.sat/workflow-start');
+        const file = path.join(directory, 'checkpoint.json');
+        const checkout = new StageCheckpoint(featureWorktree, run.stage, run.revision, args => git(args, featureWorktree));
+        let saved: { key: string; sha: string; fingerprint: string; receipt?: WorkflowNodeReceipt; vars?: Record<string, string> } | undefined;
+        try { saved = JSON.parse(await fs.readFile(file, 'utf8')); }
+        catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; }
+        if (saved) {
+          if (!saved.receipt || saved.sha !== sha || saved.fingerprint !== await checkout.fingerprint()) {
+            throw new Error(`Узел «${node.label}» остался без подтверждённого результата. Проверьте предыдущий запуск.`);
+          }
+          Object.assign(startupVars, saved.vars);
+        }
+        if (saved?.key !== key) {
+          if (node.kind === WorkflowNodeKind.Check && !startupPrepared) {
+            await phase(RunPhase.Setup, 'Подготовка зависимостей перед первой проверкой графа.');
+            await prepareSource();
+            startupPrepared = true;
+          }
+          await phase(RunPhase.Checks, node.label);
+          await this.channel.call(AutomationTool.Heartbeat, { id: run.id, leaseToken: token });
+          controller.signal.throwIfAborted();
+          const fingerprint = await checkout.fingerprint();
+          await RunWorkspace.atomic(file, { key, sha, fingerprint });
+          const receipt = await executeWorkflowNode(this.executor, node, run, {
+            cwd: featureProject, branch, sha, signal: controller.signal, vars: startupVars,
+          });
+          if ((await git(['rev-parse', 'HEAD'], featureWorktree)).trim() !== sha || await checkout.fingerprint() !== fingerprint) {
+            throw new Error('Стартовый узел изменил исходный коммит или рабочую копию.');
+          }
+          for (const command of receipt.checkEvidence?.commands ?? []) command.label = redact(command.label).slice(0, 320);
+          receipt.summary = redact(receipt.summary).slice(0, 400);
+          saved = { key, sha, fingerprint, receipt, vars: startupVars };
+          await RunWorkspace.atomic(file, saved);
+        }
+        run = await this.channel.call<AgentRun>(AutomationTool.CompleteWorkflowNode, {
+          id: run.id, leaseToken: token, branch, commitSha: sha,
+          result: { edgeTraversals: state?.edgeTraversals, receipt: saved.receipt },
+        });
+      }
+      clearTimeout(timeout);
       while (run.status === RunStatus.Running && run.stage < run.settings.pipeline.length) {
         controller.signal.throwIfAborted();
         // The previous attempt can publish its native conversation while closing the journal.

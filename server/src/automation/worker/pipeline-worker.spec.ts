@@ -11,6 +11,71 @@ import { ProcessExecutor, type ProcessRequest } from '../runners/process-executo
 import { DEFAULT_AUTOMATION_SETTINGS, type AutomationSettings } from '../../../../shared/automation/contracts.js';
 import { StageCheckpoint } from './stage-checkpoint.js';
 import { WorktreePreparation } from './worktree-preparation.js';
+import { AutomationTool } from '../../../../shared/automation/protocol.js';
+import { WorkflowActionKind, WorkflowEdgeTrigger, WorkflowNodeKind } from '../../../../shared/automation/workflow-graph.js';
+
+test('worker replays startup check evidence after lost acknowledgement without rerunning the command', async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'sat-start-check-'));
+  const repo = path.join(root, 'repo');
+  await mkdir(repo);
+  const executor = new ProcessExecutor();
+  const git = (args: string[]) => executor.run({ command: 'git', args, cwd: repo, signal: AbortSignal.timeout(30000) });
+  const app = createContainer({ config: { dbPath: ':memory:' }, logger: new SilentLogger() });
+  try {
+    await git(['init', '-b', 'main']);
+    await git(['config', 'user.email', 'fixture@example.invalid']);
+    await git(['config', 'user.name', 'Fixture']);
+    await writeFile(path.join(repo, 'tracked.txt'), 'original');
+    await git(['add', '.']);
+    await git(['commit', '-m', 'fixture']);
+    const counter = path.join(root, 'calls.txt');
+    const actionCounter = path.join(root, 'action-calls.txt');
+    const task = app.taskService.createTask({ title: 'Startup check fixture' });
+    app.taskService.setStatus({ id: task.id, status: 'ready', actor: 'user' });
+    const run = app.automationService.enqueue(task.id, {
+      ...structuredClone(DEFAULT_AUTOMATION_SETTINGS), repositoryPath: repo, baseBranch: 'main',
+      checks: [], setup: [],
+      connections: [{ id: 'fixture', label: 'Fixture', kind: 'native', supportsImages: false }],
+      agents: [{ id: 'analyst', role: 'analyst', runner: 'custom', connectionId: 'fixture', model: 'fixture',
+        instructions: '', command: process.execPath, args: ['-e', 'process.exit(99)'] }],
+      pipeline: ['analyst'],
+      workflowGraph: {
+        version: 1, id: 'start-check', name: 'Start check', entryNodeId: 'action',
+        nodes: [{ id: 'action', kind: WorkflowNodeKind.Action, action: WorkflowActionKind.ShellCommand, label: 'Startup action',
+          config: { command: process.execPath, args: ['-e', "require('node:fs').appendFileSync(process.argv[1],'1')", actionCounter] } },
+        { id: 'check', kind: WorkflowNodeKind.Check, label: 'Startup check', commands: [{
+          command: process.execPath, args: ['-e', "require('node:fs').accessSync('tracked.txt'); require('node:fs').appendFileSync(process.argv[1],'1'); process.exit(9)", counter],
+        }] }, { id: 'agent', kind: WorkflowNodeKind.Agent, label: 'Analyst', profileId: 'analyst', role: 'analyst', accessMode: 'read-only' }],
+        edges: [{ id: 'action-pass', from: 'action', to: 'check', on: WorkflowEdgeTrigger.Pass },
+          { id: 'pass', from: 'check', to: 'agent', on: WorkflowEdgeTrigger.Pass }],
+      },
+    }, false);
+    const registry = new TrackerToolRegistry(app);
+    let interrupt = true;
+    const worker = new PipelineWorker({ async call<T>(name: string, args = {}): Promise<T> {
+      if (interrupt && name === AutomationTool.CompleteWorkflowNode
+        && (args as { result?: { receipt?: { nodeId: string } } }).result?.receipt?.nodeId === 'check') {
+        interrupt = false;
+        throw new Error('fixture transient submission failure');
+      }
+      const result = await registry.call(name, args);
+      const text = result.content.filter(item => item.type === 'text').map(item => item.text).join('');
+      if (result.isError) throw new Error(text);
+      return JSON.parse(text) as T;
+    } }, 'startup-fixture-worker', executor);
+    assert.equal(await worker.tick(), true);
+    assert.equal(interrupt, false, app.automationService.detail(run.id).run.summary);
+    assert.equal(await readFile(counter, 'utf8'), '1');
+    assert.equal(await readFile(actionCounter, 'utf8'), '1');
+    app.automationService.resume(run.id);
+    assert.equal(await worker.tick(), true);
+    const stopped = app.automationService.detail(run.id).run;
+    assert.equal(stopped.status, 'failed', stopped.summary);
+    assert.equal(stopped.usageAttempts?.length, 0);
+    assert.equal(stopped.workflowState?.trace.find(entry => entry.nodeId === 'check')?.checkEvidence?.commands[0].exitCode, 9);
+    assert.equal(await readFile(counter, 'utf8'), '1');
+  } finally { app.close(); await rm(root, { recursive: true, force: true }); }
+});
 
 test('worker runs isolated Git pipeline, executes real checks and integrates review fixes', () => verifyPipeline(''));
 test('worker runs the pipeline and integration checks in the selected app of a multi-app repository', () => verifyPipeline(path.join('apps', 'first app')));

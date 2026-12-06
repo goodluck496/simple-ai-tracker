@@ -58,6 +58,71 @@ function baseSettings(workflowGraph?: WorkflowGraph): AutomationSettings {
 }
 
 describe('SAT-78: Graph-driven workflow execution (IF, Action, Parallel/Join, custom edges)', () => {
+  it('waits for a user when the entry is a terminal plan approval', () => {
+    const { tasks, automation } = createHarness();
+    const task = tasks.createTask({ title: 'Согласование готового плана' });
+    tasks.attachPlan({ id: task.id, planContent: '# План', summary: 'План готов', actor: 'user' });
+    tasks.setStatus({ id: task.id, status: 'ready', actor: 'user' });
+    const graph: WorkflowGraph = { version: 1, id: 'startup-approval', name: 'Согласование', entryNodeId: 'approve',
+      nodes: [{ id: 'approve', kind: WorkflowNodeKind.Human, label: 'Согласование', humanKind: WorkflowHumanKind.PlanApproval }],
+      edges: [] };
+    automation.enqueue(task.id, baseSettings(graph), false);
+    const run = automation.claim('startup-worker')!;
+    const token = run.leaseToken!;
+    const sha = 'a'.repeat(40);
+    automation.checkout(run.id, token, { repositoryRoot: '/fixture', worktreePath: '/worktree', baseSha: sha, dependencyMode: 'isolated' });
+    const waiting = automation.completeWorkflowNode(run.id, token, `sat/${run.id}`, sha, { edgeTraversals: run.workflowState?.edgeTraversals });
+    assert.equal(waiting.status, RunStatus.Waiting);
+    assert.equal(waiting.workflowState?.nodeStatus, WorkflowNodeStatus.WaitingHuman);
+    assert.equal(waiting.usageAttempts?.length, 0);
+    assert.equal(automation.acceptManually(run.id).workflowState?.nodeStatus, WorkflowNodeStatus.Passed);
+  });
+
+  for (const exitCode of [0, 1, 'cancelled'] as const) {
+    it(`handles startup check result ${exitCode} before dispatching an agent`, () => {
+      const { tasks, automation } = createHarness();
+      const task = tasks.createTask({ title: 'Стартовая проверка' });
+      tasks.setStatus({ id: task.id, status: 'ready', actor: 'user' });
+      const graph: WorkflowGraph = {
+        version: 1, id: 'startup-check', name: 'Стартовая проверка', entryNodeId: 'check',
+        nodes: [
+          { id: 'check', kind: WorkflowNodeKind.Check, label: 'Проверка' },
+          { id: 'agent', kind: WorkflowNodeKind.Agent, label: 'Аналитик', profileId: 'another-analyst', role: AgentRole.Analyst, accessMode: 'read-only' },
+        ],
+        edges: [{ id: 'pass', from: 'check', to: 'agent', on: WorkflowEdgeTrigger.Pass }],
+      };
+      const settings = baseSettings(graph);
+      settings.agents.push({ ...settings.agents[0], id: 'another-analyst' });
+      const queued = automation.enqueue(task.id, settings, false);
+      const run = automation.claim('startup-worker')!;
+      const token = run.leaseToken!;
+      const sha = 'a'.repeat(40);
+      const branch = `sat/${queued.id}`;
+      const result = { edgeTraversals: run.workflowState?.edgeTraversals, receipt: {
+        nodeId: 'check', trigger: exitCode ? WorkflowEdgeTrigger.CheckFailed : WorkflowEdgeTrigger.Pass,
+        summary: 'Результат проверки', checkEvidence: { sha, commands: [{ label: 'fixture', exitCode: exitCode === 'cancelled' ? 0 : exitCode }] },
+      } };
+      assert.throws(() => automation.beginStage(run.id, token), /active workflow node/);
+      assert.throws(() => automation.completeWorkflowNode(run.id, token, branch, sha, result), /checkout/);
+      automation.checkout(run.id, token, { repositoryRoot: '/fixture', worktreePath: '/worktree', baseSha: sha, dependencyMode: 'isolated' });
+      if (exitCode === 'cancelled') {
+        automation.cancel(run.id);
+        assert.throws(() => automation.completeWorkflowNode(run.id, token, branch, sha, result));
+        assert.equal(automation.detail(run.id).run.status, RunStatus.Cancelled);
+        return;
+      }
+      assert.throws(() => automation.completeWorkflowNode(run.id, token, branch, 'b'.repeat(40), result), /checkout/);
+      const next = automation.completeWorkflowNode(run.id, token, branch, sha, result);
+      assert.equal(next.status, exitCode ? RunStatus.Failed : RunStatus.Running);
+      assert.equal(next.workflowState?.trace.find(entry => entry.nodeId === 'check')?.checkEvidence?.commands[0].exitCode, exitCode);
+      if (!exitCode) {
+        assert.equal(next.workflowState?.activeNodeId, 'agent');
+        assert.equal(next.settings.pipeline[next.stage], 'another-analyst');
+      }
+      assert.throws(() => automation.completeWorkflowNode(run.id, token, branch, sha, result));
+    });
+  }
+
   it('WorkflowEngine.start resolves leading Condition node and AutomationService starts directly on the chosen branch', () => {
     const graph: WorkflowGraph = {
       version: 1,

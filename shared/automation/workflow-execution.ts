@@ -1,7 +1,10 @@
-import type { CheckWorkflowNode, ActionWorkflowNode, WorkflowCheckEvidence } from './workflow-graph.js';
-import { WorkflowActionKind, WorkflowEdgeTrigger } from './workflow-graph.js';
+import type { CheckWorkflowNode, ActionWorkflowNode, WorkflowCheckEvidence, WorkflowNode } from './workflow-graph.js';
+import { WorkflowActionKind, WorkflowEdgeTrigger, WorkflowNodeKind } from './workflow-graph.js';
 
 export type ExecutableWorkflowNode = CheckWorkflowNode | ActionWorkflowNode;
+export function isExecutableWorkflowNode(node?: WorkflowNode | null): node is ExecutableWorkflowNode {
+  return node?.kind === WorkflowNodeKind.Check || (node?.kind === WorkflowNodeKind.Action && isWorkerAction(node.action));
+}
 export interface WorkflowNodeRequest {
   index: number;
   node: ExecutableWorkflowNode;
