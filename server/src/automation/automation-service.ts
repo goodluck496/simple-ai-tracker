@@ -576,6 +576,13 @@ export class AutomationService {
         requiresManualTest: task.requiresManualTest,
         touchesUi: WorkflowEngine.detectTouchesUi({ tags: task.tags, planContent: task.plan?.content }),
       });
+      if (settings.workflowGraph && !integrationRestart) {
+        const entry = graph.nodes.find(node => node.id === initialWfState.activeNodeId);
+        if (entry?.kind !== WorkflowNodeKind.Agent) {
+          throw new TrackerError('VALIDATION_FAILED',
+            'Маршрут запуска должен начинаться с агента после вычисления стартовых условий. Поместите проверки и действия после агента.');
+        }
+      }
       let initialStage = 0;
       let runSettings = settings;
       if (settings.workflowGraph && initialWfState.activeNodeId) {

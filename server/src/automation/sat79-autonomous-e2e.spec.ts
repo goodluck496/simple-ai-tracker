@@ -185,7 +185,10 @@ describe('SAT-79: Live micro-graph progress, MCP preflight, and full autonomous 
 
       // 6. Complete Developer -> Reviewer -> AutoMergeTrusted -> Merged
       const sha = 'c'.repeat(40);
-      app.automationService.completeStage(claimed.id, claimed.leaseToken, { verdict: AgentVerdict.Pass, summary: 'Dev done' }, `sat/${claimed.id}`, sha);
+      const dev = app.automationService.completeWorkerStage([
+        claimed.id, claimed.leaseToken, { verdict: AgentVerdict.Pass, summary: 'Dev done' }, `sat/${claimed.id}`, sha,
+      ], [{ nodeId: 'check-1', trigger: WorkflowEdgeTrigger.Pass, summary: 'Fixture checks passed' }]);
+      assert.ok(!('workflowNode' in dev));
       app.automationService.beginStage(claimed.id, claimed.leaseToken);
       const afterRev = app.automationService.completeStage(claimed.id, claimed.leaseToken, { verdict: AgentVerdict.Pass, summary: 'Review ok' }, `sat/${claimed.id}`, sha);
       assert.equal(afterRev.status, RunStatus.Integrating, 'Trusted task without manual tests should auto-transition to Integrating');
