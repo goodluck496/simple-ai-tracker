@@ -674,6 +674,7 @@ export class PipelineWorker {
           const before = await checkpoint.fingerprint();
           const receipt = await executeWorkflowNode(this.executor, node, run, {
             cwd, branch, sha, signal: controller.signal, vars: workflowVars,
+            verifiedChecks: saved.checksComplete ? saved.checkExecutions : undefined,
           });
           if ((await git(['rev-parse', 'HEAD'], cwd)).trim() !== sha || await checkpoint.fingerprint() !== before) {
             throw new Error('Workflow node changed the tested commit or worktree.');
