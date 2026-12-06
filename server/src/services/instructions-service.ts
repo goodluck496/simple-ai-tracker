@@ -47,6 +47,7 @@ export class InstructionsService {
 
 /** Минимальная встроенная версия на случай отсутствия файла. */
 const FALLBACK_INSTRUCTIONS = `# Simple AI Tracker — правила для агентов
+С локальной .codegraph перед поиском исходников используй codegraph_explore или codegraph explore. Без индекса ищи исходники напрямую. По решению владельца возможны установка CodeGraph и codegraph init в этой копии.
 
 1. Работай с задачами ТОЛЬКО через MCP-инструменты tracker_*.
 2. ЗАПРЕЩЕНО искать данные задач через grep/rg/find/cat, читать tasks/*.json,

@@ -18,6 +18,7 @@ describe('InstructionsService', () => {
     const session = service.getSessionInstructions();
     assert.ok(session.length < 1600);
     assert.match(session, /tracker_get_instructions/);
+    assert.match(session, /codegraph_explore/);
     assert.match(session, /done/);
     assert.match(session, /MCP/);
     assert.equal(service.get(), contents);
@@ -28,6 +29,7 @@ describe('InstructionsService', () => {
     const service = new InstructionsService(appRoot, { warn: (message: string) => warnings.push(message) } as never);
     const fallback = service.get();
     assert.ok(fallback.includes('Simple AI Tracker'));
+    assert.match(fallback, /codegraph init/);
     assert.equal(service.get(), fallback);
     assert.equal(warnings.length, 1);
     assert.match(warnings[0], /AGENT_INSTRUCTIONS\.md/);
