@@ -124,7 +124,7 @@
                 <h4>Кто выполнит этот запуск</h4>
                 <span class="badge-count">Выбрано этапов: {{ settings.pipeline.length }}</span>
               </div>
-              <p class="card-hint">Источник: {{ settingsScope === 'task' ? 'команда выбранной задачи' : 'настройки проекта' }}. Отметьте только нужных исполнителей для нового запуска.</p>
+              <p class="card-hint">Источник: {{ settingsScope === 'task' ? 'команда выбранной задачи' : 'настройки проекта' }}. При выборе пресета маршрут задаёт его граф.</p>
               <button pButton type="button" severity="secondary" size="small" [text]="true"
                 [disabled]="busy || !taskTeamReady" (click)="selectTab(tab.Pipeline)">Настроить маршрут</button>
             </div>
@@ -145,9 +145,41 @@
             </div>
           </div>
 
-          <p-panel header="Схема запуска и критерии проверок" [toggleable]="true" [collapsed]="true">
-            <sat-pipeline-flow [settings]="settings" />
-          </p-panel>
+          @if (!batchMode) {
+            <div class="panel-card">
+              <label class="field">Граф этого запуска
+                <p-select [(ngModel)]="launchGraphChoice" [options]="launchGraphOptions" optionLabel="label"
+                  optionValue="value" appendTo="body" ariaLabel="Граф этого запуска" (ngModelChange)="launchPreview = undefined" />
+              </label>
+              <button pButton type="button" size="small" severity="secondary" [outlined]="true"
+                label="Проверить маршрут" [disabled]="!selectedTask || !taskTeamReady || launchPreviewBusy"
+                (click)="checkLaunchGraph()"></button>
+              @if (launchPreview?.taskId === selectedTask && launchPreview?.choice === launchGraphChoice) {
+                @if (launchPreview; as preview) {
+                  <div role="status">
+                    @if (preview.firstNode) { <p>Первый узел · {{ preview.firstNode }}</p> }
+                    @if (preview.profiles.length) {
+                      <ul>@for (profile of preview.profiles; track profile.id) {
+                        <li>{{ profile.role }} · {{ profile.model }}</li>
+                      }</ul>
+                    }
+                    @if (preview.problems.length) {
+                      <ul>@for (problem of preview.problems; track $index) { <li>{{ problem }}</li> }</ul>
+                    } @else {
+                      <p>Конфигурация маршрута прошла проверку.</p>
+                    }
+                    <small>Подключения на воркере проверяются при исполнении.</small>
+                  </div>
+                }
+              }
+            </div>
+          }
+
+          @if (batchMode || !launchGraphChoice) {
+            <p-panel header="Схема запуска и критерии проверок" [toggleable]="true" [collapsed]="true">
+              <sat-pipeline-flow [settings]="settings" />
+            </p-panel>
+          }
 
           <!-- Группа задач (Batch launch) -->
           @if (batchMode && settingsScope === 'project') {

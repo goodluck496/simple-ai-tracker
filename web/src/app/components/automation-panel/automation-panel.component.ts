@@ -26,6 +26,7 @@ import { TableModule } from 'primeng/table';
 import { ToggleSwitchModule } from 'primeng/toggleswitch';
 import { BATCH_TASK_LIMIT } from '../../../../../shared/automation/batch';
 import { MCP_CATALOG } from '../../../../../shared/automation/mcp-catalog';
+import { WORKFLOW_PRESETS } from '../../../../../shared/automation/workflow-migration';
 import { PipelinePolicy } from '../../../../../shared/automation/pipeline-policy';
 import { AUTOMATION_TABS, AutomationTab } from './automation-panel.types';
 import { PipelineFlowComponent } from './pipeline-flow.component';
@@ -650,7 +651,7 @@ export class AutomationPanelComponent implements OnInit {
     });
     this.destroyRef.onDestroy(() => { this.destroyed = true; });
     this.taskControl.valueChanges.pipe(takeUntilDestroyed(this.destroyRef)).subscribe(() => {
-      this.startError = ''; this.cacheDraft();
+      this.startError = ''; this.launchGraphChoice = ''; this.launchPreview = undefined; this.cacheDraft();
       this.navigateSettings(this.activeTab, this.settingsScope);
       this.changeDetector.markForCheck();
     });
@@ -1127,16 +1128,55 @@ export class AutomationPanelComponent implements OnInit {
     }
     this.repairNotice = '';
   }); }
+  public launchGraphChoice = '';
+  public launchPreviewBusy = false;
+  public launchPreview?: { taskId: string; choice: string; firstNode: string | null; profiles: { id: string; role: string; model: string }[]; problems: string[] };
+  public readonly launchGraphOptions = [
+    { label: 'Граф из настроек', value: '' },
+    ...WORKFLOW_PRESETS.map(preset => ({ label: preset.name, value: preset.id })),
+  ];
+
+  private settingsForLaunch(): AutomationSettings {
+    const settings = structuredClone(this.settings);
+    const preset = WORKFLOW_PRESETS.find(item => item.id === this.launchGraphChoice);
+    if (preset) settings.workflowGraph = preset.build(settings);
+    return settings;
+  }
+
+  public async checkLaunchGraph(): Promise<void> {
+    if (!this.selectedTask || this.launchPreviewBusy) return;
+    const taskId = this.selectedTask;
+    const choice = this.launchGraphChoice;
+    this.launchPreviewBusy = true;
+    this.launchPreview = undefined;
+    this.startError = '';
+    try {
+      const settings = this.settingsForLaunch();
+      const report = await firstValueFrom(this.http.post<Omit<NonNullable<AutomationPanelComponent['launchPreview']>, 'taskId' | 'choice'>>(
+        '/api/automation/launch-preflight', { taskId, settings }));
+      this.launchPreview = { taskId, choice, ...report };
+    } catch (error) {
+      this.startError = this.errorMessage(error);
+    } finally {
+      this.launchPreviewBusy = false;
+      this.changeDetector.markForCheck();
+    }
+  }
+
   public start(): void {
     if (this.starting) return;
     this.startError = ''; this.startNotice = '';
     if (!this.selectedTask) { this.startError = 'Выберите задачу для запуска.'; return; }
     if (!this.settings.pipeline.length) { this.startError = 'Выберите хотя бы один этап запуска.'; return; }
     if (!this.taskTeamReady) { this.startError = 'Команда выбранной задачи ещё не загружена.'; return; }
-    if (this.launchConfigurationProblems.length) { this.startError = 'Ошибка запуска: ' + this.launchConfigurationProblems.join(' '); return; }
+    let settings: AutomationSettings;
+    try { settings = this.settingsForLaunch(); }
+    catch (error) { this.startError = this.errorMessage(error); return; }
+    const problems = PipelinePolicy.configurationProblems(settings);
+    if (problems.length) { this.startError = 'Ошибка запуска: ' + problems.join(' '); return; }
     if (!this.selectedEligibility?.canStart) { this.startError = this.selectedEligibility?.reasons.join(' ') || 'Задача больше не доступна для запуска. Обновите список.'; return; }
     this.starting = true;
-    const taskId = this.selectedTask; const settings = structuredClone(this.settings);
+    const taskId = this.selectedTask;
     void (async () => {
       try {
         const { run } = await firstValueFrom(this.http.post<{ run: AgentRun }>('/api/automation/runs', { taskId, settings }));

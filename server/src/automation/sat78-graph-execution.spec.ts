@@ -465,3 +465,24 @@ for (const role of [AgentRole.Reviewer, AgentRole.PlanReviewer]) {
     }
   });
 }
+
+it('SAT-104: preflight and enqueue use the selected graph without replacing the project graph', async () => {
+  const { WORKFLOW_PRESETS } = await import('../../../shared/automation/workflow-migration.js');
+  const { app, tasks, automation } = createHarness();
+  try {
+    const settings = automation.configure(baseSettings());
+    const task = tasks.createTask({ title: 'Pick a launch graph' });
+    const workflowGraph = WORKFLOW_PRESETS.find(preset => preset.id === 'clarify-task')!.build(settings);
+    const draft = { ...settings, workflowGraph };
+    const report = await automation.launchPreflight(task.id, draft);
+    assert.equal(report.firstNode, workflowGraph.nodes.find(node => node.id === 'clarify')?.label);
+    assert.deepEqual(report.profiles.map(profile => profile.role).sort(), ['analyst', 'reviewer']);
+    assert.deepEqual(report.problems, []);
+    assert.equal(automation.list(task.id).length, 0);
+    const run = automation.enqueue(task.id, draft, false);
+    assert.equal(run.settings.workflowGraph?.id, workflowGraph.id);
+    assert.equal(automation.settings().workflowGraph, undefined);
+  } finally {
+    app.close();
+  }
+});

@@ -91,5 +91,7 @@ export function registerAutomationRoutes(router: Router, app: AppContainer): voi
   router.get('/api/automation/safety/status', ({ res }) => sendJson(res, 200, app.automationService.autonomySafetyStatus()));
   router.post('/api/automation/safety/reset', ({ res }) => sendJson(res, 200, app.automationService.resetCircuitBreaker()));
   router.post('/api/automation/safety/watchdog', ({ res }) => sendJson(res, 200, app.automationService.runWatchdog()));
+  router.post('/api/automation/launch-preflight', async ({ body, res }) =>
+    sendJson(res, 200, await app.automationService.launchPreflight(requireBodyField<string>(body, 'taskId'), bodyField(body, 'settings'))));
   router.get('/api/automation/preflight', async ({ query, res }) => sendJson(res, 200, await app.automationService.preflight(query.get('runId') ?? undefined)));
 }
