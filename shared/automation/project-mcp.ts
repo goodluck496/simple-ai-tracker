@@ -1,8 +1,8 @@
-import { AGENT_ROLES, type AgentRole } from './contracts.js';
+import { AGENT_ROLES, RunnerId, type AgentRole } from './contracts.js';
 
 export const MCP_WORKER_TOKEN_ENV = 'SAT_MCP_STORED_TOKEN';
 
-interface McpOptions { name: string; tools: string[]; roles?: AgentRole[]; }
+interface McpOptions { name: string; tools: string[]; roles?: AgentRole[]; required?: boolean; }
 export type ProjectMcp = McpOptions & (
   {command:string; args:string[]; envVars:string[]; url?:never} |
   {url:string; bearerTokenEnvVar?:string; queryToken?: { parameter: string; envVar: string }; command?:never}
@@ -21,7 +21,8 @@ export function validMcp(value: unknown): value is ProjectMcp {
   if (typeof v.name !== 'string' || !/^[a-zA-Z][\w-]*$/.test(v.name) || ['codegraph','simple-ai-tracker'].includes(v.name)
     || !list(v.tools) || !v.tools.every(tool => !!tool.trim())
     || (v.roles !== undefined && (!list(v.roles) || !v.roles.every(role => AGENT_ROLES.includes(role as AgentRole))))) return false;
-  const keys = ['name','tools','roles'];
+  if (v.required !== undefined && typeof v.required !== 'boolean') return false;
+  const keys = ['name','tools','roles','required'];
   if (v.url !== undefined) {
     if (typeof v.url !== 'string' || !URL.canParse(v.url)) return false;
     const url = new URL(v.url);
@@ -38,4 +39,9 @@ export function validMcp(value: unknown): value is ProjectMcp {
   }
   return typeof v.command === 'string' && !!v.command.trim() && list(v.args) && list(v.envVars) && v.envVars.every(envName)
     && Object.keys(v).every(key => [...keys,'command','args','envVars'].includes(key));
+}
+
+export function supportsProjectMcp(runner: RunnerId): boolean {
+  return runner === RunnerId.Codex || runner === RunnerId.ModelApi || runner === RunnerId.Antigravity
+    || runner === RunnerId.OpenCode || runner === RunnerId.DeepSeekHarness;
 }

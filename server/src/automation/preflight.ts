@@ -104,8 +104,8 @@ export class PreflightChecker {
       });
     }
 
-    const applicable = (options.mcpServers ?? []).filter(
-      server => !options.role || !server.roles?.length || server.roles.includes(options.role),
+    const applicable = (options.mcpServers ?? []).filter(server =>
+      server.required !== false && (!options.role || !server.roles || server.roles.includes(options.role)),
     );
 
     for (const server of applicable) {

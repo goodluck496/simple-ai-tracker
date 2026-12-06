@@ -15,5 +15,7 @@ export const MCP_CATALOG = [
   { name: 'Simple AI Tracker', purpose: 'Требования, план и уточнения карточки', setup: 'В Codex CLI подключается воркером для чтения.' },
   { name: 'CodeGraph', purpose: 'Навигация по коду и ревью', setup: 'Для Codex CLI нужен индекс в рабочей копии этапа.' },
   { name: 'Figma', purpose: 'Макеты и референсы', setup: 'Добавьте URL сервера, если он поддерживает выбранный способ авторизации.' },
+  { name: 'Playwright', purpose: 'Проверка интерфейса в браузере', setup: 'Выберите Playwright в списке готовых подключений.' },
+  { name: 'GitHub', purpose: 'Чтение репозиториев и ревью PR', setup: 'Настройте токен на воркере и выберите инструменты для роли.' },
   { name: 'Blender', purpose: 'Чтение и редактирование 3D-сцен', setup: 'Укажите stdio-сервер и обеспечьте доступ с воркера к Blender.' },
 ] as const;

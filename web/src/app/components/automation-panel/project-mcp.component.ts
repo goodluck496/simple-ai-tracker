@@ -1,26 +1,41 @@
 import { Component, Input } from '@angular/core';
 import { FormsModule } from '@angular/forms';
+import { CheckboxModule } from 'primeng/checkbox';
 import { ButtonModule } from 'primeng/button';
 import { DialogModule } from 'primeng/dialog';
 import { InputTextModule } from 'primeng/inputtext';
 import { MultiSelectModule } from 'primeng/multiselect';
 import { SelectModule } from 'primeng/select';
 import type { AutomationSettings } from '../../../../../shared/automation/contracts';
-import { MCP_WORKER_TOKEN_ENV, validMcp, type ProjectMcp } from '../../../../../shared/automation/project-mcp';
+import { MCP_WORKER_TOKEN_ENV, supportsProjectMcp, validMcp, type ProjectMcp } from '../../../../../shared/automation/project-mcp';
+import { agentProfileName } from '../../../../../shared/automation/team-profiles';
 import { MCP_PRESETS } from '../../../../../shared/automation/mcp-catalog';
 import { McpRegistryComponent } from './mcp-registry.component';
 
-@Component({ selector:'sat-project-mcp', standalone:true, imports:[FormsModule,ButtonModule,DialogModule,InputTextModule,MultiSelectModule,SelectModule,McpRegistryComponent],
+@Component({ selector:'sat-project-mcp', standalone:true, imports:[FormsModule,CheckboxModule,ButtonModule,DialogModule,InputTextModule,MultiSelectModule,SelectModule,McpRegistryComponent],
   template:`
     <section aria-label="Подключения MCP">
       <header><h4>Подключения MCP</h4><p-button severity="secondary" size="small" label="Добавить MCP" (onClick)="open()" /></header>
+      @if (settings.agents.length) {
+        <label>Проверяемый профиль
+          <p-select [(ngModel)]="profileId" [options]="profileOptions" optionLabel="label" optionValue="id"
+            placeholder="Выбрать профиль" appendTo="body" (ngModelChange)="profileResults = {}" />
+        </label>
+      }
       @for (server of settings.mcpServers; track server.name) {
         <div class="row"><strong>{{server.name}}</strong><span>{{ server.url ? 'HTTP' : 'stdio' }} · {{server.tools.length ? server.tools.length + ' инстр.' : 'Инструменты не выбраны'}}</span>
-          <p-button icon="pi pi-pencil" [text]="true" [ariaLabel]="'Изменить MCP ' + server.name" (onClick)="open(server)" />
+          <span>{{ server.required === false ? 'Необязательный' : 'Обязательный' }}</span>
+          @if (profileId) {
+            <span role="status">{{ profileResults[profileId + ':' + server.name] || profileState(server) }}</span>
+            <p-button label="Проверить" size="small" [text]="true"
+              [disabled]="!online || !!probingProfile || profileState(server) !== 'Доступен для проверки'"
+              (onClick)="checkProfileMcp(server)" />
+          }
+          <p-button icon="pi pi-pencil"  [text]="true" [ariaLabel]="'Изменить MCP ' + server.name" (onClick)="open(server)" />
           <p-button icon="pi pi-times" [text]="true" [ariaLabel]="'Отключить MCP ' + server.name" (onClick)="disconnect(server.name)" />
         </div>
       }
-      <p>Сохраните подключения в настройках проекта и назначьте их ролям в разделе «Команда агентов». Поддерживаются Codex CLI и Model API.</p>
+      <p>Назначьте подключения ролям в разделе «Команда агентов». Проверка получает список инструментов с воркера без вызова модели.</p>
     </section>
     <p-dialog header="Подключение MCP" [(visible)]="editing" [modal]="true" appendTo="body" (onHide)="secret = ''" [closable]="!checking" [closeOnEscape]="!checking" [style]="{width:'36rem',maxWidth:'95vw'}">
       <fieldset [disabled]="checking">
@@ -56,6 +71,7 @@ import { McpRegistryComponent } from './mcp-registry.component';
             <label>Переменная воркера с bearer-токеном<input pInputText [(ngModel)]="tokenEnv" (ngModelChange)="clearInventory()" placeholder="Необязательно" /></label>
           }
         }
+        <label class="token-option"><p-checkbox [(ngModel)]="required" [binary]="true" /> Остановить этап, если подключение недоступно</label>
         <p-button label="Получить инструменты с воркера" severity="secondary" [disabled]="!canDiscover || checking" [loading]="checking" (onClick)="discover()" />
         @if (!online) { <p>Воркер не подключён. Можно ввести имена инструментов вручную или добавить подключение и выбрать их позже.</p> }
         @else if (!canDiscover) { <p>Для запуска команды укажите папку проекта в разделе «Проект и проверки».</p> }
@@ -81,6 +97,37 @@ export class ProjectMcpComponent {
   editing = false;
   checking = false;
   original?: ProjectMcp;
+  required = true;
+  profileId = '';
+  profileResults: Record<string, string> = {};
+  probingProfile = '';
+
+  get profileOptions() {
+    return this.settings.agents.map(agent => ({
+      id: agent.id,
+      label: agentProfileName(agent, this.settings.agents) + ' · ' + agent.runner,
+    }));
+  }
+
+  profileState(server: ProjectMcp): string {
+    const agent = this.settings.agents.find(profile => profile.id === this.profileId);
+    if (!agent || !server.roles?.includes(agent.role)) return 'Не назначен роли';
+    if (!supportsProjectMcp(agent.runner)) return 'Несовместим с исполнителем';
+    return 'Доступен для проверки';
+  }
+
+  async checkProfileMcp(server: ProjectMcp): Promise<void> {
+    if (!this.online || this.probingProfile || this.profileState(server) !== 'Доступен для проверки') return;
+    const key = this.profileId + ':' + server.name;
+    this.probingProfile = server.name;
+    try {
+      this.profileResults[key] = await this.probe(server) ? 'Инструменты доступны' : 'Воркер не подтвердил подключение';
+    } catch (error) {
+      this.profileResults[key] = error instanceof Error ? error.message : 'Проверка подключения завершилась ошибкой.';
+    } finally {
+      this.probingProfile = '';
+    }
+  }
   name = ''; transport = 'stdio'; url = ''; tokenEnv = ''; command = ''; args = '[]'; envNames = ''; tools = ''; message = '';
   storeToken = false;
   secret = '';
@@ -109,6 +156,7 @@ export class ProjectMcpComponent {
   usePreset(server?: ProjectMcp, source = ''): void {
     this.source = source;
     this.registryOpen = false;
+    this.required = server?.required !== false;
     this.name = server?.name ?? ''; this.transport = server?.url ? 'HTTP' : 'stdio';
     this.url = server?.url ?? ''; this.tokenEnv = server?.url !== undefined ? server.bearerTokenEnvVar ?? '' : '';
     this.queryTokenParameter = server?.url !== undefined ? server.queryToken?.parameter ?? '' : '';
@@ -124,7 +172,7 @@ export class ProjectMcpComponent {
   }
   toolNames(): string[] { return this.tools.split(/[\s,]+/).filter(Boolean); }
   private value(): ProjectMcp {
-    const common = {name:this.name.trim(),roles:this.original?.roles ?? [],tools:this.toolNames()};
+    const common = {name:this.name.trim(),roles:this.original?.roles ?? [],tools:this.toolNames(),...(this.required ? {} : {required:false})};
     if (!/^[A-Za-z][\w-]*$/.test(common.name)) throw new Error('Укажите имя MCP без пробелов, например penpot-design.');
     const queryToken = this.queryTokenParameter.trim()
       ? { parameter: this.queryTokenParameter.trim(), envVar: this.storeToken ? MCP_WORKER_TOKEN_ENV : this.queryTokenEnv.trim() }
@@ -171,6 +219,7 @@ export class ProjectMcpComponent {
       if (!server.tools.length && server.roles?.length) throw new Error('Сервер назначен ролям. Выберите для них инструменты или снимите назначение в разделе «Команда агентов».');
       const current = this.settings.mcpServers ?? [];
       this.settings.mcpServers = this.original ? current.map(s => s === this.original ? server : s) : [...current,server];
+      this.profileResults = {};
       this.editing = false;
     } catch (e) { this.message = e instanceof Error ? e.message : String(e); }
   }

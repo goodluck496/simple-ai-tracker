@@ -80,6 +80,10 @@ test('project MCP probes real stdio handshake and paginated tools; rejects unsup
     await assert.rejects(new ProjectEnvironment().prepare({ ...job, profile: { ...job.profile, runner: 'claude-code' } }, () => {}), /does not support managed project MCP/);
     server.tools = ['missing']; await profile();
     await assert.rejects(new ProjectEnvironment().prepare(job, () => {}), /preflight failed: project-data/);
+    await fs.writeFile(path.join(cwd, 'docs/agent-environment.json'), JSON.stringify({ version: 1, mcp: [{ ...server, required: false }] }));
+    const optional = await new ProjectEnvironment().prepare(job, text => lines.push(text));
+    assert.deepEqual(optional.projectMcp, []);
+    assert.match(lines.join(''), /Необязательный MCP project-data пропущен/);
     server.command = 'nonexistent-sat-fixture-executable'; await profile();
     await assert.rejects(new ProjectEnvironment().prepare(job, () => {}), /preflight failed/);
   } finally { await fs.rm(cwd, { recursive: true, force: true }); }
