@@ -166,6 +166,10 @@ export interface CheckWorkflowNode extends WorkflowNodeBase {
   /** Optional node-specific commands instead of referencing settings.checks. */
   commands?: CheckCommand[];
   requireCleanTree?: boolean;
+  /** Only a completed non-zero command is accepted as a baseline reproduction. */
+  requireReproducedFailure?: boolean;
+  /** Verification must run after this baseline on a different commit. */
+  baselineCheckId?: string;
 }
 
 export interface ConditionWorkflowNode extends WorkflowNodeBase {

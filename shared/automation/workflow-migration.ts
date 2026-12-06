@@ -339,6 +339,39 @@ export const WORKFLOW_PRESETS: readonly WorkflowPresetDescriptor[] = [
     },
   },
   {
+    id: 'regression-before-after',
+    name: 'Регрессия: до и после',
+    description: 'Первая настроенная команда должна упасть на исходном коммите и пройти на новом. Если сбой не воспроизводится, разработка не запускается.',
+    build: ({ agents, checks }) => {
+      const analyst = agents.find(agent => agent.role === AgentRole.Analyst);
+      const developer = agents.find(agent => agent.role === AgentRole.Developer);
+      const command = checks[0];
+      if (!analyst || !developer) throw new Error('Добавьте в команду Аналитика и Разработчика.');
+      if (!command) throw new Error('Первой в настройках проверок укажите команду воспроизведения регрессии.');
+      return {
+        version: 1, id: 'preset-regression-before-after', name: 'Регрессия: до и после', entryNodeId: 'diagnose',
+        nodes: [
+          { ...agentNode('diagnose', analyst, AgentRole.Analyst, 'Диагностика', 70, BASE_Y),
+            description: 'Опиши регрессию, ожидаемый отказ первой настроенной проверки и план исправления. Не меняй исходники.' },
+          { id: 'baseline', kind: WorkflowNodeKind.Check, label: 'Воспроизвести на исходном коммите',
+            commands: [structuredClone(command)], requireReproducedFailure: true, position: gridPos(1) },
+          { ...agentNode('fix', developer, AgentRole.Developer, 'Исправить регрессию', 750, BASE_Y),
+            description: 'Устрани подтверждённую причину. Не ослабляй воспроизводящую проверку.' },
+          { id: 'verify', kind: WorkflowNodeKind.Check, label: 'Повторить на исправленном коммите',
+            commands: [structuredClone(command)], baselineCheckId: 'baseline', position: gridPos(3) },
+          { id: 'accept', kind: WorkflowNodeKind.Human, label: 'Приёмка исправления',
+            humanKind: WorkflowHumanKind.Review, position: gridPos(4) },
+        ],
+        edges: [
+          { id: 'diagnose-baseline', from: 'diagnose', to: 'baseline', on: WorkflowEdgeTrigger.Pass },
+          { id: 'baseline-fix', from: 'baseline', to: 'fix', on: WorkflowEdgeTrigger.CheckFailed, label: 'Регрессия воспроизведена' },
+          { id: 'fix-verify', from: 'fix', to: 'verify', on: WorkflowEdgeTrigger.Pass },
+          { id: 'verify-accept', from: 'verify', to: 'accept', on: WorkflowEdgeTrigger.Pass, label: 'Проверка прошла' },
+        ],
+      };
+    },
+  },
+  {
     id: 'branch-acceptance',
     name: 'Приёмка готовой ветки',
     description: 'Выберите проверяемую Git-ветку в поле «Базовая ветка» запуска. Укажите в карточке ветку для сравнения и критерии приёмки.',

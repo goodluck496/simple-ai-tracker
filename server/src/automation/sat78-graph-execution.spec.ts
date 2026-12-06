@@ -486,3 +486,49 @@ it('SAT-104: preflight and enqueue use the selected graph without replacing the 
     app.close();
   }
 });
+
+it('SAT-106: an unsuccessful baseline must be reproduced and verified on another commit', async () => {
+  const { WORKFLOW_PRESETS } = await import('../../../shared/automation/workflow-migration.js');
+  for (const scenario of ['not-reproduced', 'did-not-run', 'same-sha', 'still-failing', 'fixed']) {
+    const { app, tasks, automation } = createHarness();
+    try {
+      const settings = baseSettings();
+      const workflowGraph = WORKFLOW_PRESETS.find(preset => preset.id === 'regression-before-after')!.build(settings);
+      const task = tasks.createTask({ title: scenario });
+      automation.enqueue(task.id, { ...settings, workflowGraph, autoMergeTrusted: false }, false);
+      const run = automation.claim('fixture-worker')!;
+      const token = run.leaseToken!;
+      const baseline = '1'.repeat(40);
+      const fixed = '2'.repeat(40);
+      const branch = 'sat/fixture';
+      const result = (verdict: AgentVerdict) => ({ verdict, summary: 'Fixture', plan: '# Reproduction plan' });
+      automation.beginStage(run.id, token);
+      const exitCode = scenario === 'not-reproduced' ? 0 : scenario === 'did-not-run' ? null : 1;
+      const analyzed = automation.completeWorkerStage([run.id, token, result(AgentVerdict.Pass), branch, baseline], [{
+        nodeId: 'baseline',
+        trigger: exitCode === 0 ? WorkflowEdgeTrigger.Pass : WorkflowEdgeTrigger.CheckFailed,
+        summary: 'Baseline fixture',
+        checkEvidence: { sha: baseline, commands: [{ label: 'npm test', exitCode }] },
+      }]);
+      assert.ok(!('workflowNode' in analyzed));
+      if (exitCode !== 1) {
+        assert.equal(analyzed.status, RunStatus.Failed);
+        assert.match(analyzed.summary, /не воспроизведена/);
+        continue;
+      }
+      assert.equal(analyzed.workflowState?.activeNodeId, 'fix');
+      automation.beginStage(run.id, token);
+      const sha = scenario === 'same-sha' ? baseline : fixed;
+      const completed = automation.completeWorkerStage([run.id, token, result(AgentVerdict.Pass), branch, sha], [{
+        nodeId: 'verify',
+        trigger: scenario === 'still-failing' ? WorkflowEdgeTrigger.CheckFailed : WorkflowEdgeTrigger.Pass,
+        summary: 'Verification fixture',
+        checkEvidence: { sha, commands: [{ label: 'npm test', exitCode: scenario === 'still-failing' ? 1 : 0 }] },
+      }]);
+      assert.ok(!('workflowNode' in completed));
+      assert.equal(completed.status, scenario === 'fixed' ? RunStatus.Review : RunStatus.Failed);
+      assert.deepEqual(completed.workflowState?.trace.filter(entry => entry.checkEvidence).map(entry => entry.checkEvidence?.sha),
+        [baseline, sha]);
+    } finally { app.close(); }
+  }
+});

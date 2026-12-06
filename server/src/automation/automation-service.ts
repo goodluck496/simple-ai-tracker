@@ -1203,12 +1203,32 @@ export class AutomationService {
             || (nextNode.kind === WorkflowNodeKind.Action && isWorkerAction(nextNode.action))) {
             actionHops++;
             const result = receiptFor(nextNode);
-            graphCheckFailed ||= result.trigger === WorkflowEdgeTrigger.CheckFailed;
-            this.runs.event(id, 'workflow_action', result.summary.slice(0, 400), now);
+            let { trigger, summary } = result;
+            const evidence = result.checkEvidence;
+            if (nextNode.kind === WorkflowNodeKind.Check && nextNode.requireReproducedFailure) {
+              const reproduced = trigger === WorkflowEdgeTrigger.CheckFailed
+                && evidence?.commands.some(command => command.exitCode !== null && command.exitCode > 0)
+                && (!run.checkout || evidence.sha === run.checkout.baseSha);
+              if (!reproduced) {
+                trigger = WorkflowEdgeTrigger.Error;
+                summary = 'Регрессия не воспроизведена на исходном коммите. Проверьте команду воспроизведения.';
+              }
+            }
+            if (nextNode.kind === WorkflowNodeKind.Check && nextNode.baselineCheckId && trigger === WorkflowEdgeTrigger.Pass) {
+              const baseline = wfStepped.state.trace.filter(entry => entry.nodeId === nextNode.baselineCheckId && entry.checkEvidence).at(-1)?.checkEvidence;
+              if (!evidence?.commands.length || !baseline || baseline.sha === evidence.sha
+                || !baseline.commands.some(command => command.exitCode !== null && command.exitCode > 0)) {
+                trigger = WorkflowEdgeTrigger.Error;
+                summary = 'Проверку нужно повторить на новом коммите после подтверждённого воспроизведения.';
+              }
+            }
+            graphCheckFailed ||= trigger === WorkflowEdgeTrigger.CheckFailed || trigger === WorkflowEdgeTrigger.Error;
+            if (trigger === WorkflowEdgeTrigger.Error || trigger === WorkflowEdgeTrigger.CheckFailed) updated.summary = summary.slice(0, 400);
+            this.runs.event(id, 'workflow_action', summary.slice(0, 400), now);
             wfStepped = WorkflowEngine.step(wfGraph, wfStepped.state, {
-              trigger: result.trigger,
+              trigger,
               now,
-              summary: result.summary,
+              summary,
               checkEvidence: result.checkEvidence,
               conditionContext: wfConditionCtx,
             });
@@ -1257,7 +1277,7 @@ export class AutomationService {
             status: RunStatus.Failed,
             leaseToken: null,
             finishedAt: now,
-            summary: outcome.summary || 'Граф остановился: исчерпан лимит переходов по ребру.',
+            summary: updated.summary || 'Граф остановился: исчерпан лимит переходов по ребру.',
           };
         } else if (wfStepped.outcome === 'waiting_human') {
           const isReviewNode = wfStepped.nextNode?.kind === WorkflowNodeKind.Human && wfStepped.nextNode.humanKind === 'review';

@@ -150,6 +150,13 @@ export class WorkflowGraphValidator {
 
     // Parallel branch references & condition outgoing edges
     for (const node of nodeMap.values()) {
+      if (node.kind === WorkflowNodeKind.Check && node.baselineCheckId !== undefined) {
+        const baseline = nodeMap.get(node.baselineCheckId);
+        if (baseline?.kind !== WorkflowNodeKind.Check || !baseline.requireReproducedFailure || baseline.id === node.id
+          || !node.commands?.length || JSON.stringify(node.commands) !== JSON.stringify(baseline.commands)) {
+          error('INVALID_CHECK_BASELINE', `Узел «${node.label}» должен повторять команды узла воспроизведения.`, node.id);
+        }
+      }
       if (node.kind === WorkflowNodeKind.Parallel) {
         for (const branchId of node.branchNodeIds) {
           if (!nodeMap.has(branchId)) {
@@ -255,6 +262,8 @@ export class WorkflowGraphValidator {
           ...(node.checkIndices?.length ? { checkIndices: [...node.checkIndices] } : {}),
           ...(node.commands?.length ? { commands: node.commands.map(({ command, args }) => ({ command, args: [...args] })) } : {}),
           ...(node.requireCleanTree !== undefined ? { requireCleanTree: node.requireCleanTree } : {}),
+          ...(node.requireReproducedFailure === true ? { requireReproducedFailure: true } : {}),
+          ...(node.baselineCheckId !== undefined ? { baselineCheckId: node.baselineCheckId } : {}),
         };
       case WorkflowNodeKind.Condition:
         return { ...base, kind: WorkflowNodeKind.Condition, condition: structuredClone(node.condition) };
