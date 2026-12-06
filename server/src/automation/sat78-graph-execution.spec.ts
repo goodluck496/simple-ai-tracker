@@ -16,6 +16,7 @@ import {
 } from '../../../shared/automation/contracts.js';
 import { WorkflowGraphValidator } from '../../../shared/automation/workflow-validator.js';
 import { WorkflowEngine } from '../../../shared/automation/workflow-engine.js';
+import { WORKFLOW_PRESETS } from '../../../shared/automation/workflow-migration.js';
 import {
   WorkflowActionKind,
   WorkflowConditionField,
@@ -32,6 +33,34 @@ function createHarness() {
   const app = createContainer({ config: { dbPath: ':memory:' }, logger: new SilentLogger() });
   return { app, tasks: app.taskService, automation: app.automationService };
 }
+
+it('SAT-99 creates the experiment only when the user accepts the research plan', () => {
+  const { app, tasks, automation } = createHarness();
+  try {
+    const settings = baseSettings();
+    const graph = WORKFLOW_PRESETS.find(preset => preset.id === 'market-research')!.build(settings);
+    for (const node of graph.nodes) if (node.kind === WorkflowNodeKind.Agent) assert.equal(node.accessMode, 'read-only');
+    const task = tasks.createTask({ title: 'Research design reviews' });
+    automation.enqueue(task.id, { ...settings, workflowGraph: graph }, false);
+    const run = automation.claim('research-worker')!;
+    assert.ok(run.leaseToken);
+    const sha = '2'.repeat(40);
+    automation.checkout(run.id, run.leaseToken, { repositoryRoot: '/fixture', worktreePath: '/fixture-worktree', baseSha: sha, dependencyMode: 'isolated' });
+    automation.beginStage(run.id, run.leaseToken);
+    const evidence = { process: 'Review', problem: 'Delay', source: 'https://example.org/report', date: '2026-01-01',
+      observation: 'Weekly reviews', comparison: 'Ad hoc', uncertainty: 'Small sample' };
+    const analysis = automation.completeStage(run.id, run.leaseToken, { verdict: AgentVerdict.Pass, summary: 'Research', plan: JSON.stringify(evidence) }, 'sat/research', sha);
+    assert.equal(analysis.workflowState?.activeNodeId, 'market-analyst');
+    automation.beginStage(run.id, run.leaseToken);
+    const proposal = { ...evidence, solution: 'Schedule reviews', experiment: 'Try two weeks', metric: 'Days', cost: '1h' };
+    const waiting = automation.completeStage(run.id, run.leaseToken, { verdict: AgentVerdict.Pass, summary: 'Proposal', plan: JSON.stringify(proposal) }, 'sat/research', sha);
+    assert.equal(waiting.status, RunStatus.Waiting);
+    assert.equal(tasks.listTasks({}).length, 1);
+    automation.acceptManually(run.id);
+    automation.acceptManually(run.id);
+    assert.equal(tasks.listTasks({}).length, 2);
+  } finally { app.db.close(); }
+});
 
 function baseSettings(workflowGraph?: WorkflowGraph): AutomationSettings {
   return {

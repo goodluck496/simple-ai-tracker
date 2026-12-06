@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { TrackerError } from '../core/errors.js';
 import { TaskStatus } from '../../../shared/tasks/status.js';
 import type { ImprovementOccurrence } from '../../../shared/automation/improvement-metrics.js';
 import type { TaskService } from '../services/task-service.js';
@@ -14,6 +15,52 @@ interface OccurrenceInput extends Omit<ImprovementOccurrence, 'id' | 'reviewStat
 }
 
 export class ImprovementService {
+  private static researchFields<K extends string>(input: unknown, fields: readonly K[]) {
+    const proposal = {} as Record<K, string>;
+    for (const field of fields) {
+      const value = (input as Record<string, unknown> | null)?.[field];
+      if (typeof value !== 'string' || !value.trim()) throw new TrackerError('VALIDATION_FAILED', `Заполните поле ${field}`);
+      proposal[field] = value.trim();
+    }
+    return proposal;
+  }
+
+  public static researchEvidence(input: unknown) {
+    const proposal = this.researchFields(input, ['process', 'problem', 'source', 'date', 'observation', 'comparison', 'uncertainty'] as const);
+    if (!URL.canParse(proposal.source) || !['http:', 'https:'].includes(new URL(proposal.source).protocol))
+      throw new TrackerError('VALIDATION_FAILED', 'source должен содержать ссылку HTTP(S)');
+    const day = new Date(proposal.date);
+    if (!Number.isFinite(day.valueOf()) || day.toISOString().slice(0, 10) !== proposal.date)
+      throw new TrackerError('VALIDATION_FAILED', 'date должна быть календарной датой YYYY-MM-DD');
+    return proposal;
+  }
+
+  public static reviewMarketResearch(input: unknown) {
+    const proposal = { ...this.researchEvidence(input), ...this.researchFields(input, ['solution', 'experiment', 'metric', 'cost'] as const) };
+    const reviewKey = createHash('sha256').update(JSON.stringify(proposal)).digest('hex');
+    return { proposal, reviewKey };
+  }
+
+  public isMarketExperiment(taskId: string): boolean {
+    return !!this.runs.db.prepare("SELECT 1 FROM automation_improvement_cases WHERE improvement_task_id = ? AND cause_key LIKE 'market:%'").get([taskId]);
+  }
+
+  public approveMarketResearch(input: unknown, reviewKey: unknown, create: (title: string, rationale: string) => { taskId: string }) {
+    const reviewed = ImprovementService.reviewMarketResearch(input);
+    if (reviewed.reviewKey !== reviewKey) throw new TrackerError('VALIDATION_FAILED', 'Подтвердите текущую версию предложения');
+    const p = reviewed.proposal;
+    const identity = [p.process, p.problem, p.solution].map(part => part.toLowerCase().replace(/\s+/g, ' '));
+    const key = 'market:' + createHash('sha256').update(JSON.stringify(identity)).digest('hex');
+    return this.runs.db.transaction(() => {
+      const existing = this.runs.db.prepare('SELECT improvement_task_id AS id FROM automation_improvement_cases WHERE cause_key = ?')
+        .get<{ id: string }>([key]);
+      if (existing) return { taskId: existing.id };
+      const card = create(p.solution, Object.entries(p).map(([label, value]) => `${label}: ${value}`).join('\n\n'));
+      this.runs.db.prepare('INSERT INTO automation_improvement_cases(cause_key, improvement_task_id) VALUES (?, ?)').run([key, card.taskId]);
+      return card;
+    });
+  }
+
   public constructor(
     private readonly runs: AgentRunRepository,
     private readonly tasks: TaskService,

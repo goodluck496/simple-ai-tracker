@@ -229,6 +229,15 @@ export class AutomationService {
     return blockers.some(b => b.status !== TaskStatus.Done);
   }
 
+  public reviewMarketResearch(input: unknown) { return ImprovementService.reviewMarketResearch(input); }
+
+  public approveMarketResearch(input: unknown, reviewKey: unknown) {
+    return this.improvements.approveMarketResearch(input, reviewKey, (title, rationale) => {
+      const { taskId } = this.applyImprovementProposal({ title, rationale, kind: 'market-research' });
+      return { taskId };
+    });
+  }
+
   public applyImprovementProposal(input: {
     kind: string;
     causeKey?: string;
@@ -280,6 +289,7 @@ export class AutomationService {
     const settings = this.settings();
     const policy = settings.selfImprovement;
     if (!policy?.enabled) return { triggered: [] };
+    if (sourceTaskId && this.improvements.isMarketExperiment(sourceTaskId)) return { triggered: [] };
     const featureId = settings.improvementFeatureId?.trim() || (this.workspace === 'simple-ai-tracker' ? 'SAT-55' : undefined);
     // Strict recursion guard: failures inside improvement tasks never trigger another meta-run.
     if (sourceTaskId && featureId) {
@@ -1031,6 +1041,12 @@ export class AutomationService {
         if (profile.role === AgentRole.Analyst || proposal) {
           const analysis = proposal ?? outcome;
           if (!analysis.plan?.trim()) throw new TrackerError('VALIDATION_FAILED', 'Analyst must return a plan.');
+          if (explicitGraph?.id === 'preset-market-research') {
+            if (analysis.decomposition?.length) throw new TrackerError('VALIDATION_FAILED', 'Исследование предполагает одно предложение для ручного согласования.');
+            const input = this.parseResearchPlan(analysis.plan);
+            if (run.workflowState?.activeNodeId === 'market-researcher') ImprovementService.researchEvidence(input);
+            else this.reviewMarketResearch(input);
+          }
           const parts = (run.decompositionAllowed ?? PipelinePolicy.canDecompose(run.settings)) ? analysis.decomposition : undefined;
           if (submitsProposal) {
             updated.planProposal = { plan: analysis.plan.trim(), decomposition: parts?.length ? Decomposition.validate(parts) : undefined,
@@ -1544,6 +1560,11 @@ export class AutomationService {
       && node.humanKind === WorkflowHumanKind.PlanApproval && !graph?.edges.some(edge => edge.from === node.id);
   }
 
+  private parseResearchPlan(plan: string): unknown {
+    try { return JSON.parse(plan); }
+    catch { throw new TrackerError('VALIDATION_FAILED', 'Предложение должно содержать JSON эксперимента.'); }
+  }
+
   public acceptManually(id: string): AgentRun {
     return this.runs.db.transaction(() => {
       const run = this.requireRun(id);
@@ -1556,6 +1577,11 @@ export class AutomationService {
       }
       const planApproval = this.isAwaitingPlanApproval(run);
       if (planApproval && !task.plan) throw new TrackerError('CONFLICT', 'В карточке нет плана для согласования.');
+      if (planApproval && task.plan && WorkflowEngine.resolveGraph(run.settings).id === 'preset-market-research') {
+        const reviewed = this.reviewMarketResearch(this.parseResearchPlan(task.plan.content));
+        const card = this.approveMarketResearch(reviewed.proposal, reviewed.reviewKey);
+        this.tasks.addComment({ id: task.id, text: `Согласованный эксперимент: ${card.taskId}`, actor: 'user' });
+      }
       if (planApproval && task.status !== TaskStatus.Ready) {
         this.tasks.setStatus({ id: task.id, status: TaskStatus.Ready, actor: 'user' });
       }
