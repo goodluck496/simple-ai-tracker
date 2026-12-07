@@ -8,6 +8,7 @@ import { SilentLogger } from '../../core/logger.js';
 import { TrackerToolRegistry } from '../../mcp/tools.js';
 import { PipelineWorker } from './pipeline-worker.js';
 import { AgentRunnerRegistry } from '../runners/registry.js';
+import { TerminalAgentError } from '../runners/terminal-agent-error.js';
 import { DEFAULT_AUTOMATION_SETTINGS, type AgentJob } from '../../../../shared/automation/contracts.js';
 
 test('planless developer saves its own plan, resumes same session and hands concise evidence to tester', async () => {
@@ -26,7 +27,7 @@ test('planless developer saves its own plan, resumes same session and hands conc
           job.onSession?.('developer-session');
           await job.onCheckpoint!({ summary: 'Путь изменения найден', implementationPlan: ['Изменить a.txt и сохранить b.txt', 'Проверить значение a.txt'], nextStep: 'Изменить a.txt' });
           assert.ok(app.taskService.getTaskCard(task.id).plan, 'Plan is in the task before editing');
-          throw new Error('Controlled infrastructure interruption after plan');
+          throw new TerminalAgentError('Controlled infrastructure interruption after plan');
         }
         if (job.profile.role === 'developer') {
           assert.equal(job.sessionId, 'developer-session', 'Its own plan does not reset the conversation');

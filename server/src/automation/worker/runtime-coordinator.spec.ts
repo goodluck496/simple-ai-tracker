@@ -4,6 +4,7 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
 import { spawn } from 'node:child_process';
+import { pathToFileURL } from 'node:url';
 import { RuntimeCoordinator } from './runtime-coordinator.js';
 
 test('runtime coordination fences independent connections, respects the strictest active capacity and cancellation', async () => {
@@ -26,7 +27,7 @@ test('dead process locks recover atomically but surviving child processes retain
   const file = path.join(root, 'runtime.sqlite'); const script = path.join(root, 'owner.ts');
   // Hosted by the test so Windows process-job teardown cannot reap it with the lock owner.
   const survivor = spawn(process.execPath, ['-e', 'setInterval(()=>{},1000)'], { windowsHide: true, stdio: 'ignore', env: { ...process.env, NODE_OPTIONS: '' } });
-  const module = path.resolve(import.meta.dirname, 'runtime-coordinator.ts').replace(/\\/g, '/');
+  const module = pathToFileURL(path.resolve(import.meta.dirname, 'runtime-coordinator.ts')).href;
   await writeFile(script, `import { spawn } from 'node:child_process';import { RuntimeCoordinator } from ${JSON.stringify(module)};
 const store=new RuntimeCoordinator(${JSON.stringify(file)});const lease=store.tryAcquire('merge')!;
 const child=Number(process.argv[2]);lease.child(child,true);

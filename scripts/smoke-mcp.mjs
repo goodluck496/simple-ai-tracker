@@ -1,5 +1,5 @@
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
-import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
+import { StdioClientTransport, getDefaultEnvironment } from '@modelcontextprotocol/sdk/client/stdio.js';
 import path from 'node:path';
 
 /**
@@ -10,6 +10,10 @@ import path from 'node:path';
  */
 const appRoot = path.resolve(import.meta.dirname, '..');
 const mcpEntry = path.join(appRoot, 'dist', 'server', 'mcp.mjs');
+const env = {
+  ...getDefaultEnvironment(),
+  ...(process.env.SAT_DB_PATH ? { SAT_DB_PATH: process.env.SAT_DB_PATH } : {}),
+};
 
 const client = new Client({ name: 'sat-smoke', version: '1.0.0' });
 await client.connect(
@@ -17,6 +21,7 @@ await client.connect(
     command: process.execPath,
     args: [mcpEntry],
     cwd: appRoot,
+    env,
     stderr: 'inherit',
   }),
 );

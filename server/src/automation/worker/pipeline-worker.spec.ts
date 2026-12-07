@@ -15,8 +15,8 @@ import { AutomationTool } from '../../../../shared/automation/protocol.js';
 import { WorkflowActionKind, WorkflowEdgeTrigger, WorkflowNodeKind } from '../../../../shared/automation/workflow-graph.js';
 
 test('worker replays startup check evidence after lost acknowledgement without rerunning the command', async () => {
-  const root = await mkdtemp(path.join(os.tmpdir(), 'sat-start-check-'));
-  const repo = path.join(root, 'repo');
+  const root = await mkdtemp(path.join(os.tmpdir(), 'sc-'));
+  const repo = path.join(root, 'r');
   await mkdir(repo);
   const executor = new ProcessExecutor();
   const git = (args: string[]) => executor.run({ command: 'git', args, cwd: repo, signal: AbortSignal.timeout(30000) });
@@ -81,8 +81,8 @@ test('worker runs isolated Git pipeline, executes real checks and integrates rev
 test('worker runs the pipeline and integration checks in the selected app of a multi-app repository', () => verifyPipeline(path.join('apps', 'first app')));
 
 async function verifyPipeline(relative: string) {
-  const root = await mkdtemp(path.join(os.tmpdir(), 'sat-pipeline-'));
-  const repo = path.join(root, 'project with spaces');
+  const root = await mkdtemp(path.join(os.tmpdir(), 'sp-'));
+  const repo = path.join(root, 'a b');
   await mkdir(repo);
   const executor = new ProcessExecutor();
   const git = (args: string[]) => executor.run({ command: 'git', args, cwd: repo, signal: AbortSignal.timeout(30000) });
@@ -166,12 +166,12 @@ test('process executor terminates on cancellation and preserves Unicode argv', a
 });
 
 test('worker retries commit and tester acknowledgement without recalling agents or repeating successful checks', async () => {
-  const root = await mkdtemp(path.join(os.tmpdir(), 'sat-checkpoint-'));
-  const repo = path.join(root, 'repo'); await mkdir(repo);
+  const root = await mkdtemp(path.join(os.tmpdir(), 'sk-'));
+  const repo = path.join(root, 'r'); await mkdir(repo);
   class FlakyExecutor extends ProcessExecutor {
     public failCommit = true;
     public override run(request: ProcessRequest): Promise<string> {
-      if (this.failCommit && request.command === 'git' && request.args[0] === 'commit' && request.cwd.includes('.sat-worktrees')) {
+      if (this.failCommit && request.command === 'git' && request.args[0] === 'commit' && request.cwd.startsWith(path.join(root, '.sat-worktrees'))) {
         this.failCommit = false; return Promise.reject(new Error('fixture transient commit failure'));
       }
       return super.run(request);
@@ -270,8 +270,8 @@ test('preparation repairs an interrupted npm installation even with an existing 
 });
 
 test('SAT-95: a read-only stage prepares dependencies before the first graph check', async () => {
-  const root = await mkdtemp(path.join(os.tmpdir(), 'sat-graph-check-'));
-  const repo = path.join(root, 'repo');
+  const root = await mkdtemp(path.join(os.tmpdir(), 'sg-'));
+  const repo = path.join(root, 'r');
   await mkdir(repo);
   const app = createContainer({ config: { dbPath: ':memory:' }, logger: new SilentLogger() });
   const executor = new ProcessExecutor();

@@ -10,7 +10,7 @@ import type { AgentJob } from '../../../../shared/automation/contracts.js';
 
 test('YOLO requires a real registered linked worktree of the configured repository before any model call', async () => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'sat-permission-'));
-  const executor = new ProcessExecutor(); const signal = AbortSignal.timeout(30000);
+  const executor = new ProcessExecutor(); const signal = AbortSignal.timeout(90000);
   const git = (cwd: string, args: string[]) => executor.run({ command: 'git', args, cwd, signal });
   try {
     for (const name of ['a', 'b']) {

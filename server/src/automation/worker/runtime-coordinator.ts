@@ -16,7 +16,7 @@ export class RuntimeCoordinator {
     mkdirSync(path.dirname(file), { recursive: true });
     if (lstatSync(path.dirname(file)).isSymbolicLink() || (existsSync(file) && lstatSync(file).isSymbolicLink())) throw new Error('Runtime coordinator path is redirected.');
     this.db = new DatabaseSync(path.join(realpathSync(path.dirname(file)), path.basename(file)));
-    this.db.exec('PRAGMA busy_timeout=5000; CREATE TABLE IF NOT EXISTS owners (key TEXT PRIMARY KEY, nonce TEXT NOT NULL, pid INTEGER NOT NULL, host TEXT NOT NULL, capacity INTEGER NOT NULL, children TEXT NOT NULL)');
+    this.db.exec('PRAGMA busy_timeout=15000; CREATE TABLE IF NOT EXISTS owners (key TEXT PRIMARY KEY, nonce TEXT NOT NULL, pid INTEGER NOT NULL, host TEXT NOT NULL, capacity INTEGER NOT NULL, children TEXT NOT NULL)');
   }
   public close(): void { this.db.close(); }
   public held(prefix: string): boolean {
@@ -40,15 +40,14 @@ export class RuntimeCoordinator {
     }
   }
   public tryAcquire(key: string, capacity = 0): RuntimeLease | undefined {
+    const snapshot = this.db.prepare('SELECT * FROM owners').all() as unknown as Owner[];
+    const stale = snapshot.filter(row => row.host === os.hostname() && !RuntimeCoordinator.alive(row.pid)
+      && !(JSON.parse(row.children) as number[]).some(RuntimeCoordinator.alive));
     this.db.exec('BEGIN IMMEDIATE');
     const nonce = randomUUID();
     try {
-      const rows = this.db.prepare('SELECT * FROM owners').all() as unknown as Owner[];
-      for (const row of rows) {
-        if (row.host === os.hostname() && !RuntimeCoordinator.alive(row.pid)
-          && !(JSON.parse(row.children) as number[]).some(RuntimeCoordinator.alive)) {
-          this.db.prepare('DELETE FROM owners WHERE key=? AND nonce=?').run(row.key, row.nonce);
-        }
+      for (const row of stale) {
+        this.db.prepare('DELETE FROM owners WHERE key=? AND nonce=?').run(row.key, row.nonce);
       }
       const existing = this.db.prepare('SELECT * FROM owners').all() as unknown as Owner[];
       const slots = existing.filter(row => row.capacity > 0);
@@ -116,6 +115,7 @@ export class RuntimeCoordinator {
     return false;
   }
   private static alive(pid: number): boolean {
+    if (pid === process.pid) return true;
     try {
       process.kill(pid, 0);
     } catch (error) { return !['ESRCH', 'ENOENT'].includes((error as NodeJS.ErrnoException).code ?? ''); }

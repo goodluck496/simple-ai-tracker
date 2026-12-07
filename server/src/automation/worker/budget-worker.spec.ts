@@ -13,8 +13,8 @@ import { DEFAULT_AUTOMATION_SETTINGS, type AgentJob } from '../../../../shared/a
 
 test('worker aborts on live usage or total active time, persists usage and preserves checkout', async () => {
   for (const mode of ['tokens', 'time', 'terminal'] as const) {
-    const root = await mkdtemp(path.join(os.tmpdir(), 'sat-budget-'));
-    const repo = path.join(root, 'repo'); await mkdir(repo);
+    const root = await mkdtemp(path.join(os.tmpdir(), 'sb-'));
+    const repo = path.join(root, 'r'); await mkdir(repo);
     const executor = new ProcessExecutor();
     const git = (args: string[]) => executor.run({ command: 'git', args, cwd: repo, signal: AbortSignal.timeout(30000) });
     const app = createContainer({ config: { dbPath: ':memory:' }, logger: new SilentLogger() });
@@ -65,6 +65,6 @@ test('worker aborts on live usage or total active time, persists usage and prese
         assert.equal(checkpoint.outcome.summary, 'Completed before terminal usage');
       }
       await access(path.join(detail.run.checkout!.worktreePath, 'source.txt'));
-    } finally { app.close(); await rm(root, { recursive: true, force: true }); }
+    } finally { app.close(); await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); }
   }
 });

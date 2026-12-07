@@ -11,7 +11,7 @@ import { PipelineWorker } from './pipeline-worker.js';
 import { DEFAULT_AUTOMATION_SETTINGS } from '../../../../shared/automation/contracts.js';
 
 test('selected developer and optional reviewer are the only invoked roles; mandatory checks cannot be skipped', async () => {
-  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'sat-solo-')); const repository = path.join(root, 'repo'); await fs.mkdir(repository);
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 's-')); const repository = path.join(root, 'r'); await fs.mkdir(repository);
   const app = createContainer({ config: { dbPath: ':memory:' }, logger: new SilentLogger() });
   const executor = new ProcessExecutor(); const signal = AbortSignal.timeout(90000);
   const git = (args: string[]) => executor.run({ command: 'git', args, cwd: repository, signal });
@@ -44,7 +44,7 @@ test('selected developer and optional reviewer are the only invoked roles; manda
         "require('node:assert').equal(require('node:fs').readFileSync('source.txt','utf8'), 'repaired')"] }];
       const run = app.automationService.enqueue(task.id, settings, false); await worker.tick();
       const result = app.automationService.detail(run.id).run;
-      assert.equal(result.status, success ? 'review' : 'failed');
+      assert.equal(result.status, success ? 'review' : 'failed', result.summary);
       assert.equal(result.revision, repair ? 1 : success ? 0 : settings.maxRevisions);
       if (!success) assert.match(result.summary, /Revision limit reached: Configured check failed/);
       assert.notEqual(app.taskService.getTaskCard(task.id).status, 'done');

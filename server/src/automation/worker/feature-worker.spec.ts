@@ -22,8 +22,8 @@ test('decomposition rejects missing plans, unknown dependencies, duplicates and 
 });
 
 for (const withTester of [true, false]) test(`feature with tester=${withTester} resumes and checks aggregated children before merge`, async () => {
-  const root = await mkdtemp(path.join(os.tmpdir(), 'sat-feature-'));
-  const repo = path.join(root, 'repo'); await mkdir(repo);
+  const root = await mkdtemp(path.join(os.tmpdir(), 'sf-'));
+  const repo = path.join(root, 'r'); await mkdir(repo);
   const executor = new ProcessExecutor();
   const git = (args: string[], cwd = repo) => executor.run({ command: 'git', args, cwd, signal: AbortSignal.timeout(30000) });
   const app = createContainer({ config: { dbPath: ':memory:' }, logger: new SilentLogger() });
@@ -100,7 +100,7 @@ for (const withTester of [true, false]) test(`feature with tester=${withTester} 
     } };
     const worker = () => new PipelineWorker(channel, 'feature-fixture', executor, new FixtureRunners());
     await worker().tick();
-    assert.equal(app.automationService.detail(run.id).run.status, 'waiting');
+    assert.equal(app.automationService.detail(run.id).run.status, 'waiting', app.automationService.detail(run.id).run.summary);
     assert.equal(app.taskService.getTaskCard(task.id).subtasks.length, 0, 'Questions dispatch no children');
     assert.throws(() => app.automationService.resume(run.id), /questions/);
     app.taskService.answerQuestions({ id: task.id, answers: [{ questionIndex: 1, answer: 'Yes' }], actor: 'user' });
@@ -136,5 +136,5 @@ for (const withTester of [true, false]) test(`feature with tester=${withTester} 
     assert.equal((await git(['rev-list', '--count', `${initial}..HEAD`])).trim(), '1', 'Main receives one aggregate squash');
     assert.equal((await readFile(checked, 'utf8')).split('checked').length - 1, 2, 'Full checks only on aggregate worktree and final merge candidate');
     assert.equal(result.usageAttempts!.length, withTester ? 10 : 9, 'All children and revisions share the original call ledger');
-  } finally { app.close(); await rm(root, { recursive: true, force: true }); }
+  } finally { app.close(); await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); }
 });

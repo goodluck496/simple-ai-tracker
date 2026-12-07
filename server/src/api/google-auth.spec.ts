@@ -180,7 +180,7 @@ test('direct requests work under the configured base path even without nginx', a
   fs.writeFileSync(path.join(directory, 'index.html'),
     '<html><base href="/"><script src="main-test.js" type="module"></script></html>');
   fs.writeFileSync(path.join(directory, 'main-test.js'), 'console.log("ok");');
-  const auth = new GoogleAuth({ enabled: false,
+  const auth = new GoogleAuth({ enabled: false, clientId: '', clientSecret: '', sessionSecret: '',
     redirectUri: 'https://example.com/tracker/api/auth/google/callback' });
   assert.equal(auth.basePath, '/tracker/');
   const app = createContainer({ config: { dbPath: ':memory:', webDistDir: directory },

@@ -1,0 +1,54 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: Typecheck, Test, Build & MCP Smoke
+    runs-on: ubuntu-latest
+    env:
+      NODE_VERSION: '22.19.0'
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: package-lock.json
+
+      - name: Cache Angular build artifacts
+        uses: actions/cache@v4
+        with:
+          path: .angular/cache
+          key: angular-${{ runner.os }}-node-${{ env.NODE_VERSION }}-${{ hashFiles('package-lock.json', 'angular.json') }}
+          restore-keys: |
+            angular-${{ runner.os }}-node-${{ env.NODE_VERSION }}-
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Run tests
+        run: npm test
+
+      - name: Build server
+        run: npm run build:server
+
+      - name: Smoke test MCP server
+        env:
+          SAT_DB_PATH: ${{ runner.temp }}/sat-smoke.db
+        run: npm run smoke:mcp
+
+      - name: Build web
+        run: npm run build:web

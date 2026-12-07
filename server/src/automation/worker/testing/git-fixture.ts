@@ -5,8 +5,8 @@ import { ProcessExecutor } from '../../runners/process-executor.js';
 import type { IntegrationJob } from '../squash-integration.js';
 
 export async function gitFixture() {
-  const root = await mkdtemp(path.join(os.tmpdir(), 'sat-integration-'));
-  const repository = path.join(root, 'repo'); await mkdir(repository);
+  const root = await mkdtemp(path.join(os.tmpdir(), 'si-'));
+  const repository = path.join(root, 'r'); await mkdir(repository);
   const executor = new ProcessExecutor(); const signal = AbortSignal.timeout(90000);
   const git = (args: string[], cwd = repository) => executor.run({ command: 'git', args, cwd, signal: AbortSignal.timeout(30000) });
   await git(['init', '-b', 'master']); await git(['config', 'user.name', 'Fixture']);

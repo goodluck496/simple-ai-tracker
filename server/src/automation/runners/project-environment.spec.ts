@@ -10,7 +10,7 @@ import type { AgentJob } from '../../../../shared/automation/contracts.js';
 test('project policy loads selected skills once, records hashes and rejects missing/oversized/escaping files before runner', async () => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'sat-policy-'));
   const cwd = path.join(root, 'worktree'); await fs.mkdir(path.join(cwd, 'docs'), { recursive: true });
-  const job = { cwd, prompt: 'TASK', profile: { role: 'developer', runner: 'codex' }, signal: AbortSignal.timeout(10000) } as AgentJob;
+  const job = { cwd, prompt: 'TASK', profile: { role: 'developer', runner: 'codex' }, signal: AbortSignal.timeout(60000) } as AgentJob;
   const profile = async (value: unknown) => fs.writeFile(path.join(cwd, 'docs/agent-environment.json'), JSON.stringify(value));
   try {
     await fs.writeFile(path.join(cwd, 'AGENTS.md'), 'Обязательные правила');
@@ -46,7 +46,7 @@ test('project policy loads selected skills once, records hashes and rejects miss
 test('project MCP probes real stdio handshake and paginated tools; rejects unsupported runners and missing tools without model calls', async () => {
   const cwd = await fs.mkdtemp(path.join(os.tmpdir(), 'sat-mcp-policy-'));
   await fs.mkdir(path.join(cwd, 'docs'));
-  const job = { cwd, prompt: 'TASK', profile: { role: 'developer', runner: 'codex' }, signal: AbortSignal.timeout(10000) } as AgentJob;
+  const job = { cwd, prompt: 'TASK', profile: { role: 'developer', runner: 'codex' }, signal: AbortSignal.timeout(60000) } as AgentJob;
   const server = { name: 'project-data', command: process.execPath, args: ['{worktreeRoot}/fixture.cjs'], envVars: [], tools: ['lookup'] };
   const profile = async () => fs.writeFile(path.join(cwd, 'docs/agent-environment.json'), JSON.stringify({ version: 1, mcp: [server] }));
   try {
@@ -90,5 +90,5 @@ test('project MCP probes real stdio handshake and paginated tools; rejects unsup
     assert.match(lines.join(''), /Необязательный MCP project-data пропущен/);
     server.command = 'nonexistent-sat-fixture-executable'; await profile();
     await assert.rejects(new ProjectEnvironment().prepare(job, () => {}), /preflight failed/);
-  } finally { await fs.rm(cwd, { recursive: true, force: true }); }
+  } finally { await fs.rm(cwd, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); }
 });

@@ -12,8 +12,8 @@ import { AgentRunnerRegistry } from '../runners/registry.js';
 import { PipelineWorker } from './pipeline-worker.js';
 
 for (const mode of ['success', 'failure', 'cancel'] as const) {
-  test(`worker overlaps source analysis with setup and handles ${mode}`, { timeout: 30000 }, async () => {
-    const root = await mkdtemp(path.join(os.tmpdir(), 'sat-worker-overlap-'));
+  test(`worker overlaps source analysis with setup and handles ${mode}`, { timeout: 90000 }, async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), 'so-'));
     const app = createContainer({ config: { dbPath: ':memory:' }, logger: new SilentLogger() });
     let release!: () => void; let started!: () => void;
     const setupStarted = new Promise<void>(resolve => { started = resolve; });

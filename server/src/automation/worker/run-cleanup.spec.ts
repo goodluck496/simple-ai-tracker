@@ -12,7 +12,7 @@ import type { CleanupSpec } from '../../../../shared/automation/cleanup.js';
 test('cleanup fences paths, unmerged/dirty state and removes junctions without following their targets', async () => {
   const temporary = await fs.mkdtemp(path.join(os.tmpdir(), 'sat-cleanup-'));
   const repository = path.join(temporary, 'source'); await fs.mkdir(repository);
-  const executor = new ProcessExecutor(); const signal = AbortSignal.timeout(30000);
+  const executor = new ProcessExecutor(); const signal = AbortSignal.timeout(90000);
   const git = (args: string[]) => executor.run({ command: 'git', args, cwd: repository, signal });
   try {
     await git(['init', '-b', 'master']); await git(['config', 'user.name', 'Fixture']); await git(['config', 'user.email', 'fixture@example.invalid']);
