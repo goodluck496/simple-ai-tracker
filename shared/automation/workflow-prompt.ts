@@ -109,7 +109,7 @@ export class WorkflowNodeContext {
       lines.push(`Primary task-card inputs configured for this node: ${picked}. Prioritize these artifacts over broad codebase exploration.`);
     }
     if (ctx.nodeInstructions) {
-      lines.push(`Workflow node «${ctx.label}» instructions:\n${ctx.nodeInstructions}`);
+      lines.push(`PRIMARY NODE OBJECTIVE for «${ctx.label}» (overrides generic role defaults where narrower):\n${ctx.nodeInstructions}`);
     }
     if (ctx.playbookSteps.length) {
       const steps = ctx.playbookSteps

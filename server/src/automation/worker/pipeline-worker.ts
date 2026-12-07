@@ -406,7 +406,9 @@ export class PipelineWorker {
           }
         }
         const previousScreenshots = previous?.current && previous.revision === run.revision ? previous.screenshotPaths ?? [] : [];
-        const visualArtifacts = profile.role === AgentRole.VisualValidator
+        const isDesignReviewStage = profile.role === AgentRole.Reviewer
+          && (wfNode?.nodeId === 'n-design-review' || (previous?.role === AgentRole.Designer && changedFiles.length === 0));
+        const visualArtifacts = profile.role === AgentRole.VisualValidator || isDesignReviewStage
           ? await readVisualArtifacts(cwd, [...previousScreenshots, ...run.settings.artifactPaths]) : undefined;
         const effectiveChecks = wfNode?.checkCommands ?? run.settings.checks;
         const effectiveMcp = WorkflowNodeContext.filterMcp(run.settings.mcpServers, wfNode?.mcpServers);
@@ -440,7 +442,13 @@ export class PipelineWorker {
             precedingNodes.unshift({ node: node.label, result: redact(entry.summary) });
           }
         }
-        const prompt = this.prompt(profile.role, profile.instructions, context, feedback, diff,
+        const effectiveMaxToolCalls = run.checkpointBudgets
+          ? Math.max(wfNode?.maxToolCalls ?? 0, run.settings.maxStageToolCalls ?? 60)
+          : (wfNode?.maxToolCalls ?? run.settings.maxStageToolCalls ?? 60);
+        const designReviewNotice = isDesignReviewStage
+          ? 'DESIGN REVIEW STAGE (BEFORE CODE IMPLEMENTATION): The previous stage was a READ-ONLY Designer creating mockups and a UI specification. Repository code has NOT been written yet, so git diff and changedFiles are INTENTIONALLY EMPTY — do NOT return changes_requested for missing code implementation or an empty diff! Review ONLY the designer UI specification (in task attachments / designer summary) and the mockup screenshots in .sat/screenshots/ against the task requirements and UX. Return verdict "pass" if the design is acceptable so the Developer stage can implement it.\n\n'
+          : '';
+        const prompt = designReviewNotice + this.prompt(profile.role, profile.instructions, context, feedback, diff,
           visualArtifacts?.map(image => image.path) ?? run.settings.artifactPaths, stageSettings.checks, run.checkout, packet)
           + (project.packageManager === 'pnpm' ? '\nThis project uses pnpm. Use pnpm for package scripts and dependency changes. Use the existing pnpm lockfile and workspace configuration.\n' : '')
           + (writerReportsAcceptance ? '\nReturn the preparedTask acceptance report in plan as JSON {"results":[{"id":"AC-1","status":"passed|failed|manual","evidence":"test and assertion","checkPosition":0}]}. Cover each criterion. For automated criteria give the zero-based configured check index. Browser e2e checks must write criterionId, action, assertion, actual and screenshot path to the JSON array at SAT_BROWSER_EVIDENCE, with the PNG under .sat/screenshots/. The worker executes checks against the resulting commit.\n' : '')
@@ -450,7 +458,7 @@ export class PipelineWorker {
           + (run.reviewFeedback ? `\nHuman acceptance feedback:\n${AgentHandoff.feedback(run.reviewFeedback)}\nFeedback screenshots in worktree: ${JSON.stringify(reviewImages)}. Inspect them if your tools support images.\n` : '')
           + (overlapPreparation ? '\nDependencies are being prepared concurrently. Start with source reads and save_progress planning in this conversation. Write/edit/check/project tools automatically wait for successful setup. Recheck any generated source relevant to your plan after setup; do not install dependencies yourself.\n' : '')
           + (run.trustedExecution ? '\nTrusted execution: worker token/time/tool/call/revision quotas are disabled. Continue to completion unless blocked or manually stopped.\n'
-            : `\nObserved tool budget for this stage: ${wfNode?.maxToolCalls ?? run.settings.maxStageToolCalls ?? 60}. Use tools for the current implementation/check, then finish with the requested outcome.\n`)
+            : `\nObserved tool budget for this stage: ${effectiveMaxToolCalls}. Use tools for the current implementation/check, then finish with the requested outcome.\n`)
           + `\nSelected execution stages: ${PipelinePolicy.roles(run.settings).join(' → ')}. No missing roles may be added. `
           + (profile.role === AgentRole.Analyst && planProposal?.feedback ? '\nRevise your previous planProposal using its review feedback and the latest task requirements. Return a complete replacement plan for another review.\n' : '')
           + (profile.role === AgentRole.Analyst && !(run.decompositionAllowed ?? PipelinePolicy.canDecompose(run.settings)) ? 'Return decomposition: []; describe proposed subtasks in plan text if useful, without dispatching other roles.\n' : '')
@@ -525,7 +533,7 @@ export class PipelineWorker {
               .filter(attempt => attempt.nativeSessionId === memory.conversationId && attempt.usage?.source === 'antigravity-json')
               .reduce<TokenUsage | undefined>((total, attempt) => attempt.usage ? TokenMeter.add(total, attempt.usage) : total, undefined) : undefined,
             onSession: id => journal.session(id),
-            maxToolCalls: wfNode?.maxToolCalls ?? run.settings.maxStageToolCalls ?? 60,
+            maxToolCalls: effectiveMaxToolCalls,
             onUsage: (usage, state) => {
               if (metering) {
                 metering = { ...metering, usage, terminal: state?.terminal };
