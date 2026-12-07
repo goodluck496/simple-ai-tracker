@@ -528,7 +528,7 @@ export class PipelineWorker {
             onAudit: async record => { await this.channel.call(AutomationTool.StageAudit, { id: run.id, leaseToken: token, record }).catch(() => {}); },
             baseSha: baseline, onCheckpoint: note => journal.checkpoint(note), waitForPreparation, reviewImageData,
             visualArtifactData: visualArtifacts?.map(image => image.url),
-            sessionId: profile.runner === 'antigravity' ? memory?.conversationId : undefined,
+            sessionId: profile.runner === 'antigravity' && !run.summary?.startsWith('Execution blocked') ? memory?.conversationId : undefined,
             sessionUsage: memory?.conversationId ? (run.usageAttempts ?? [])
               .filter(attempt => attempt.nativeSessionId === memory.conversationId && attempt.usage?.source === 'antigravity-json')
               .reduce<TokenUsage | undefined>((total, attempt) => attempt.usage ? TokenMeter.add(total, attempt.usage) : total, undefined) : undefined,
