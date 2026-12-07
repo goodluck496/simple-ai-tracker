@@ -187,6 +187,8 @@ export class PipelineWorker {
           },
           resolve: (directory, files, base) => resolver.resolve(run!, context, directory, files, base, controller.signal, relative),
         });
+        await this.navigation?.syncAfterCommit(path.join(repository, relative), controller.signal, progress)
+          .catch(err => progress(`CodeGraph post-merge sync warning: ${err instanceof Error ? err.message : String(err)}\n`));
         await this.channel.call(AutomationTool.Merged, { id: run!.id, leaseToken: token });
       };
       if (recoveryOnly) { await integrate(true); return; }
@@ -631,7 +633,7 @@ export class PipelineWorker {
           if (relative && staged.some(file => !file.startsWith(relative.split(path.sep).join('/') + '/'))) {
             throw new Error('В индекс Git добавлены файлы за пределами выбранного приложения. Проверьте рабочую копию.');
           }
-          if (staged.some(file => /(^|\/)(?:node_modules|\.sat)(?:\/|$)/.test(file))) throw new Error('Generated dependencies/runtime must not be committed. Fix ignore rules before resuming.');
+          if (staged.some(file => /(^|\/)(?:node_modules|\.sat|\.codegraph)(?:\/|$)/.test(file))) throw new Error('Generated dependencies/runtime must not be committed. Fix ignore rules before resuming.');
           if ((await git(['diff', '--cached', '--name-only'], cwd)).trim()) {
             const diffStat = (await git(['diff', '--cached', '--stat'], cwd)).slice(0, 1000);
             const message = await PipelineHelper.repairCommitMessage(outcome.commitMessage, stageTaskId, String(pack.title ?? stageTaskId), diffStat, run.settings);
@@ -639,6 +641,7 @@ export class PipelineWorker {
             await checkpoint.save(saved);
             await git(['commit', '-m', message], cwd);
             if ((await git(['log', '-1', '--format=%s'], cwd)).trim() !== message) throw new Error('Git hook changed the validated commit subject; inspect the source branch.');
+            await this.navigation?.syncAfterCommit(cwd, controller.signal, progress, path.join(repository, relative));
           }
           await checkpoint.save(saved);
         }

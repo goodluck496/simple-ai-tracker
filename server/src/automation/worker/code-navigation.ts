@@ -19,6 +19,24 @@ export class WorktreeCodeGraph {
     progress('Навигация по коду готова: CodeGraph текущей рабочей копии.\n');
   }
 
+  /** Mandatory post-commit index refresh owned by the worker (never delegated to agent prompts). */
+  public async syncAfterCommit(cwd: string, signal: AbortSignal, progress: (text: string) => void, sourceProject?: string): Promise<void> {
+    const indexed = await this.hasPrivateIndex(cwd);
+    if (!indexed && (!sourceProject || !await this.hasPrivateIndex(sourceProject))) return;
+    try {
+      await this.executor.run({
+        command: 'codegraph',
+        args: indexed ? ['sync', '--quiet', cwd] : ['init', cwd],
+        cwd,
+        signal: AbortSignal.any([signal, AbortSignal.timeout(120000)]),
+        compactProgress: true,
+      });
+    } catch (error) {
+      throw new Error(`CodeGraph post-commit sync failed. Check the host installation/worktree index. ${CompactProgress.diagnostics(`Error: ${error instanceof Error ? error.message : String(error)}`)}`);
+    }
+    progress('Индекс CodeGraph автоматически обновлён после коммита.\n');
+  }
+
   private async hasPrivateIndex(cwd: string): Promise<boolean> {
     try {
       const stat = await fs.lstat(path.join(cwd, '.codegraph'));

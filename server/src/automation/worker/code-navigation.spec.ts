@@ -29,6 +29,9 @@ test('CodeGraph skips unindexed worktrees and syncs only the existing private in
     await graph.prepare(sibling, signal, () => undefined, root);
     assert.equal(calls.at(-1)?.cwd, sibling);
     assert.deepEqual(calls.at(-1)?.args, ['init', sibling]);
+    await graph.syncAfterCommit(root, signal, text => logs.push(text));
+    assert.deepEqual(calls.at(-1)?.args, ['sync', '--quiet', root]);
+    assert.match(logs.join(''), /обновлён после коммита/);
     await fs.symlink(index, path.join(sibling, '.codegraph'), 'junction');
     await assert.rejects(graph.prepare(sibling, signal, () => undefined), /private worktree directory/);
   } finally { await fs.rm(root, { recursive: true, force: true }); }
