@@ -1207,6 +1207,7 @@ export class AutomationService {
           this.tasks.setStatus({ id: taskId, status: TaskStatus.Testing, actor: 'agent' });
           this.tasks.setStatus({ id: taskId, status: TaskStatus.Review, actor: 'agent' });
         }
+        if (!run.settings.workflowGraph) {
         const next = PipelinePolicy.passStage(run.settings, run.stage);
         if (run.routing && PipelinePolicy.writes(run.settings) && next >= run.settings.pipeline.length
           && (!updated.acceptance || updated.acceptance.sha !== commitSha || updated.acceptance.results.some(r => r.status === 'failed'))) throw new TrackerError('VALIDATION_FAILED', 'Current commit has no passing acceptance report.');
@@ -1237,6 +1238,14 @@ export class AutomationService {
           } else {
             updated = { ...updated, status: RunStatus.Review, leaseToken: null };
           }
+        }
+        }
+        if (profile.role === AgentRole.Designer && outcome.plan?.trim()) {
+          this.tasks.addAttachment(taskId, {
+            name: `design-spec-${taskId}.md`,
+            content: outcome.plan.trim(),
+            kind: 'report',
+          }, 'agent');
         }
       }
       if (run.retryCurrentStage === run.stage) updated.retryCurrentStage = undefined;
@@ -1382,6 +1391,16 @@ export class AutomationService {
           const isReviewNode = wfStepped.nextNode?.kind === WorkflowNodeKind.Human && wfStepped.nextNode.humanKind === 'review';
           if (isReviewNode) {
             const writes = PipelinePolicy.writes(run.settings);
+            if (run.routing && writes
+              && (!updated.acceptance || updated.acceptance.sha !== commitSha || updated.acceptance.results.some(r => r.status === 'failed'))) {
+              throw new TrackerError('VALIDATION_FAILED', 'Current commit has no passing acceptance report.');
+            }
+            if (writes) {
+              const status = this.tasks.getTaskCard(run.taskId).status;
+              if (status !== TaskStatus.InProgress && status !== TaskStatus.Testing) this.tasks.setStatus({ id: run.taskId, status: TaskStatus.InProgress, actor: 'agent' });
+              if (this.tasks.getTaskCard(run.taskId).status === TaskStatus.InProgress) this.tasks.setStatus({ id: run.taskId, status: TaskStatus.Testing, actor: 'agent' });
+              this.tasks.setStatus({ id: run.taskId, status: TaskStatus.Review, actor: 'agent' });
+            }
             const hasManualCriterion = updated.acceptance?.results.some(r => r.status === 'manual') ?? false;
             const canAutoMergeGraph = writes
               && run.settings.autoMergeTrusted === true
@@ -1398,6 +1417,16 @@ export class AutomationService {
           }
         } else if (wfStepped.outcome === 'completed' && updated.status !== RunStatus.Integrating) {
           const writes = PipelinePolicy.writes(run.settings);
+          if (run.routing && writes
+            && (!updated.acceptance || updated.acceptance.sha !== commitSha || updated.acceptance.results.some(r => r.status === 'failed'))) {
+            throw new TrackerError('VALIDATION_FAILED', 'Current commit has no passing acceptance report.');
+          }
+          if (writes) {
+            const status = this.tasks.getTaskCard(run.taskId).status;
+            if (status !== TaskStatus.InProgress && status !== TaskStatus.Testing) this.tasks.setStatus({ id: run.taskId, status: TaskStatus.InProgress, actor: 'agent' });
+            if (this.tasks.getTaskCard(run.taskId).status === TaskStatus.InProgress) this.tasks.setStatus({ id: run.taskId, status: TaskStatus.Testing, actor: 'agent' });
+            this.tasks.setStatus({ id: run.taskId, status: TaskStatus.Review, actor: 'agent' });
+          }
           const hasManualCriterion = updated.acceptance?.results.some(r => r.status === 'manual') ?? false;
           const canAutoMergeGraph = writes
             && run.settings.autoMergeTrusted === true
@@ -1515,6 +1544,11 @@ export class AutomationService {
       cause ? 'Проверка наличия обязательных скриптов остановила запуск.' : check ? 'Обязательная проверка завершилась отказом.' : 'Выполнение остановлено с ошибкой.',
       !!check || !!cause, check?.sha ?? sha, check?.attempt ?? run.integration?.attempt, cause || undefined);
     this.tasks.addComment({ id: run.taskId, text: `[AUTOMATION FAILED] ${message}`, actor: 'agent' });
+    const failScreenshots = (evidence as { screenshots?: unknown } | undefined)?.screenshots;
+    if (Array.isArray(failScreenshots) && failScreenshots.length) {
+      const failTaskId = Decomposition.child(run)?.taskId ?? run.taskId;
+      try { this.attachStageScreenshots(failTaskId, failScreenshots, now); } catch { /* Best-effort screenshot preservation on failure. */ }
+    }
     });
   }
   private failedCheck(run: AgentRun, phase: CheckExecution['phase'], sha?: string) {

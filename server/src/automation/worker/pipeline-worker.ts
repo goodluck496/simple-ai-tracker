@@ -42,7 +42,7 @@ import type { StageEvidence } from '../../../../shared/automation/work-order.js'
 import { WorkOrder } from '../../../../shared/automation/work-order.js';
 import { Decomposition } from '../../../../shared/automation/decomposition.js';
 import type { WorktreeCodeGraph } from './code-navigation.js';
-import { readStageScreenshots } from './stage-screenshots.js';
+import { discoverStageScreenshots, listDiscoveredScreenshotPaths } from './stage-screenshots.js';
 import { readVisualArtifacts } from '../visual-artifacts.js';
 import { assertProjectCheckScripts, MissingCheckScriptsError, readProjectPackageManager } from '../package-manager.js';
 import { projectCommand } from '../../../../shared/automation/project.js';
@@ -75,6 +75,7 @@ export class PipelineWorker {
     let coordinator: RuntimeCoordinator | undefined;
     const leases: RuntimeLease[] = [];
     let runtime: TaskRuntime | undefined;
+    let activeCwd: string | undefined;
     let browser: BrowserSession | undefined;
     let preparation: RunPreparation | undefined;
     let pendingPreparation: Promise<void> | undefined;
@@ -291,6 +292,7 @@ export class PipelineWorker {
           if ((await git(['branch', '--show-current'], worktree)).trim() !== `sat-child/${run.id}-${child.key}`) throw new Error('Child worktree identity changed.');
         }
         const cwd = await projectDirectory(worktree);
+        activeCwd = cwd;
         const prepareStage = async () => {
           if (child) await preparation!.prepare(cwd, controller.signal, progress);
           else await prepareSource();
@@ -593,7 +595,8 @@ export class PipelineWorker {
           checkAttempt: (run.usageAttempts?.length ?? 0) + 1 };
         if (outcome.verdict === AgentVerdict.Pass) await checkpoint.save(saved);
         }
-        const screenshots = await readStageScreenshots(cwd, outcome.screenshots);
+        const discoveredScreenshotPaths = await listDiscoveredScreenshotPaths(cwd);
+        const screenshots = await discoverStageScreenshots(cwd, outcome.screenshots);
         if (profile.role === AgentRole.Tester && outcome.verdict === AgentVerdict.Pass
           && run.routing?.decision.brief.criteria.some(c => c.method === 'browser') && !screenshots.length)
           throw new Error('Browser acceptance requires a captured screenshot in outcome.screenshots, plus scenario assertions in the criterion report.');
@@ -675,6 +678,7 @@ export class PipelineWorker {
         await handoff.save({ stage: run.stage, revision: run.revision, role: profile.role, sha, requirementsKey,
           verdict: outcome.verdict, summary: outcome.summary,
           screenshotPaths: [...new Set([...(outcome.screenshots ?? []),
+            ...discoveredScreenshotPaths,
             ...(saved.checkExecutions ?? []).flatMap(check => check.browserResults?.map(result => result.screenshot) ?? []),
             ...(previous?.sha === sha ? previousScreenshots : [])])].slice(0, SCREENSHOT_LIMIT),
           changedFiles: [...new Set([...changedFiles,
@@ -753,8 +757,13 @@ export class PipelineWorker {
       const failure = preparationError ?? error;
       const message = redact(budgetError ?? `${this.stopping ? 'Worker остановлен; рабочая копия и checkpoints сохранены. ' : ''}${channelError ? 'Tracker connection/lease lost. ' : ''}${failure instanceof Error ? failure.message : String(failure)}`);
       if (pending.length) { try { await this.channel.call(AutomationTool.Progress, { id: run.id, leaseToken: token, text: redact(pending.take()) }); } catch { /* Preserve terminal failure even if the lease was lost. */ } }
+      const failScreenshots = activeCwd ? await discoverStageScreenshots(activeCwd).catch(() => []) : [];
+      const failResult = {
+        ...(failure instanceof MissingCheckScriptsError ? { missingCheckScripts: failure.scripts } : {}),
+        ...(failScreenshots.length ? { screenshots: failScreenshots } : {}),
+      };
       try { await this.channel.call(AutomationTool.Fail, { id: run.id, leaseToken: token, text: message, error: recovery?.error,
-        result: failure instanceof MissingCheckScriptsError ? { missingCheckScripts: failure.scripts } : undefined }); }
+        result: Object.keys(failResult).length ? failResult : undefined }); }
       catch { process.stderr.write(`${message}\n`); }
     } finally {
       finished = true;
