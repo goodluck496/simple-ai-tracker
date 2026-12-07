@@ -3,6 +3,7 @@ import path from 'node:path';
 import { AgentRole, RunnerId, ProviderKind, TEST_WRITABLE_AGENT_ROLES, WRITABLE_AGENT_ROLES, AGENT_VERDICTS, AUTOMATION_LIMITS, type AgentJob, type AgentRunner, type RunnerResult } from '../../../../shared/automation/contracts.js';
 import { assertTestWritableTarget } from '../worker/test-writable-path.js';
 import { ProcessExecutor, ProcessExecutionError } from './process-executor.js';
+import { TaskEnvironment } from './task-environment.js';
 import { UsageParser } from './usage-parser.js';
 import { TokenMeter, type TokenUsage } from '../../../../shared/automation/token-usage.js';
 import { CompactProgress } from '../../../../shared/automation/compact-progress.js';
@@ -13,7 +14,8 @@ import { StageAudit } from './stage-audit.js';
 import { readVisualArtifacts } from '../visual-artifacts.js';
 import { readProjectPackageManager } from '../package-manager.js';
 import { projectCommand } from '../../../../shared/automation/project.js';
-import { SKILL_LIMITS } from '../../../../shared/automation/skills.js';
+import { SKILL_LIMITS, skillProvenance } from '../../../../shared/automation/skills.js';
+import { validateSkillContent } from '../skill-library.js';
 
 interface ToolCall { id: string; function: { name: string; arguments: string }; }
 interface Message { role: string; content: unknown; tool_calls?: ToolCall[]; tool_call_id?: string; }
@@ -31,7 +33,7 @@ export class ModelApiRunner implements AgentRunner {
   public async run(job: AgentJob, onProgress: (text: string) => void): Promise<RunnerResult> {
     const base = job.connection.baseUrl!.replace(/\/$/, '');
     const url = `${base}${job.connection.kind === ProviderKind.Ollama && !base.endsWith('/v1') ? '/v1' : ''}/chat/completions`;
-    const secret = job.connection.credentialEnv ? process.env[job.connection.credentialEnv] : undefined;
+    const secret = job.connection.credentialEnv ? TaskEnvironment.readCredential(job.connection.credentialEnv) : undefined;
     if (job.connection.credentialEnv && !secret) throw new Error(`Missing worker environment variable: ${job.connection.credentialEnv}`);
     const fullWritable = WRITABLE_AGENT_ROLES.includes(job.profile.role);
     const testWritable = TEST_WRITABLE_AGENT_ROLES.includes(job.profile.role);
@@ -248,13 +250,15 @@ export class ModelApiRunner implements AgentRunner {
     if (name === 'read_skill') {
       const skill = job.librarySkills?.find(entry => entry.id === args.id);
       if (!skill) throw new Error('Skill is not assigned to this role.');
+      validateSkillContent(skill.content);
       const offset = args.offset ?? 0;
       if (typeof offset !== 'number' || !Number.isSafeInteger(offset) || offset < 0 || offset >= skill.content.length) {
         throw new Error('Invalid skill offset.');
       }
       let end = Math.min(offset + SKILL_LIMITS.readChunk, skill.content.length);
       if (/[\uDC00-\uDFFF]/.test(skill.content.charAt(end))) end--;
-      return { id: skill.id, version: skill.version, content: skill.content.slice(offset, end),
+      const provenance = skillProvenance(skill);
+      return { id: skill.id, version: skill.version, ...provenance, content: skill.content.slice(offset, end),
         ...(end < skill.content.length ? { nextOffset: end } : {}) };
     }
     if (name === ModelTool.Checkpoint) {

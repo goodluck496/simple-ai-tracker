@@ -54,9 +54,10 @@ test('failed combined checks keep target unchanged; resume reuses candidate with
 test('target movement reruns integration checks and dirty user files are preserved', async () => {
   const f = await gitFixture();
   try {
-    const a = await f.branch('task1', 'a.txt', ['1\n']); let checks = 0;
-    a.job.checks = async () => {
-      if (++checks === 1) { await writeFile(path.join(f.repository, 'external.txt'), 'external'); await f.git(['add', '.']); await f.git(['commit', '-m', 'external fixture change']); }
+    const a = await f.branch('task1', 'a.txt', ['1\n']); let checks = 0; let authCalls = 0;
+    a.job.checks = async () => { checks++; };
+    a.job.authorize = async () => {
+      if (++authCalls === 2) { await writeFile(path.join(f.repository, 'external.txt'), 'external'); await f.git(['add', '.']); await f.git(['commit', '-m', 'external fixture change']); }
     };
     const result = await new SquashIntegration().run(a.job);
     assert.equal(result.attempt, 2); assert.equal(checks, 2);
@@ -131,5 +132,19 @@ test('integration receipt is reused only when checkFingerprint and verifyChecks 
     const rechecked = await new SquashIntegration().run(source.job);
     assert.equal(checkRuns, 2);
     assert.deepEqual(rechecked.checkIds, ['check-2']);
+  } finally { await f.dispose(); }
+});
+
+test('candidate checks that tamper with shared .git/hooks or baseRef abort integration before merge', async () => {
+  const f = await gitFixture();
+  try {
+    const source = await f.branch('task-tamper', 'a.txt', ['1\n']);
+    const before = (await f.git(['rev-parse', 'HEAD'])).trim();
+    const hookFile = path.join(f.common, 'hooks', 'post-merge');
+    source.job.checks = async () => {
+      await writeFile(hookFile, '#!/bin/sh\necho tampered\n', 'utf8');
+    };
+    await assert.rejects(new SquashIntegration().run(source.job), /Тревога безопасности Git.*hooks/);
+    assert.equal((await f.git(['rev-parse', 'HEAD'])).trim(), before);
   } finally { await f.dispose(); }
 });

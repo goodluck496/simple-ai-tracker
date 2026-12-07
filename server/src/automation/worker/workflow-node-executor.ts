@@ -19,7 +19,7 @@ export async function executeWorkflowNode(
   context: { cwd: string; branch: string; sha: string; signal: AbortSignal; vars: Record<string, string>; verifiedChecks?: CheckExecution[] },
 ): Promise<WorkflowNodeReceipt> {
   const { cwd, branch, sha, signal, vars } = context;
-  const env = TaskEnvironment.create();
+  const env = TaskEnvironment.forNpm();
   signal.throwIfAborted();
 
   if (node.kind === WorkflowNodeKind.Action) {

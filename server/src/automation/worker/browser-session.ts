@@ -9,7 +9,7 @@ export class BrowserSession {
   private process?: Promise<unknown>;
   public async start(config: CheckCommand & { readyPath: string }, cwd: string, signal: AbortSignal,
     executor: ProcessExecutor, progress: (text: string) => void): Promise<string> {
-    const env = TaskEnvironment.create();
+    const env = TaskEnvironment.forCommand(config.command);
     if (!env.PORT || !/^\d+$/.test(env.PORT)) throw new Error('Browser session requires a leased PORT.');
     const url = `http://127.0.0.1:${env.PORT}${config.readyPath}`;
     const combined = AbortSignal.any([signal, this.controller.signal]);

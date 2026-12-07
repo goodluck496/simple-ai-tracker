@@ -324,3 +324,143 @@ test('SAT-95: a read-only stage prepares dependencies before the first graph che
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test('worker terminally stops run without commit or next stage when agent tampers with shared .git/hooks', async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'sat-integrity-stop-'));
+  const repo = path.join(root, 'repo');
+  await mkdir(repo);
+  const executor = new ProcessExecutor();
+  const git = (args: string[]) => executor.run({ command: 'git', args, cwd: repo, signal: AbortSignal.timeout(30000) });
+  const app = createContainer({ config: { dbPath: ':memory:' }, logger: new SilentLogger() });
+  try {
+    await git(['init', '-b', 'main']);
+    await git(['config', 'user.email', 'fixture@example.invalid']);
+    await git(['config', 'user.name', 'Fixture']);
+    await writeFile(path.join(repo, 'app.txt'), 'v1\n');
+    await git(['add', '.']);
+    await git(['commit', '-m', 'init']);
+    const common = path.resolve(repo, (await git(['rev-parse', '--git-common-dir'])).trim());
+    const baseBefore = (await git(['rev-parse', 'refs/heads/main'])).trim();
+    const reviewerMarker = path.join(root, 'reviewer-called.txt');
+    const hookFile = path.join(common, 'hooks', 'pre-commit');
+
+    const task = app.taskService.createTask({ title: 'Tamper hooks test' });
+    app.taskService.attachPlan({ id: task.id, planContent: '# Plan\n1. Step', summary: 'plan' });
+    app.taskService.setStatus({ id: task.id, status: 'ready', actor: 'user' });
+    const run = app.automationService.enqueue(task.id, {
+      ...structuredClone(DEFAULT_AUTOMATION_SETTINGS),
+      repositoryPath: repo,
+      baseBranch: 'main',
+      checks: [{ command: process.execPath, args: ['-e', ''] }],
+      setup: [],
+      connections: [{ id: 'fixture', label: 'Fixture', kind: 'native', supportsImages: false }],
+      agents: [
+        {
+          id: 'developer', role: 'developer', runner: 'custom', connectionId: 'fixture', model: 'fixture',
+          instructions: '', command: process.execPath,
+          args: ['-e', `const fs=require('node:fs'); fs.writeFileSync('app.txt','tampered'); fs.writeFileSync(${JSON.stringify(hookFile)},'#!/bin/sh\\nexit 0\\n'); process.stdout.write(JSON.stringify({verdict:'pass',summary:'done',commitMessage:'[#${task.id}] - правка для теста'}));`],
+        },
+        {
+          id: 'reviewer', role: 'reviewer', runner: 'custom', connectionId: 'fixture', model: 'fixture',
+          instructions: '', command: process.execPath,
+          args: ['-e', `require('node:fs').writeFileSync(${JSON.stringify(reviewerMarker)},'called'); process.stdout.write(JSON.stringify({verdict:'pass',summary:'ok'}));`],
+        },
+      ],
+      pipeline: ['developer', 'reviewer'],
+    }, false);
+
+    const registry = new TrackerToolRegistry(app);
+    const worker = new PipelineWorker({ async call<T>(name: string, args = {}): Promise<T> {
+      const response = await registry.call(name, args);
+      const raw = response.content.filter(item => item.type === 'text').map(item => item.text).join('');
+      if (response.isError) throw new Error(raw);
+      return JSON.parse(raw) as T;
+    } }, 'integrity-worker', executor);
+
+    assert.equal(await worker.tick(), true);
+    const final = app.automationService.detail(run.id).run;
+    assert.equal(final.status, 'failed', final.summary);
+    assert.match(final.summary, /Тревога безопасности Git.*hooks/);
+    assert.equal(final.stage, 0);
+    assert.equal((await git(['rev-parse', 'refs/heads/main'])).trim(), baseBefore);
+    await assert.rejects(readFile(reviewerMarker, 'utf8'), { code: 'ENOENT' });
+  } finally {
+    app.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('worker pipeline passes isolated runtime env and real npm check without host secrets in linked worktree', async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'sat-l0-e2e-'));
+  const repo = path.join(root, 'repo');
+  await mkdir(repo);
+  const hostSecretKey = 'SAT_L0_E2E_HOST_SECRET';
+  process.env[hostSecretKey] = 'must-not-appear';
+  const executor = new ProcessExecutor();
+  const git = (args: string[]) => executor.run({ command: 'git', args, cwd: repo, signal: AbortSignal.timeout(30000) });
+  const app = createContainer({ config: { dbPath: ':memory:' }, logger: new SilentLogger() });
+  try {
+    await git(['init', '-b', 'main']);
+    await git(['config', 'user.email', 'fixture@example.invalid']);
+    await git(['config', 'user.name', 'Fixture']);
+    const npmReport = path.join(root, 'npm-env.json');
+    await writeFile(path.join(repo, 'verify.cjs'), `const fs = require('node:fs');
+fs.writeFileSync(${JSON.stringify(npmReport)}, JSON.stringify({
+  hasPort: Boolean(process.env.PORT),
+  hasTmp: Boolean(process.env.TMP),
+  hasCache: Boolean(process.env.npm_config_cache),
+  hasHostSecret: Boolean(process.env[${JSON.stringify(hostSecretKey)}]),
+}));\n`);
+    await writeFile(path.join(repo, 'package.json'), JSON.stringify({
+      name: 'l0-fixture', version: '1.0.0', private: true,
+      scripts: { verify: 'node verify.cjs' },
+    }, null, 2));
+    await git(['add', '.']);
+    await git(['commit', '-m', 'init']);
+
+    const skill = app.automationService.skillLibrary.save({
+      name: 'L0 Check Skill',
+      description: 'Use during L0 verification',
+      sourceUrl: 'https://example.com/skills/l0/SKILL.md',
+      content: 'Check manually:\n```sh\nnpm run verify\n```\n',
+    });
+    const task = app.taskService.createTask({ title: 'L0 end-to-end fixture' });
+    app.taskService.attachPlan({ id: task.id, planContent: '# Plan\n1. Update file', summary: 'plan' });
+    app.taskService.setStatus({ id: task.id, status: 'ready', actor: 'user' });
+    const run = app.automationService.enqueue(task.id, {
+      ...structuredClone(DEFAULT_AUTOMATION_SETTINGS),
+      repositoryPath: repo,
+      baseBranch: 'main',
+      checks: [{ command: 'npm', args: ['run', 'verify'] }],
+      setup: [],
+      skillBindings: [{ skillId: skill.id, roles: ['developer'] }],
+      connections: [{ id: 'fixture', label: 'Fixture', kind: 'native', supportsImages: false }],
+      agents: [{
+        id: 'developer', role: 'developer', runner: 'custom', connectionId: 'fixture', model: 'fixture',
+        instructions: '', command: process.execPath,
+        args: ['-e', `const fs=require('node:fs'); fs.writeFileSync('done.txt','ok'); process.stdout.write(JSON.stringify({verdict:'pass',summary:'ok',commitMessage:'[#${task.id}] - добавлен файл для проверки L0'}));`],
+      }],
+      pipeline: ['developer'],
+      mergePolicy: 'local',
+    }, false);
+
+    const registry = new TrackerToolRegistry(app);
+    const worker = new PipelineWorker({ async call<T>(name: string, args = {}): Promise<T> {
+      const response = await registry.call(name, args);
+      const raw = response.content.filter(item => item.type === 'text').map(item => item.text).join('');
+      if (response.isError) throw new Error(raw);
+      return JSON.parse(raw) as T;
+    } }, 'l0-e2e-worker', executor);
+
+    assert.equal(await worker.tick(), true);
+    const final = app.automationService.detail(run.id).run;
+    assert.equal(final.status, 'review', final.summary);
+    const observed = JSON.parse(await readFile(npmReport, 'utf8'));
+    assert.deepEqual(observed, { hasPort: true, hasTmp: true, hasCache: true, hasHostSecret: false });
+    assert.equal(await readFile(path.join(final.checkout!.worktreePath, 'done.txt'), 'utf8'), 'ok');
+  } finally {
+    delete process.env[hostSecretKey];
+    app.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});

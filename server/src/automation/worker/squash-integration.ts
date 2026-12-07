@@ -7,6 +7,7 @@ import { ProcessExecutor } from '../runners/process-executor.js';
 import { ExecutionScope } from '../runners/execution-scope.js';
 import { RuntimeCoordinator } from './runtime-coordinator.js';
 import { RunWorkspace } from './run-workspace.js';
+import { GitIntegrity } from './git-integrity.js';
 
 export interface IntegrationJob {
   runId: string; taskId: string; repository: string; common: string; sourceSha: string;
@@ -36,7 +37,16 @@ export class SquashIntegration {
   }
   private async integrate(job: IntegrationJob): Promise<IntegrationInfo> {
     await RunWorkspace.ignoreRuntime(job.common);
+    await GitIntegrity.assertNoPendingMarker(job.common, `${job.runId}:integration`, 'integration-resume');
     const git = (args: string[], cwd = job.repository) => this.executor.run({ command: 'git', args, cwd, signal: job.signal });
+    const guardGit = <T>(worktree: string, stage: string, fn: () => Promise<T>): Promise<T> =>
+      GitIntegrity.guard({
+        executor: this.executor,
+        worktree,
+        baseBranch: job.targetBranch,
+        stage,
+        markerKey: `${job.runId}:integration`,
+      }, fn);
     const head = () => git(['rev-parse', '--verify', `refs/heads/${job.targetBranch}^{commit}`]).then(s => s.trim());
     const candidateUnchanged = async (cwd: string, sha: string) =>
       (await git(['rev-parse', 'HEAD'], cwd)).trim() === sha
@@ -57,8 +67,10 @@ export class SquashIntegration {
       && (!job.verifyChecks || (value.checkFingerprint === job.checkFingerprint && !!value.checkIds
         && await job.verifyChecks(value.candidateSha, value.attempt, value.checkIds)));
     const check = async (value: Receipt, cwd: string) => {
-      await job.prepare(cwd);
-      const ids = await job.checks(cwd, value.candidateSha!, value.attempt);
+      const ids = await guardGit(cwd, 'integration-checks', async () => {
+        await job.prepare(cwd);
+        return job.checks(cwd, value.candidateSha!, value.attempt);
+      });
       if (!await candidateUnchanged(cwd, value.candidateSha!)) throw new Error('Integration checks changed the tested tree.');
       await write({ ...value, state: 'ready', checked: true, checkIds: ids || undefined, checkFingerprint: job.checkFingerprint });
     };
@@ -80,6 +92,7 @@ export class SquashIntegration {
         const cwd = job.directory + '-integration-verified';
         if (!await fs.stat(cwd).then(() => true, error => { if (error.code === 'ENOENT') return false; throw error; }))
           await git(['worktree', 'add', '--detach', cwd, published.candidateSha!]);
+        await GitIntegrity.configureWorktree(this.executor, job.repository, job.common, cwd, job.signal);
         if (!await candidateUnchanged(cwd, published.candidateSha!)) throw new Error('Published candidate verification worktree changed.');
         const pending = { ...published, worktreePath: cwd, state: 'checking' as const, checked: false };
         await write(pending);
@@ -109,6 +122,7 @@ export class SquashIntegration {
       }
       if (receipt!.worktreePath !== cwd || (await git(['branch', '--show-current'], cwd)).trim() !== branch)
         throw new Error('Integration worktree identity changed.');
+      await GitIntegrity.configureWorktree(this.executor, job.repository, job.common, cwd, job.signal);
       if (receipt!.candidateSha) {
         if (!await candidateUnchanged(cwd, receipt!.candidateSha))
           throw new Error('Integration candidate changed after checkpoint; preserve and inspect its files.');
@@ -127,7 +141,7 @@ export class SquashIntegration {
             .filter(record => !conflicts.includes(record.slice(record.indexOf('\t') + 1))).sort().join('\0');
           const before = await outsideIndex();
           await write({ ...receipt!, state: 'resolving' });
-          await job.resolve(cwd, conflicts, base);
+          await guardGit(cwd, 'integration-resolver', () => job.resolve(cwd, conflicts, base));
           if ((await git(['rev-parse', 'HEAD'], cwd)).trim() !== base || (await git(['branch', '--show-current'], cwd)).trim() !== branch)
             throw new Error('Resolver changed Git HEAD/branch.');
           const unstaged = (await git(['diff', '--name-only', '-z'], cwd)).split('\0').filter(Boolean);

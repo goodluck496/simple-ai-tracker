@@ -49,6 +49,7 @@ import { readVisualArtifacts } from '../visual-artifacts.js';
 import { assertProjectCheckScripts, MissingCheckScriptsError, readProjectPackageManager } from '../package-manager.js';
 import { projectCommand } from '../../../../shared/automation/project.js';
 import { SCREENSHOT_LIMIT } from '../../../../shared/automation/screenshots.js';
+import { GitIntegrity, GitIntegrityError } from './git-integrity.js';
 
 export class PipelineWorker {
   private activeController?: AbortController;
@@ -140,8 +141,19 @@ export class PipelineWorker {
       if (!recoveryOnly) leases.push(await coordinator.acquire(`slot:${run.id}`, controller.signal, run.settings.maxParallelRuns ?? 2));
       await phase(RunPhase.Preparing, 'Слот получен; подготовка рабочей ветки.');
       if (!recoveryOnly) run = await this.channel.call<AgentRun>(AutomationTool.Heartbeat, { id: run.id, leaseToken: token });
-      const execution = { env: undefined as NodeJS.ProcessEnv | undefined,
-        child: (pid: number, active: boolean) => { for (const lease of leases) lease.child(pid, active); runtime?.child(pid, active); preparation?.child(pid, active); } };
+      const execution = {
+        env: undefined as NodeJS.ProcessEnv | undefined,
+        runtimeEnv: undefined as Readonly<Record<string, string>> | undefined,
+        child: (pid: number, active: boolean) => { for (const lease of leases) lease.child(pid, active); runtime?.child(pid, active); preparation?.child(pid, active); },
+      };
+      const guardGit = <T>(worktreePath: string, stageLabel: string, fn: () => Promise<T>): Promise<T> =>
+        GitIntegrity.guard({
+          executor: this.executor,
+          worktree: worktreePath,
+          baseBranch: run!.settings.baseBranch,
+          stage: stageLabel,
+          markerKey: run!.id,
+        }, fn);
       await ExecutionScope.run(execution, async () => {
       const integrate = async (recoveryOnly: boolean) => {
         if (!recoveryOnly && (await git(['rev-parse', 'HEAD'], featureWorktree)).trim() !== run!.commitSha) throw new Error('Source branch changed after review.');
@@ -184,7 +196,7 @@ export class PipelineWorker {
             await assertProjectCheckScripts(directory, run!.settings.checks);
             const results = await journal.run(run, 'candidate', sha, attempt, controller.signal, async check => {
               await this.executor.run({ ...projectCommand(check, project), cwd: directory,
-                env: TaskEnvironment.create(), signal: controller.signal, compactProgress: true, onProgress: progress });
+                env: TaskEnvironment.forNpm(), signal: controller.signal, compactProgress: true, onProgress: progress });
             });
             return results.map(result => result.id);
           },
@@ -205,8 +217,12 @@ export class PipelineWorker {
       }
       if ((await git(['branch', '--show-current'], featureWorktree)).trim() !== branch) throw new Error('Worktree branch does not match run.');
       await RunWorkspace.ignoreRuntime(common, relative);
+      await GitIntegrity.configureWorktree(this.executor, repository, common, featureWorktree, controller.signal);
+      await GitIntegrity.assertNoPendingMarker(common, run.id, 'resume');
       const featureProject = await projectDirectory(featureWorktree);
-      runtime = await TaskRuntime.create(featureProject, controller.signal); execution.env = runtime.env;
+      runtime = await TaskRuntime.create(featureProject, controller.signal);
+      execution.env = TaskEnvironment.create(process.env, { appData: true, windowsLookup: process.platform === 'win32' });
+      execution.runtimeEnv = runtime.runtimeEnv;
       const descriptor = path.join(featureWorktree, '.sat', 'checkout.json');
       let baseSha: string;
       try { baseSha = JSON.parse(await fs.readFile(descriptor, 'utf8')).baseSha as string; }
@@ -218,8 +234,9 @@ export class PipelineWorker {
       await this.channel.call(AutomationTool.Checkout, { id: run!.id, leaseToken: token,
         result: { repositoryRoot: repository, worktreePath: featureWorktree, baseSha, dependencyMode: 'isolated' } });
       preparation = new RunPreparation(this.executor, common, run.settings);
-      const prepareSource = async () => {
-        const dependency = await preparation!.prepare(featureProject, controller.signal, progress);
+      const prepareSource = async (guarded = true) => {
+        const runPrepare = () => preparation!.prepare(featureProject, controller.signal, progress);
+        const dependency = guarded ? await guardGit(featureWorktree, 'setup', runPrepare) : await runPrepare();
         run.checkout = { repositoryRoot: repository, worktreePath: featureWorktree, baseSha, dependencyMode: dependency.mode,
           dependencyKey: dependency.key, dependencyNote: dependency.note };
         await this.channel.call(AutomationTool.Checkout, { id: run.id, leaseToken: token, result: run.checkout });
@@ -264,9 +281,9 @@ export class PipelineWorker {
           controller.signal.throwIfAborted();
           const fingerprint = await checkout.fingerprint();
           await RunWorkspace.atomic(file, { key, sha, fingerprint });
-          const receipt = await executeWorkflowNode(this.executor, node, run, {
+          const receipt = await guardGit(featureWorktree, `workflow-start:${node.id}`, () => executeWorkflowNode(this.executor, node, run, {
             cwd: featureProject, branch, sha, signal: controller.signal, vars: startupVars,
-          });
+          }));
           if ((await git(['rev-parse', 'HEAD'], featureWorktree)).trim() !== sha || await checkout.fingerprint() !== fingerprint) {
             throw new Error('Стартовый узел изменил исходный коммит или рабочую копию.');
           }
@@ -295,12 +312,16 @@ export class PipelineWorker {
             await git(['worktree', 'add', '-b', `sat-child/${run.id}-${child.key}`, worktree, branch]);
           }
           if ((await git(['branch', '--show-current'], worktree)).trim() !== `sat-child/${run.id}-${child.key}`) throw new Error('Child worktree identity changed.');
+          await GitIntegrity.configureWorktree(this.executor, repository, common, worktree, controller.signal);
         }
         const cwd = await projectDirectory(worktree);
         activeCwd = cwd;
-        const prepareStage = async () => {
-          if (child) await preparation!.prepare(cwd, controller.signal, progress);
-          else await prepareSource();
+        const prepareStage = async (guarded = true) => {
+          if (child) {
+            const runPrepare = () => preparation!.prepare(cwd, controller.signal, progress);
+            if (guarded) await guardGit(worktree, `setup:${child.key}`, runPrepare);
+            else await runPrepare();
+          } else await prepareSource(guarded);
         };
         const workflowPosition = run.settings.workflowGraph && run.workflowState
           ? { nodeId: run.workflowState.activeNodeId, traversals: run.workflowState.edgeTraversals }
@@ -447,7 +468,7 @@ export class PipelineWorker {
         if (run.settings.browser && [AgentRole.Tester, AgentRole.VisualValidator].includes(profile.role as 'tester' | 'visual-validator')) {
           await prepareStage();
           browser = new BrowserSession();
-          browserUrl = await browser.start(run.settings.browser, cwd, controller.signal, this.executor, progress);
+          browserUrl = await guardGit(worktree, `browser:${profile.role}`, () => browser!.start(run.settings.browser!, cwd, controller.signal, this.executor, progress));
         }
         const writerReportsAcceptance = !!run.routing && writes && PipelinePolicy.reportsAcceptance(run.settings, run.stage);
         const graph = run.settings.workflowGraph;
@@ -519,67 +540,81 @@ export class PipelineWorker {
         await journal.start(memory);
         try {
           let preparationReady = !overlapPreparation;
-          if (overlapPreparation) {
-            progress('Агент читает код и планирует параллельно подготовке зависимостей. Запись и проверки ждут готовности.\n');
-            pendingPreparation = prepareStage().then(async () => {
-              if ((await git(['rev-parse', 'HEAD'], cwd)).trim() !== priorSha) throw new Error('Preparation changed worktree HEAD.');
-              // Setup scripts may generate tracked files/lockfiles. Their changes
-              // are not agent edits; take the same baseline as sequential setup.
-              priorStatus = await git(['status', '--porcelain', '--', '.', ':!.sat'], cwd);
-              preparationReady = true;
-            }).catch((error: unknown) => {
-              preparationError = error; controller.abort(); throw error;
-            });
-            // Observe immediately, even while the model is still reading sources.
-            void pendingPreparation.catch(() => {});
-          }
-          const waitForPreparation = async () => {
-            controller.signal.throwIfAborted();
-            if (preparationReady) return;
-            clearTimeout(timeout);
-            await phase(RunPhase.Setup, 'Анализ выполнен; ожидание зависимостей перед записью или проверками.');
-            await pendingPreparation;
-            controller.signal.throwIfAborted();
-            await phase(RunPhase.Agent, 'Зависимости готовы; агент продолжает тот же разговор.');
+          const runGuardedAgent = async () => {
+            if (overlapPreparation) {
+              progress('Агент читает код и планирует параллельно подготовке зависимостей. Запись и проверки ждут готовности.\n');
+              pendingPreparation = prepareStage(false).then(async () => {
+                if ((await git(['rev-parse', 'HEAD'], cwd)).trim() !== priorSha) throw new Error('Preparation changed worktree HEAD.');
+                // Setup scripts may generate tracked files/lockfiles. Their changes
+                // are not agent edits; take the same baseline as sequential setup.
+                priorStatus = await git(['status', '--porcelain', '--', '.', ':!.sat'], cwd);
+                preparationReady = true;
+              }).catch((error: unknown) => {
+                preparationError = error; controller.abort(); throw error;
+              });
+              // Observe immediately, even while the model is still reading sources.
+              void pendingPreparation.catch(() => {});
+            }
+            const waitForPreparation = async () => {
+              controller.signal.throwIfAborted();
+              if (preparationReady) return;
+              clearTimeout(timeout);
+              await phase(RunPhase.Setup, 'Анализ выполнен; ожидание зависимостей перед записью или проверками.');
+              await pendingPreparation;
+              controller.signal.throwIfAborted();
+              await phase(RunPhase.Agent, 'Зависимости готовы; агент продолжает тот же разговор.');
+              run = await this.channel.call<AgentRun>(AutomationTool.Heartbeat, { id: run.id, leaseToken: token });
+              armBudget();
+            };
             run = await this.channel.call<AgentRun>(AutomationTool.Heartbeat, { id: run.id, leaseToken: token });
             armBudget();
-          };
-          run = await this.channel.call<AgentRun>(AutomationTool.Heartbeat, { id: run.id, leaseToken: token });
-          armBudget();
-          const librarySkills = run.skillVersions?.length && run.settings.skillBindings?.some(binding => binding.roles.includes(profile.role))
-            ? await this.channel.call<import('../../../../shared/automation/skills.js').LibrarySkill[]>(AutomationTool.StageSkills, { id: run.id, leaseToken: token })
-            : undefined;
-          recoveringAgentCall = true;
-          const result = await this.registry.get(profile.runner).run({ runId: run.id, cwd, worktreeRoot: worktree, prompt, profile, connection, settings: stageSettings, librarySkills, trustedExecution: run.trustedExecution, signal: controller.signal,
-            auditAttempt: started.attemptId ? { id: started.attemptId, workspace: this.channel.workspace ?? process.env.SAT_WORKSPACE ?? 'default',
-              taskId: stageTaskId, stage: run.stage, revision: run.revision, handoffBytes: Buffer.byteLength(packet) } : undefined,
-            onAudit: async record => { await this.channel.call(AutomationTool.StageAudit, { id: run.id, leaseToken: token, record }).catch(() => {}); },
-            baseSha: baseline, onCheckpoint: note => journal.checkpoint(note), waitForPreparation, reviewImageData,
-            visualArtifactData: visualArtifacts?.map(image => image.url),
-            sessionId: profile.runner === 'antigravity' && !run.summary?.startsWith('Execution blocked') ? memory?.conversationId : undefined,
-            sessionUsage: memory?.conversationId && !run.summary?.startsWith('Execution blocked') ? (run.usageAttempts ?? [])
-              .filter(attempt => attempt.nativeSessionId === memory.conversationId && attempt.usage?.source === 'antigravity-json')
-              .reduce<TokenUsage | undefined>((total, attempt) => attempt.usage ? TokenMeter.add(total, attempt.usage) : total, undefined) : undefined,
-            onSession: id => (run.summary?.startsWith('Execution blocked') && memory?.conversationId ? Promise.resolve() : journal.session(id)),
-            maxToolCalls: effectiveMaxToolCalls,
-            onUsage: (usage, state) => {
-              if (metering) {
-                metering = { ...metering, usage, terminal: state?.terminal };
-                const previous = (run!.usageAttempts ?? []).filter(a => a.id !== metering!.attemptId);
-                const total = RunBudget.usedInput(previous) + RunBudget.chargeableInput(usage);
-                if (!run!.trustedExecution && total >= RunBudget.limits(run!).input && !state?.terminal) {
-                  budgetError = `Run stopped: input token budget exhausted (${total}; reported cache reads excluded).`;
-                  controller.abort();
+            const librarySkills = run.skillVersions?.length && run.settings.skillBindings?.some(binding => binding.roles.includes(profile.role))
+              ? await this.channel.call<import('../../../../shared/automation/skills.js').LibrarySkill[]>(AutomationTool.StageSkills, { id: run.id, leaseToken: token })
+              : undefined;
+            recoveringAgentCall = true;
+            const agentResult = await this.registry.get(profile.runner).run({ runId: run.id, cwd, worktreeRoot: worktree, prompt, profile, connection, settings: stageSettings, librarySkills, trustedExecution: run.trustedExecution, signal: controller.signal,
+              auditAttempt: started.attemptId ? { id: started.attemptId, workspace: this.channel.workspace ?? process.env.SAT_WORKSPACE ?? 'default',
+                taskId: stageTaskId, stage: run.stage, revision: run.revision, handoffBytes: Buffer.byteLength(packet) } : undefined,
+              onAudit: async record => { await this.channel.call(AutomationTool.StageAudit, { id: run.id, leaseToken: token, record }).catch(() => {}); },
+              baseSha: baseline, onCheckpoint: note => journal.checkpoint(note), waitForPreparation, reviewImageData,
+              visualArtifactData: visualArtifacts?.map(image => image.url),
+              sessionId: profile.runner === 'antigravity' && !run.summary?.startsWith('Execution blocked') ? memory?.conversationId : undefined,
+              sessionUsage: memory?.conversationId && !run.summary?.startsWith('Execution blocked') ? (run.usageAttempts ?? [])
+                .filter(attempt => attempt.nativeSessionId === memory.conversationId && attempt.usage?.source === 'antigravity-json')
+                .reduce<TokenUsage | undefined>((total, attempt) => attempt.usage ? TokenMeter.add(total, attempt.usage) : total, undefined) : undefined,
+              onSession: id => (run.summary?.startsWith('Execution blocked') && memory?.conversationId ? Promise.resolve() : journal.session(id)),
+              maxToolCalls: effectiveMaxToolCalls,
+              onUsage: (usage, state) => {
+                if (metering) {
+                  metering = { ...metering, usage, terminal: state?.terminal };
+                  const previous = (run!.usageAttempts ?? []).filter(a => a.id !== metering!.attemptId);
+                  const total = RunBudget.usedInput(previous) + RunBudget.chargeableInput(usage);
+                  if (!run!.trustedExecution && total >= RunBudget.limits(run!).input && !state?.terminal) {
+                    budgetError = `Run stopped: input token budget exhausted (${total}; reported cache reads excluded).`;
+                    controller.abort();
+                  }
                 }
+              } }, progress);
+            recoveringAgentCall = false;
+            // Registry implementations must not bypass the setup barrier on early return.
+            if (needsPreparation && pendingPreparation) {
+              await waitForPreparation();
+              await pendingPreparation;
+              pendingPreparation = undefined;
+            }
+            return agentResult;
+          };
+          const result = await guardGit(worktree, `agent:${profile.role}`, async () => {
+            try {
+              return await runGuardedAgent();
+            } finally {
+              if (pendingPreparation) {
+                controller.abort();
+                await pendingPreparation.catch(() => {});
+                pendingPreparation = undefined;
               }
-            } }, progress);
-          recoveringAgentCall = false;
-          // Registry implementations must not bypass the setup barrier on early return.
-          if (needsPreparation && pendingPreparation) {
-            await waitForPreparation();
-            await pendingPreparation;
-            pendingPreparation = undefined;
-          }
+            }
+          });
           if (result.usage && metering) metering = { ...metering, usage: result.usage };
           usageComplete = true;
           recoveringAgentCall = true;
@@ -603,6 +638,7 @@ export class PipelineWorker {
           if (outcome.verdict === AgentVerdict.Pass) await checkpoint.save({ key, head: priorSha,
             fingerprint: '', priorHead: priorSha, priorStatus, priorFingerprint, outcome });
         } catch (error) {
+          if (error instanceof GitIntegrityError) throw error;
           const message = `${profile.role}/${profile.runner}: ${error instanceof Error ? error.message : String(error)}`;
           if (recoveringAgentCall && !(error instanceof TerminalAgentError) && !doctorRepair && !recovery && !controller.signal.aborted && !channelError) {
             recovery = { stage: stageIdentity, error: redact(message).slice(0, 2000) };
@@ -733,15 +769,15 @@ export class PipelineWorker {
           const journal = new CheckJournal(path.join(cwd, '.sat', 'checks'), deliverCheck, beginCheck);
           let failedCommand = '';
           try {
-            saved.checkExecutions = await journal.run(run, 'stage', sha, saved.checkAttempt ?? 1, controller.signal, configured =>
+            saved.checkExecutions = await guardGit(worktree, `checks:${profile.role}`, () => journal.run(run, 'stage', sha, saved.checkAttempt ?? 1, controller.signal, configured =>
               runWithBrowserEvidence(cwd, async output => {
                 await this.executor.run({ ...projectCommand(configured, checkProject), cwd,
-                  env: { ...TaskEnvironment.create(), SAT_BROWSER_EVIDENCE: output }, signal: controller.signal, compactProgress: true, onProgress: progress });
+                  env: TaskEnvironment.extend(TaskEnvironment.forNpm(), { SAT_BROWSER_EVIDENCE: output }), signal: controller.signal, compactProgress: true, onProgress: progress });
               }), async configured => {
               const check = projectCommand(configured, checkProject);
               failedCommand = `${check.command} ${check.args.join(' ')}`;
               await phase(RunPhase.Checks, `Проверка: ${failedCommand}`);
-            });
+            }));
             for (const check of saved.checkExecutions) checksEvidence.push({ command: check.command, args: check.args, exitCode: 0 });
           } catch (error) {
             if (!(error instanceof ProcessExecutionError) || !error.exitCode || controller.signal.aborted) throw error;
@@ -792,7 +828,7 @@ export class PipelineWorker {
         if (isPipelineComplete && hasCodeModifications && run.settings.postOperations?.length) {
           for (const op of run.settings.postOperations) {
             await phase(RunPhase.PostOp, `Пост-операция: ${op.command} ${op.args.join(' ')}`);
-            await new PostOperationRunner(this.executor).run(op, cwd, common, controller.signal, progress, relative);
+            await guardGit(worktree, `post-op:${profile.role}`, () => new PostOperationRunner(this.executor).run(op, cwd, common, controller.signal, progress, relative));
           }
         }
         const criterionImages = await readCriterionImages(cwd, saved.checkExecutions ?? []);
@@ -824,10 +860,10 @@ export class PipelineWorker {
           saved.pendingWorkflowNode = node.id;
           await checkpoint.save(saved);
           const before = await checkpoint.fingerprint();
-          const receipt = await executeWorkflowNode(this.executor, node, run, {
+          const receipt = await guardGit(worktree, `workflow:${node.id}`, () => executeWorkflowNode(this.executor, node, run, {
             cwd, branch, sha, signal: controller.signal, vars: workflowVars,
             verifiedChecks: saved.checksComplete ? saved.checkExecutions : undefined,
-          });
+          }));
           if ((await git(['rev-parse', 'HEAD'], cwd)).trim() !== sha || await checkpoint.fingerprint() !== before) {
             throw new Error('Workflow node changed the tested commit or worktree.');
           }
@@ -845,8 +881,10 @@ export class PipelineWorker {
       });
       finished = true;
     } catch (error) {
-      const failure = preparationError ?? error;
-      const message = redact(budgetError ?? `${this.stopping ? 'Worker остановлен; рабочая копия и checkpoints сохранены. ' : ''}${channelError ? 'Tracker connection/lease lost. ' : ''}${failure instanceof Error ? failure.message : String(failure)}`);
+      const failure = error instanceof GitIntegrityError ? error : (preparationError ?? error);
+      const message = redact(failure instanceof GitIntegrityError
+        ? failure.message
+        : (budgetError ?? `${this.stopping ? 'Worker остановлен; рабочая копия и checkpoints сохранены. ' : ''}${channelError ? 'Tracker connection/lease lost. ' : ''}${failure instanceof Error ? failure.message : String(failure)}`));
       if (pending.length) { try { await this.channel.call(AutomationTool.Progress, { id: run.id, leaseToken: token, text: redact(pending.take()) }); } catch { /* Preserve terminal failure even if the lease was lost. */ } }
       const failScreenshots = activeCwd ? await discoverStageScreenshots(activeCwd).catch(() => []) : [];
       const failResult = {

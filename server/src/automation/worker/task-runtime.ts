@@ -10,6 +10,7 @@ import { RunWorkspace } from './run-workspace.js';
 export class TaskRuntime {
   private constructor(
     public readonly env: NodeJS.ProcessEnv,
+    public readonly runtimeEnv: Readonly<Record<string, string>>,
     private readonly coordinator: RuntimeCoordinator,
     private readonly lease: RuntimeLease,
     private readonly nxSocketDirectory?: string,
@@ -47,11 +48,16 @@ export class TaskRuntime {
             ? await fs.mkdtemp(path.join(os.tmpdir(), 'sat-t-'))
             : undefined;
           const temporary = shortTmpDirectory ?? worktreeTmp;
-          return new TaskRuntime({ ...TaskEnvironment.create(process.env), PORT: String(port), SAT_PORT: String(port),
+          const runtimeEnv: Record<string, string> = {
+            PORT: String(port), SAT_PORT: String(port),
             TMP: temporary, TEMP: temporary, TMPDIR: temporary, XDG_CACHE_HOME: cache,
             npm_config_cache: path.join(cache, 'npm'), NODE_COMPILE_CACHE: path.join(cache, 'node'),
             ...(nxSocketDirectory ? { NX_SOCKET_DIR: nxSocketDirectory, NX_DAEMON: 'false' } : {}),
-          }, coordinator, lease, nxSocketDirectory, shortTmpDirectory);
+          };
+          return new TaskRuntime(
+            TaskEnvironment.forNpm(process.env, { includeScopeRuntime: false, runtime: runtimeEnv }),
+            runtimeEnv, coordinator, lease, nxSocketDirectory, shortTmpDirectory,
+          );
         } catch (error) {
           lease.release();
           if (nxSocketDirectory) await fs.rmdir(nxSocketDirectory).catch(() => undefined);

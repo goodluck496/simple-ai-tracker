@@ -12,7 +12,12 @@ export async function openOpenCodeMcpSession(
   const signal = AbortSignal.any([job.signal, stop.signal]);
   const readySignal = AbortSignal.any([signal, AbortSignal.timeout(45000)]);
   const password = randomUUID();
-  const env = { ...TaskEnvironment.create(), OPENCODE_PASSWORD: password };
+  const extras: Record<string, string> = { OPENCODE_PASSWORD: password };
+  if (job.connection?.credentialEnv) {
+    const secret = TaskEnvironment.readCredential(job.connection.credentialEnv);
+    if (secret !== undefined) extras[job.connection.credentialEnv] = secret;
+  }
+  const env = TaskEnvironment.extend(TaskEnvironment.forCli(), extras);
   let url: string | undefined;
   let output = '';
   let exited = false;

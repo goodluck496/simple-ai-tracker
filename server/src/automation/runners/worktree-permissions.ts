@@ -8,6 +8,12 @@ import { projectLocation } from '../project-location.js';
 /** YOLO is an invocation policy, permitted only in a registered linked checkout. */
 export class WorktreePermissions {
   public constructor(private readonly executor = new ProcessExecutor()) {}
+  public static async resolveCommonDir(cwd: string, executor: ProcessExecutor, signal: AbortSignal): Promise<string> {
+    const output = await executor.run({
+      command: 'git', args: ['rev-parse', '--git-common-dir'], cwd, env: TaskEnvironment.create(), signal,
+    });
+    return fs.realpath(path.resolve(cwd, output.trim()));
+  }
   public async verify(job: AgentJob): Promise<void> {
     const same = (a: string, b: string) => process.platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b;
     const { root, relative } = await projectLocation(job.settings.repositoryPath, this.executor, job.signal);
@@ -18,8 +24,8 @@ export class WorktreePermissions {
     if (!same(path.relative(top, cwd), relative)) throw new Error('Рабочая папка не соответствует выбранному приложению.');
     const marker = await fs.lstat(path.join(top, '.git'));
     if (!marker.isFile() || marker.isSymbolicLink()) throw new Error('Antigravity YOLO требует linked worktree с отдельным .git файлом.');
-    const common = await fs.realpath(path.resolve(cwd, (await git(['rev-parse', '--git-common-dir'])).trim()));
-    const expected = await fs.realpath(path.resolve(root, (await git(['rev-parse', '--git-common-dir'], root)).trim()));
+    const common = await WorktreePermissions.resolveCommonDir(cwd, this.executor, job.signal);
+    const expected = await WorktreePermissions.resolveCommonDir(root, this.executor, job.signal);
     const directory = await fs.realpath(path.resolve(cwd, (await git(['rev-parse', '--git-dir'])).trim()));
     if (!same(common, expected) || same(directory, common)) throw new Error('Antigravity YOLO: worktree относится к другому репозиторию или не изолирована.');
     const registered = (await git(['worktree', 'list', '--porcelain', '-z'], root)).split('\0')

@@ -17,6 +17,7 @@ import { openCodeOutcome } from './opencode-outcome.js';
 import { usesStoredMcpToken } from '../mcp-worker-secrets.js';
 import { openNativeProjectMcp } from './native-project-mcp.js';
 import { bridgedMcpRunners, configureNativeProjectMcp } from './native-project-mcp-config.js';
+import { mcpCredential } from './mcp-transport.js';
 
 interface Envelope { type?: string; is_error?: boolean; result?: string; response?: string; status?: string; session_id?: string; conversation_id?: string; item?: { type?: string; text?: string }; part?: { type?: string; text?: string }; }
 const NATIVE_SUCCESS_STATUSES = new Set(['SUCCESS', 'success']);
@@ -94,7 +95,7 @@ export class NativeAgentRunner implements AgentRunner {
       // Task context is already supplied by the worker. Do not inherit unrelated
       // account-wide servers (and their large tool descriptions) in every role.
       const inventory = await this.executor.run({ command, args: ['mcp', 'list', '--json'], cwd: job.cwd,
-        env: TaskEnvironment.create(), signal: job.signal, maxOutputChars: 100000 });
+        env: TaskEnvironment.forCli(), signal: job.signal, maxOutputChars: 100000 });
       let servers: { name: string; enabled?: boolean; transport?: { type?: string; command?: string; url?: string } }[];
       try {
         const parsed: unknown = JSON.parse(inventory);
@@ -185,7 +186,31 @@ export class NativeAgentRunner implements AgentRunner {
           }
         }
       }
-      raw = await this.executor.run({ command, args, cwd: job.cwd, stdin, env: mcpConfig?.env ?? TaskEnvironment.create(), signal: antigravity ? AbortSignal.any([job.signal, nativeStop.signal]) : job.signal, compactProgress: true,
+      const cliExtras: Record<string, string> = {};
+      if (job.connection.credentialEnv) {
+        const secret = TaskEnvironment.readCredential(job.connection.credentialEnv);
+        if (secret !== undefined) cliExtras[job.connection.credentialEnv] = secret;
+      }
+      if (!audit && this.id === RunnerId.Codex && job.projectMcp?.length) {
+        for (const server of job.projectMcp) {
+          if (server.url !== undefined) {
+            if (!server.queryToken && !usesStoredMcpToken(server) && server.bearerTokenEnvVar) {
+              const token = mcpCredential(server, server.bearerTokenEnvVar);
+              if (token !== undefined) cliExtras[server.bearerTokenEnvVar] = token;
+            }
+          } else {
+            for (const key of server.envVars) {
+              const value = mcpCredential(server, key);
+              if (value !== undefined) cliExtras[key] = value;
+            }
+          }
+        }
+      }
+      if (mcpConfig?.env?.OPENCODE_PASSWORD) {
+        cliExtras.OPENCODE_PASSWORD = mcpConfig.env.OPENCODE_PASSWORD;
+      }
+      const cliEnv = TaskEnvironment.extend(TaskEnvironment.forCli(), cliExtras);
+      raw = await this.executor.run({ command, args, cwd: job.cwd, stdin, env: cliEnv, signal: antigravity ? AbortSignal.any([job.signal, nativeStop.signal]) : job.signal, compactProgress: true,
       ...(this.id === RunnerId.OpenCode ? { progressIntervalMs: 60000, outputIdleWarningMs: 90000, outputIdleTimeoutMs: 600000 } : {}),
       onProgress, onStdout: (text) => meter.push(text),
       onStderr: this.id === RunnerId.Antigravity ? text => { diagnosticTail = (diagnosticTail + text).slice(-8000); } : undefined }); }

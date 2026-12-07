@@ -24,7 +24,7 @@ export class PostOperationRunner {
     }
 
     if (!op.background) {
-      await this.executor.run({ ...op, cwd, signal, env: TaskEnvironment.create(), compactProgress: true, onProgress });
+      await this.executor.run({ ...op, cwd, signal, env: TaskEnvironment.forCommand(op.command), compactProgress: true, onProgress });
       return;
     }
 
@@ -52,7 +52,7 @@ export class PostOperationRunner {
         }
         signal.throwIfAborted();
         const child = crossSpawn(op.command, op.args, {
-          cwd, env: TaskEnvironment.create(), detached: true, windowsHide: true, stdio: 'ignore',
+          cwd, env: TaskEnvironment.forCommand(op.command), detached: true, windowsHide: true, stdio: 'ignore',
         });
         let startupError: Error | undefined;
         child.on('error', error => { startupError = error; });

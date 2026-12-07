@@ -28,7 +28,7 @@ export async function configureNativeProjectMcp(
   if (runner === RunnerId.OpenCode) {
     let diagnostics = '';
     const version = await executor.run({
-      command: runner, args: ['--version'], cwd: job.cwd, signal: job.signal, env: TaskEnvironment.create(),
+      command: runner, args: ['--version'], cwd: job.cwd, signal: job.signal, env: TaskEnvironment.forCli(),
       onStderr: text => { diagnostics = (diagnostics + text).slice(-2000); },
     });
     const major = /\bv?(\d+)\.\d+\.\d+\b/.exec(version || diagnostics)?.[1];

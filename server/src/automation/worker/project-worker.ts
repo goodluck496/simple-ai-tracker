@@ -63,7 +63,7 @@ export class ProjectWorker {
       const probe = () => ProjectEnvironment.probe(bindProjectMcp(mcp, directory), directory, AbortSignal.timeout(PROJECT_LIMITS.commandMs));
       const mcpTools = input.mcpSecretEnvelope
         ? await verifyAndSaveMcpToken(mcp, input.mcpSecretEnvelope, token =>
-          ExecutionScope.run({ env: { ...TaskEnvironment.create(), [MCP_WORKER_TOKEN_ENV]: token } }, probe))
+          ExecutionScope.run({ mcpCredentials: { [MCP_WORKER_TOKEN_ENV]: token } }, probe))
         : await probe();
       return { path: directory, mcpTools };
     }
@@ -123,7 +123,7 @@ export class ProjectWorker {
       const manager = await readProjectPackageManager(directory, packageManager ?? null);
       let scriptOutput = '';
       await this.executor.run({ ...packageScript(manager.packageManager, script), cwd: directory,
-        env: TaskEnvironment.create(), signal: AbortSignal.timeout(PROJECT_LIMITS.deploymentMs - PROJECT_LIMITS.requestMs - 5000),
+        env: TaskEnvironment.forNpm(), signal: AbortSignal.timeout(PROJECT_LIMITS.deploymentMs - PROJECT_LIMITS.requestMs - 5000),
         onProgress: text => { scriptOutput = (scriptOutput + text).slice(-12000); } });
       return { path: directory, scriptOutput };
     }

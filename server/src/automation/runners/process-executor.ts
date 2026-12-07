@@ -1,8 +1,29 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import crossSpawn from 'cross-spawn';
 import { ExecutionScope } from './execution-scope.js';
 import { TaskEnvironment } from './task-environment.js';
 import { CompactProgress } from '../../../../shared/automation/compact-progress.js';
 import { runFailure } from '../../../../shared/automation/run-failure.js';
+
+function isGitCommand(command: string): boolean {
+  return /^git(?:\.exe)?$/i.test(path.basename(command));
+}
+
+function ensureEmptyHooksDirectory(): string {
+  const dir = path.join(os.tmpdir(), 'simple-ai-tracker-runtime', 'empty-hooks');
+  fs.mkdirSync(dir, { recursive: true });
+  const stat = fs.lstatSync(dir);
+  if (stat.isSymbolicLink() || !stat.isDirectory()) {
+    throw new Error(`Git hooksPath guard directory is not a regular directory: ${dir}`);
+  }
+  const realDir = fs.realpathSync(dir);
+  if (fs.readdirSync(realDir).length > 0) {
+    throw new Error(`Git hooksPath guard directory is not empty: ${realDir}`);
+  }
+  return realDir;
+}
 
 export interface ProcessRequest {
   command: string; args: string[]; cwd: string; signal: AbortSignal;
@@ -36,9 +57,22 @@ export class ProcessExecutor {
     request.signal.throwIfAborted();
     return new Promise((resolve, reject) => {
       const scope = ExecutionScope.current;
-      const environment = request.env ?? (scope?.env ? TaskEnvironment.create(scope.env) : process.env);
-      const child = crossSpawn(request.command, request.args, {
-        cwd: request.cwd, env: /^git(?:\.exe)?$/i.test(request.command) ? TaskEnvironment.git(environment) : environment, shell: false,
+      const environment = request.env
+        ? (TaskEnvironment.isPrepared(request.env) ? request.env : TaskEnvironment.forCommand(request.command, request.env))
+        : TaskEnvironment.forCommand(request.command);
+      const gitCommand = isGitCommand(request.command);
+      let args = request.args;
+      if (gitCommand) {
+        try {
+          const emptyHooksDir = ensureEmptyHooksDirectory();
+          args = ['-c', `core.hooksPath=${emptyHooksDir}`, ...request.args];
+        } catch (error) {
+          reject(error);
+          return;
+        }
+      }
+      const child = crossSpawn(request.command, args, {
+        cwd: request.cwd, env: gitCommand ? TaskEnvironment.git(environment) : environment, shell: false,
         windowsHide: true, detached: process.platform !== 'win32', stdio: ['pipe', 'pipe', 'pipe'],
       });
       let observerError: unknown;

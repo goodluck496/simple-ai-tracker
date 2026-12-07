@@ -75,9 +75,10 @@ export class DependencyPool {
           await fs.writeFile(path.join(directory, 'package-lock.json'), lockText, 'utf8');
           const temporary = path.join(directory, '.install-tmp'); const downloads = path.join(directory, '.install-cache');
           await fs.mkdir(temporary, { recursive: true }); await fs.mkdir(downloads, { recursive: true });
-          const environment = TaskEnvironment.create();
-          delete environment.PORT; delete environment.SAT_PORT; delete environment.NODE_COMPILE_CACHE;
-          Object.assign(environment, { TMP: temporary, TEMP: temporary, TMPDIR: temporary, XDG_CACHE_HOME: temporary, npm_config_cache: downloads });
+          const environment = TaskEnvironment.forNpm(process.env, {
+            includeScopeRuntime: false,
+            runtime: { TMP: temporary, TEMP: temporary, TMPDIR: temporary, XDG_CACHE_HOME: temporary, npm_config_cache: downloads },
+          });
           progress('Preparing immutable npm dependency cache before agent execution.\n');
           await this.executor.run({ command: 'npm', args: ['ci', '--include=dev', '--no-audit', '--no-fund'], cwd: directory, env: environment, signal, onProgress: progress });
           await this.protection.inspect(directory);
