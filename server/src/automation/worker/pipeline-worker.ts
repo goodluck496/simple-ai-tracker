@@ -531,10 +531,10 @@ export class PipelineWorker {
             baseSha: baseline, onCheckpoint: note => journal.checkpoint(note), waitForPreparation, reviewImageData,
             visualArtifactData: visualArtifacts?.map(image => image.url),
             sessionId: profile.runner === 'antigravity' && !run.summary?.startsWith('Execution blocked') ? memory?.conversationId : undefined,
-            sessionUsage: memory?.conversationId ? (run.usageAttempts ?? [])
+            sessionUsage: memory?.conversationId && !run.summary?.startsWith('Execution blocked') ? (run.usageAttempts ?? [])
               .filter(attempt => attempt.nativeSessionId === memory.conversationId && attempt.usage?.source === 'antigravity-json')
               .reduce<TokenUsage | undefined>((total, attempt) => attempt.usage ? TokenMeter.add(total, attempt.usage) : total, undefined) : undefined,
-            onSession: id => journal.session(id),
+            onSession: id => (run.summary?.startsWith('Execution blocked') && memory?.conversationId ? Promise.resolve() : journal.session(id)),
             maxToolCalls: effectiveMaxToolCalls,
             onUsage: (usage, state) => {
               if (metering) {
