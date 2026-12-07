@@ -86,6 +86,20 @@ export class AutomationSettingsValidator {
     }
     if (!settings.pipeline.every((id) => text(id) && profiles.has(id))) return fail('Pipeline references an unknown agent.');
     if (!settings.checks.every((check) => check && text(check.command) && check.command && Array.isArray(check.args) && check.args.every(text))) return fail('Invalid check command.');
+    const validateSaboteurCmd = (cmd: unknown, fieldName: string): { command: string; args: string[] } | undefined => {
+      if (cmd === undefined || cmd === null) return undefined;
+      if (typeof cmd !== 'object') return fail(`Некорректная команда ${fieldName}.`);
+      const c = cmd as { command?: unknown; args?: unknown };
+      if (!text(c.command) || !c.command.trim() || !Array.isArray(c.args) || !c.args.every(text)) {
+        return fail(`Укажите непустую команду и массив аргументов для ${fieldName}.`);
+      }
+      if (!c.args.includes('{files}')) {
+        return fail(`Команда ${fieldName} должна содержать отдельный аргумент {files} для передачи выбранных тестовых файлов.`);
+      }
+      return { command: c.command.trim(), args: [...c.args] };
+    };
+    const saboteurTypecheck = validateSaboteurCmd(settings.saboteurTypecheck, 'saboteurTypecheck');
+    const saboteurTestRun = validateSaboteurCmd(settings.saboteurTestRun, 'saboteurTestRun');
     if (settings.pipelineRoutes !== undefined && !Array.isArray(settings.pipelineRoutes)) return fail('Invalid pipeline routes.');
     if (settings.browser && (!text(settings.browser.command) || !settings.browser.command.trim() || !Array.isArray(settings.browser.args)
       || !settings.browser.args.every(text) || !/^\/(?!\/)[^\s\\]*$/.test(settings.browser.readyPath))) return fail('Invalid browser server command or readiness path.');
@@ -164,7 +178,10 @@ export class AutomationSettingsValidator {
       })),
       ...(settings.browser ? { browser: { command: settings.browser.command, args: [...settings.browser.args], readyPath: settings.browser.readyPath } } : {}),
       ...(settings.routingProfileIds !== undefined ? {routingProfileIds: [...settings.routingProfileIds]} : {}),
-      pipeline: settings.pipeline, checks: settings.checks.map(({ command, args }) => ({ command, args })), setup: settings.setup.map(({ command, args }) => ({ command, args })), postOperations: postOperations.map(({ command, args, background }) => ({ command, args, ...(background ? { background } : {}) })), artifactPaths: settings.artifactPaths,
+      pipeline: settings.pipeline, checks: settings.checks.map(({ command, args }) => ({ command, args })),
+      ...(saboteurTypecheck ? { saboteurTypecheck } : {}),
+      ...(saboteurTestRun ? { saboteurTestRun } : {}),
+      setup: settings.setup.map(({ command, args }) => ({ command, args })), postOperations: postOperations.map(({ command, args, background }) => ({ command, args, ...(background ? { background } : {}) })), artifactPaths: settings.artifactPaths,
       ...(settings.pipelineRoutes?.length ? { pipelineRoutes: settings.pipelineRoutes.map(({ from, passTo, retry }) => ({
         from, passTo, ...(retry ? { retry: { to: retry.to, limit: retry.limit, exhausted: retry.exhausted } } : {}),
       })) } : {}),

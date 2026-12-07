@@ -4,6 +4,7 @@ export const ROLE_OPTIONS = [
   { label: 'Аналитик — план', value: AgentRole.Analyst },
   { label: 'Ревьюер плана — требования, реализация и UX', value: AgentRole.PlanReviewer },
   { label: 'Разработчик — анализ, код и тесты', value: AgentRole.Developer },
+  { label: 'Диверсант — слепое состязательное тестирование (TEST_WRITABLE)', value: AgentRole.Saboteur },
   { label: 'Тестировщик — дополнительная проверка', value: AgentRole.Tester }, { label: 'Ревьюер — оценка кода', value: AgentRole.Reviewer },
   { label: 'Дизайнер — интерфейс', value: AgentRole.Designer }, { label: 'Визуальный валидатор — скриншоты', value: AgentRole.VisualValidator },
   { label: 'Системный доктор — диагностика сбоев', value: AgentRole.Doctor },

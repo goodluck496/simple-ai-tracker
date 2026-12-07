@@ -1,7 +1,7 @@
 import { TaskStatus } from '../tasks/status.js';
 import type { RunPhase } from './queue.js';
 
-export const AgentRole = { Router: 'router', Analyst: 'analyst', PlanReviewer: 'plan-reviewer', Developer: 'developer', Tester: 'tester', Reviewer: 'reviewer', Designer: 'designer', VisualValidator: 'visual-validator', Doctor: 'doctor' } as const;
+export const AgentRole = { Router: 'router', Analyst: 'analyst', PlanReviewer: 'plan-reviewer', Developer: 'developer', Saboteur: 'saboteur', Tester: 'tester', Reviewer: 'reviewer', Designer: 'designer', VisualValidator: 'visual-validator', Doctor: 'doctor' } as const;
 export type AgentRole = typeof AgentRole[keyof typeof AgentRole];
 export const AGENT_ROLES = Object.values(AgentRole);
 export const RunnerId = { Codex: 'codex', ClaudeCode: 'claude-code', OpenCode: 'opencode', DeepSeekHarness: 'deepseek-harness', Antigravity: 'antigravity', ModelApi: 'model-api', Custom: 'custom' } as const;
@@ -28,6 +28,7 @@ export const OWNED_RUN_STATUSES: readonly RunStatus[] = [RunStatus.Running, RunS
 export const RunAction = { Cancel: 'cancel', Resume: 'resume', Restart: 'restart' } as const;
 export type RunAction = typeof RunAction[keyof typeof RunAction];
 export const WRITABLE_AGENT_ROLES: readonly AgentRole[] = [AgentRole.Developer];
+export const TEST_WRITABLE_AGENT_ROLES: readonly AgentRole[] = [AgentRole.Saboteur];
 export const READ_ONLY_AGENT_ROLES: readonly AgentRole[] = [AgentRole.Router, AgentRole.Analyst, AgentRole.PlanReviewer, AgentRole.Designer, AgentRole.Tester, AgentRole.Reviewer, AgentRole.VisualValidator, AgentRole.Doctor];
 export const EVIDENCE_AGENT_ROLES: readonly AgentRole[] = [AgentRole.Tester, AgentRole.Reviewer, AgentRole.VisualValidator];
 export const REQUIRED_PIPELINE_ROLES: readonly AgentRole[] = [AgentRole.Developer, AgentRole.Reviewer];
@@ -87,6 +88,10 @@ export interface AutomationSettings {
   workflowGraph?: import('./workflow-graph.js').WorkflowGraph;
   workflowGraphHistory?: import('./workflow-graph.js').WorkflowGraphSnapshot[];
   checks: CheckCommand[];
+  /** Optional targeted typecheck command for Saboteur tests (uses `{files}` placeholder). */
+  saboteurTypecheck?: CheckCommand;
+  /** Optional targeted test runner command for Saboteur tests (uses `{files}` placeholder). */
+  saboteurTestRun?: CheckCommand;
   setup: CheckCommand[];
   postOperations?: PostOperation[];
   artifactPaths: string[];
@@ -197,6 +202,8 @@ export interface AgentRun {
   routingInputDescription?: string;
   profileOverrides?: number[];
   acceptance?: { sha: string; results: import('./task-routing.js').AcceptanceResult[] };
+  /** Persisted Saboteur adversarial test manifest, attack report and repair state across retries/resume. */
+  saboteur?: SaboteurRunState;
 
   /** A user-requested single check retry must stop on failure instead of routing back to a writer. */
   retryCurrentStage?: number;
@@ -256,6 +263,46 @@ export interface IntegrationInfo {
   checkFingerprint?: string;
 }
 export interface RunEvent { id: number; runId: string; at: string; kind: string; text: string; }
+
+export interface SaboteurAttackScenario {
+  file: string;
+  testName: string;
+  criterionId?: string;
+  expectation: string;
+  outcome: 'passed' | 'failed' | 'fixed' | 'question' | 'blocked';
+  redSha?: string;
+  greenSha?: string;
+  details?: string;
+}
+
+export interface SaboteurProtectedTest {
+  file: string;
+  sha256: string;
+  testNames: string[];
+  criterionId?: string;
+  expectation?: string;
+  redSha: string;
+  redAttempt: number;
+  commandFingerprint: string;
+  greenSha?: string;
+}
+
+export interface SaboteurRunState {
+  /** Number of typecheck repair attempts already consumed for the current candidate SHA + stage/revision. */
+  typecheckRepairKey?: string;
+  typecheckRepairUsed?: number;
+  /** SHA of the last commit created by Saboteur to prevent duplicate commits on resume. */
+  lastCommittedSha?: string;
+  lastCommitKey?: string;
+  /** Protected tests committed on red failures that Developer must preserve and make green. */
+  protectedTests: SaboteurProtectedTest[];
+  /** Attack report entries shown on the acceptance card. */
+  attacks: SaboteurAttackScenario[];
+  /** Command fingerprint used to bind Saboteur evidence to the configured commands. */
+  commandFingerprint?: string;
+  /** Candidate SHA verified by the latest Saboteur run. */
+  verifiedSha?: string;
+}
 export interface AgentOutcome {
   screenshots?: string[];
   decomposition?: import('./decomposition.js').DecomposedTask[];

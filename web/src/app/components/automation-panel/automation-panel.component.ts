@@ -1208,6 +1208,48 @@ export class AutomationPanelComponent implements OnInit {
     }
   }
   public json(value: unknown): string { return JSON.stringify(value); }
+  public get saboteurPreflightProblems(): string[] {
+    return PipelinePolicy.saboteurConfigurationProblems(this.settings);
+  }
+  public saboteurCommand(field: 'saboteurTypecheck' | 'saboteurTestRun'): string {
+    return this.settings[field]?.command ?? '';
+  }
+  public saboteurArgsJson(field: 'saboteurTypecheck' | 'saboteurTestRun'): string {
+    const cmd = this.settings[field];
+    return cmd ? JSON.stringify(cmd.args) : '';
+  }
+  public setSaboteurCommand(field: 'saboteurTypecheck' | 'saboteurTestRun', command: string): void {
+    const trimmed = command.trim();
+    if (!trimmed) {
+      delete this.settings[field];
+      return;
+    }
+    const existing = this.settings[field];
+    const defaultArgs = field === 'saboteurTypecheck' ? ['run', 'typecheck', '--', '{files}'] : ['test', '--', '{files}'];
+    this.settings[field] = { command: trimmed, args: existing?.args?.length ? [...existing.args] : defaultArgs };
+  }
+  public setSaboteurArgs(field: 'saboteurTypecheck' | 'saboteurTestRun', value: string): void {
+    const trimmed = value.trim();
+    if (!trimmed) {
+      if (this.settings[field]) this.settings[field]!.args = [];
+      return;
+    }
+    try {
+      const args: unknown = JSON.parse(trimmed);
+      if (!Array.isArray(args) || !args.every((entry) => typeof entry === 'string')) throw new Error();
+      if (!this.settings[field]) {
+        this.settings[field] = { command: 'npm', args };
+      } else {
+        this.settings[field]!.args = args;
+      }
+      this.error = '';
+    } catch {
+      this.error = 'Аргументы команды Диверсанта: нужен JSON-массив строк, содержащий отдельный элемент "{files}".';
+    }
+  }
+  public clearSaboteurCommand(field: 'saboteurTypecheck' | 'saboteurTestRun'): void {
+    delete this.settings[field];
+  }
   public setArtifacts(value: string): void { this.settings.artifactPaths = value.split('\n').map((entry) => entry.trim()).filter(Boolean); }
   private async refresh(): Promise<void> {
     this.host = await firstValueFrom(this.http.get<HostStatus>('/api/automation/host'));

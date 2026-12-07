@@ -1,6 +1,7 @@
 import {
   AGENT_ROLES,
   AUTOMATION_LIMITS,
+  TEST_WRITABLE_AGENT_ROLES,
   WRITABLE_AGENT_ROLES,
   type AutomationSettings,
 } from './contracts.js';
@@ -298,11 +299,14 @@ export class WorkflowGraphValidator {
         if (!AGENT_ROLES.includes(node.role)) {
           error('INVALID_AGENT_ROLE', `Некорректная роль агента в узле ${node.id}.`, node.id);
         }
-        if (node.accessMode !== 'read-only' && node.accessMode !== 'write') {
-          error('INVALID_ACCESS_MODE', `Режим доступа узла ${node.id} должен быть read-only или write.`, node.id);
+        if (node.accessMode !== 'read-only' && node.accessMode !== 'test-write' && node.accessMode !== 'write') {
+          error('INVALID_ACCESS_MODE', `Режим доступа узла ${node.id} должен быть read-only, test-write или write.`, node.id);
         }
         if (node.accessMode === 'write' && !WRITABLE_AGENT_ROLES.includes(node.role)) {
-          error('READONLY_ROLE_WRITE_ACCESS', `Роль ${node.role} не может иметь права записи (write).`, node.id);
+          error('READONLY_ROLE_WRITE_ACCESS', `Роль ${node.role} не может иметь полные права записи (write).`, node.id);
+        }
+        if (node.accessMode === 'test-write' && !TEST_WRITABLE_AGENT_ROLES.includes(node.role) && !WRITABLE_AGENT_ROLES.includes(node.role)) {
+          error('READONLY_ROLE_WRITE_ACCESS', `Роль ${node.role} не может иметь права записи тестов (test-write).`, node.id);
         }
         if (typeof node.profileId !== 'string' || !node.profileId.trim()) {
           error('MISSING_PROFILE_ID', `Укажите профиль агента для узла ${node.id}.`, node.id);
@@ -496,7 +500,7 @@ export class WorkflowGraphValidator {
       || (node.kind === WorkflowNodeKind.Action && node.action === WorkflowActionKind.SquashMerge);
 
     for (const node of nodeMap.values()) {
-      if (node.kind !== WorkflowNodeKind.Agent || node.accessMode !== 'write') continue;
+      if (node.kind !== WorkflowNodeKind.Agent || (node.accessMode !== 'write' && node.accessMode !== 'test-write')) continue;
       // BFS over non-check nodes along forward edges to see if we can reach a delivery/sink node unchecked
       const visited = new Set<string>([node.id]);
       const queue = [node.id];

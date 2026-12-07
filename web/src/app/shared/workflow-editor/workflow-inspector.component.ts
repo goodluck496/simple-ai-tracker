@@ -10,7 +10,9 @@ import { MultiSelectModule } from 'primeng/multiselect';
 import { SelectModule } from 'primeng/select';
 import { TextareaModule } from 'primeng/textarea';
 import {
+  TEST_WRITABLE_AGENT_ROLES,
   WRITABLE_AGENT_ROLES,
+  type AgentRole,
   type AutomationSettings,
   type CheckCommand,
 } from '../../../../../shared/automation/contracts';
@@ -95,8 +97,8 @@ import {
               [ngModel]="node.profileId" (ngModelChange)="onProfileChange($event)" appendTo="body" [fluid]="true" />
           </label>
           <label class="field">Режим доступа к файлам (accessMode)
-            <p-select [disabled]="!editable" [options]="accessModeOptions" optionLabel="label" optionValue="value"
-              [ngModel]="node.accessMode" (ngModelChange)="updateNode({ accessMode: $event })" appendTo="body" [fluid]="true">
+            <p-select [disabled]="!editable" [options]="accessModeOptionsForRole(node.role)" optionLabel="label" optionValue="value"
+              [ngModel]="node.accessMode" (ngModelChange)="onAccessModeChange(node.role, $event)" appendTo="body" [fluid]="true">
               <ng-template #item let-opt>
                 <div class="opt-rich">
                   <span class="opt-title">{{ opt.label }}</span>
@@ -105,9 +107,11 @@ import {
               </ng-template>
             </p-select>
           </label>
-          <div class="key-help-box" [attr.data-tone]="node.accessMode === 'write' ? 'retry' : 'true'">
+          <div class="key-help-box" [attr.data-tone]="node.accessMode === 'write' ? 'retry' : node.accessMode === 'test-write' ? 'questions' : 'true'">
             @if (node.accessMode === 'write') {
               <strong>Запись кода разрешена:</strong> агент может менять файлы репозитория и делать коммит. Используйте только для Разработчика.
+            } @else if (node.accessMode === 'test-write') {
+              <strong>Песочница тестов (TEST_WRITABLE):</strong> Диверсант может писать только в <code>**/*.spec.ts</code>, <code>**/*.test.ts</code> и <code>e2e/**</code>. Повысить права до <code>write</code> нельзя.
             } @else {
               <strong>Жёсткий read-only:</strong> агент может только читать проект и выдавать макет/план/ревью. Любая правка файлов в git-worktree заблокирует этап.
             }
@@ -745,6 +749,11 @@ export class WorkflowInspectorComponent implements OnChanges {
       description: 'Жёсткий запрет на правку файлов репозитория. Для Аналитика, Дизайнера (макеты), Ревьюера и Роутера.',
     },
     {
+      value: 'test-write' as const,
+      label: 'Только тесты (test-write)',
+      description: 'Песочница TEST_WRITABLE: запись строго в **/*.spec.ts, **/*.test.ts и e2e/**. Для Диверсанта.',
+    },
+    {
       value: 'write' as const,
       label: 'Запись кода (write)',
       description: 'Разрешает редактировать файлы проекта в worktree и коммитить изменения. Только для Разработчика.',
@@ -933,13 +942,31 @@ export class WorkflowInspectorComponent implements OnChanges {
     this.updateNode({ [field]: list.length ? list : undefined });
   }
 
+  public accessModeOptionsForRole(role: AgentRole) {
+    if (WRITABLE_AGENT_ROLES.includes(role)) return this.accessModeOptions;
+    if (TEST_WRITABLE_AGENT_ROLES.includes(role)) {
+      return this.accessModeOptions.filter(opt => opt.value !== 'write');
+    }
+    return this.accessModeOptions.filter(opt => opt.value === 'read-only');
+  }
+
+  public onAccessModeChange(role: AgentRole, nextMode: 'read-only' | 'test-write' | 'write'): void {
+    const allowed = this.accessModeOptionsForRole(role);
+    if (!allowed.some(opt => opt.value === nextMode)) return;
+    this.updateNode({ accessMode: nextMode });
+  }
+
   public onProfileChange(profileId: string): void {
     const profile = this.settings.agents.find(a => a.id === profileId);
     if (!profile) return;
     this.updateNode({
       profileId: profile.id,
       role: profile.role,
-      accessMode: WRITABLE_AGENT_ROLES.includes(profile.role) ? 'write' : 'read-only',
+      accessMode: WRITABLE_AGENT_ROLES.includes(profile.role)
+        ? 'write'
+        : TEST_WRITABLE_AGENT_ROLES.includes(profile.role)
+          ? 'test-write'
+          : 'read-only',
     });
   }
 

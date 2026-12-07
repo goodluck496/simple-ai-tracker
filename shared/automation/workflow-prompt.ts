@@ -13,7 +13,7 @@ import {
 export interface ResolvedWorkflowNodeContext {
   nodeId: string;
   label: string;
-  accessMode: 'read-only' | 'write';
+  accessMode: 'read-only' | 'test-write' | 'write';
   nodeInstructions?: string;
   playbookSteps: { id: string; label: string; description?: string }[];
   mcpServers?: string[];
@@ -89,6 +89,10 @@ export class WorkflowNodeContext {
     if (ctx.accessMode === 'read-only') {
       lines.push(
         `STRICT ACCESS MODE (node «${ctx.label}»): READ-ONLY. You MUST NOT create, modify, delete, or format any repository files or run git commit/write commands. Any modification to the worktree will immediately fail this stage. Deliver mockups, UI specifications, plans, or review findings strictly through your JSON verdict (plan/summary/screenshots) or external design tools (e.g. Penpot MCP).`,
+      );
+    } else if (ctx.accessMode === 'test-write') {
+      lines.push(
+        `RESTRICTED ACCESS MODE (node «${ctx.label}»): TEST_WRITABLE. You may ONLY create or edit test files matching **/*.spec.ts, **/*.test.ts, or e2e/**. Modifying any non-test file is forbidden and will be automatically rejected and rolled back by the worker.`,
       );
     } else {
       lines.push(`ACCESS MODE (node «${ctx.label}»): WRITE (allowed to edit repository source files in the worktree).`);

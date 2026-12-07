@@ -38,8 +38,8 @@ import type { CanvasNodeView } from './workflow-canvas.model';
               <circle cx="74" cy="39" r="3" fill="#1e293b" />
               <circle cx="110" cy="39" r="3" fill="#1e293b" />
               <path d="M 76 56 Q 90 64 104 56" fill="none" stroke="#1e293b" stroke-width="3" stroke-linecap="round" />
-              <rect x="138" y="24" width="34" height="20" rx="6" [attr.fill]="nodeView.schematic.accessMode === 'write' ? '#fde047' : '#bae6fd'" stroke="#1e293b" stroke-width="2.5" />
-              <text x="155" y="38" text-anchor="middle" class="svg-tiny">{{ nodeView.schematic.accessMode === 'write' ? 'WRITE' : 'READ' }}</text>
+              <rect x="138" y="24" width="34" height="20" rx="6" [attr.fill]="nodeView.schematic.accessMode === 'write' ? '#fde047' : nodeView.schematic.accessMode === 'test-write' ? '#fed7aa' : '#bae6fd'" stroke="#1e293b" stroke-width="2.5" />
+              <text x="155" y="38" text-anchor="middle" class="svg-tiny">{{ nodeView.schematic.accessMode === 'write' ? 'WRITE' : nodeView.schematic.accessMode === 'test-write' ? 'TEST' : 'READ' }}</text>
             </svg>
           }
           @case ('check') {

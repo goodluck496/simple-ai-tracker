@@ -9,6 +9,7 @@ import { SelectModule } from 'primeng/select';
 import { TextareaModule } from 'primeng/textarea';
 import {
   AgentRole,
+  TEST_WRITABLE_AGENT_ROLES,
   WRITABLE_AGENT_ROLES,
   type AgentRun,
   type AutomationSettings,
@@ -1103,7 +1104,11 @@ export class WorkflowEditorComponent implements OnInit, OnChanges, OnDestroy {
           label: profile?.name || 'Новый агент',
           profileId: profile?.id ?? 'developer',
           role,
-          accessMode: WRITABLE_AGENT_ROLES.includes(role) ? 'write' : 'read-only',
+          accessMode: WRITABLE_AGENT_ROLES.includes(role)
+            ? 'write'
+            : TEST_WRITABLE_AGENT_ROLES.includes(role)
+              ? 'test-write'
+              : 'read-only',
           position,
         };
       }
@@ -1154,7 +1159,7 @@ export class WorkflowEditorComponent implements OnInit, OnChanges, OnDestroy {
   }
 
   private badgeFor(node: WorkflowNode): string {
-    if (node.kind === WorkflowNodeKind.Agent) return node.accessMode === 'write' ? 'WRITE' : 'READ';
+    if (node.kind === WorkflowNodeKind.Agent) return node.accessMode === 'write' ? 'WRITE' : node.accessMode === 'test-write' ? 'TEST' : 'READ';
     if (node.kind === WorkflowNodeKind.Condition) return 'IF';
     if (node.kind === WorkflowNodeKind.Check) return 'CHK';
     if (node.kind === WorkflowNodeKind.Human) return 'USER';
@@ -1176,7 +1181,11 @@ export class WorkflowEditorComponent implements OnInit, OnChanges, OnDestroy {
           detailLines: [
             `Роль: ${node.role}`,
             `Модель: ${profile?.model || 'не выбрана'}`,
-            node.accessMode === 'write' ? 'Может менять код в worktree' : 'Только чтение и анализ',
+            node.accessMode === 'write'
+              ? 'Может менять код в worktree'
+              : node.accessMode === 'test-write'
+                ? 'Запись только в тестовые файлы (**/*.spec.ts, **/*.test.ts, e2e/**)'
+                : 'Только чтение и анализ',
             ...(node.contextInputs?.length ? [`Опора: ${node.contextInputs.join(', ')}`] : []),
           ],
         };

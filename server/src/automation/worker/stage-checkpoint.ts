@@ -15,6 +15,10 @@ export interface StageResult {
   checkAttempt?: number;
   workflowReceipts?: WorkflowNodeReceipt[];
   pendingWorkflowNode?: string;
+  saboteur?: import('../../../../shared/automation/contracts.js').SaboteurRunState;
+  saboteurRepairUsed?: number;
+  saboteurRepairDiagnostic?: string;
+  saboteurCommittedSha?: string;
 }
 
 /** Durable completed-agent output; infrastructure retries must not call the model again. */

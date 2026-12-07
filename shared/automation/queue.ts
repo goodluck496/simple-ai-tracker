@@ -25,6 +25,7 @@ export interface QueueItem {
   workflowVersion?: string;
   workflowState?: import('./workflow-graph.js').WorkflowRunState;
   manualAcceptance?: import('./contracts.js').AgentRun['manualAcceptance'];
+  saboteur?: import('./contracts.js').AgentRun['saboteur'];
   proposedFix?: import('./contracts.js').ProposedFix | null;
   trustedExecution?: boolean;
   cleanup?: import('./cleanup.js').CleanupState;

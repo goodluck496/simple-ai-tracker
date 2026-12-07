@@ -275,3 +275,48 @@ test('SAT-105: graph comparison reports semantic changes and ignores editor posi
   assert.deepEqual(compareWorkflowGraphs(graph, changed).map(change => [change.key, change.change, change.fields]),
     [['node:' + changed.nodes[0].id, 'changed', ['label']], ['edge:' + removed.id, 'removed', undefined]]);
 });
+
+test('SAT-118: Saboteur preset builds, validates, persists and rejects full write access elevation', () => {
+  const settings = fixtureSettings({
+    saboteurTypecheck: { command: 'node', args: ['scripts/tc.mjs', '{files}'] },
+    saboteurTestRun: { command: 'node', args: ['scripts/test.mjs', '{files}'] },
+  });
+  const preset = WORKFLOW_PRESETS.find(item => item.id === 'saboteur-adversarial')!;
+  assert.ok(preset, 'Saboteur preset must exist');
+  assert.equal(preset.name, 'Разработка со взломом тестами (Developer → Saboteur → Check)');
+
+  const graph = preset.build(settings);
+  assert.deepEqual(WorkflowGraphValidator.validate(graph, settings), []);
+  const saboteurNode = graph.nodes.find(n => n.kind === WorkflowNodeKind.Agent && n.role === AgentRole.Saboteur);
+  assert.ok(saboteurNode && saboteurNode.kind === WorkflowNodeKind.Agent);
+  assert.equal(saboteurNode.accessMode, 'test-write');
+
+  // Round-trip through AutomationSettingsValidator (save & reopen)
+  const validator = new AutomationSettingsValidator();
+  const validated = validator.validate({ ...settings, workflowGraph: graph });
+  assert.equal(validated.workflowGraph?.id, 'preset-saboteur-adversarial');
+  assert.deepEqual(validated.saboteurTypecheck, settings.saboteurTypecheck);
+  assert.deepEqual(validated.saboteurTestRun, settings.saboteurTestRun);
+
+  // Reject full write elevation for Saboteur
+  const elevated = structuredClone(graph);
+  const elevatedNode = elevated.nodes.find(n => n.kind === WorkflowNodeKind.Agent && n.role === AgentRole.Saboteur)!;
+  if (elevatedNode.kind === WorkflowNodeKind.Agent) elevatedNode.accessMode = 'write';
+  const issues = WorkflowGraphValidator.validate(elevated, settings);
+  assert.ok(issues.some(i => i.code === 'READONLY_ROLE_WRITE_ACCESS'));
+
+  // Reject saboteurTypecheck/saboteurTestRun without {files}
+  assert.throws(() => validator.validate({ ...settings, saboteurTypecheck: { command: 'npm', args: ['run', 'typecheck'] } }), /\{files\}/);
+  assert.throws(() => validator.validate({ ...settings, saboteurTestRun: { command: 'npm', args: ['test'] } }), /\{files\}/);
+
+  // Preflight requires both commands when graph contains Saboteur
+  const missingBoth = PipelinePolicy.saboteurConfigurationProblems(fixtureSettings({ workflowGraph: graph }));
+  assert.equal(missingBoth.length, 2);
+  assert.ok(missingBoth.some(m => m.includes('saboteurTypecheck')));
+  assert.ok(missingBoth.some(m => m.includes('saboteurTestRun')));
+
+  // Old settings without Saboteur continue to validate cleanly
+  const legacyValidated = validator.validate(fixtureSettings());
+  assert.equal(legacyValidated.saboteurTypecheck, undefined);
+  assert.equal(legacyValidated.saboteurTestRun, undefined);
+});

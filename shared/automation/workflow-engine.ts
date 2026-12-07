@@ -48,6 +48,8 @@ export interface WorkflowStepInput {
   summary?: string;
   checkEvidence?: WorkflowCheckEvidence;
   conditionContext?: WorkflowConditionContext;
+  /** When true (e.g. trustedExecution), finite edge maxTraversals limits are bypassed. */
+  ignoreEdgeLimits?: boolean;
 }
 
 export interface WorkflowStepResult {
@@ -437,7 +439,7 @@ export class WorkflowEngine {
 
     // Check maxTraversals on chosen edge
     const used = edgeTraversals[chosen.id] ?? 0;
-    if (chosen.maxTraversals !== undefined && used >= chosen.maxTraversals) {
+    if (!input.ignoreEdgeLimits && chosen.maxTraversals !== undefined && used >= chosen.maxTraversals) {
       if (chosen.onExhausted === WorkflowExhaustedAction.FallbackNode && chosen.fallbackNodeId && nodeMap.has(chosen.fallbackNodeId)) {
         closeLastTrace(WorkflowNodeStatus.Retrying);
         const target = nodeMap.get(chosen.fallbackNodeId)!;

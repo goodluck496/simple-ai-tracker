@@ -1,4 +1,4 @@
-import { AgentRole, AUTOMATION_LIMITS, EVIDENCE_AGENT_ROLES, WRITABLE_AGENT_ROLES, type AutomationSettings, type PipelineRoute } from './contracts.js';
+import { AgentRole, AUTOMATION_LIMITS, EVIDENCE_AGENT_ROLES, TEST_WRITABLE_AGENT_ROLES, WRITABLE_AGENT_ROLES, type AutomationSettings, type PipelineRoute } from './contracts.js';
 import { WorkflowNodeKind } from './workflow-graph.js';
 import type { FeatureExecution } from './decomposition.js';
 
@@ -13,6 +13,7 @@ export class PipelinePolicy {
     if (this.writes(settings) && !settings.checks.length) problems.push('Для изменения кода нужны команды проверок. Настройте их в проекте; для запуска только аналитика они не требуются.');
     const routeProblem = this.routeProblem(settings);
     if (routeProblem) problems.push(routeProblem);
+    problems.push(...this.saboteurConfigurationProblems(settings));
     return problems;
   }
   public static routerProblem(settings: AutomationSettings): string | undefined {
@@ -73,7 +74,7 @@ export class PipelinePolicy {
   }
   public static isGate(settings: AutomationSettings, stage: number): boolean {
     const role = this.roles(settings)[stage];
-    return EVIDENCE_AGENT_ROLES.includes(role) || (settings.checks.length > 0 && this.checkAt(settings, stage));
+    return EVIDENCE_AGENT_ROLES.includes(role) || TEST_WRITABLE_AGENT_ROLES.includes(role) || (settings.checks.length > 0 && this.checkAt(settings, stage));
   }
   public static canPassTo(settings: AutomationSettings, from: number, to: number): boolean {
     if (to <= from || to > settings.pipeline.length) return false;
@@ -135,6 +136,23 @@ export class PipelinePolicy {
     })).filter(route => route.passTo !== undefined || route.retry);
   }
   public static roles(settings: AutomationSettings): AgentRole[] { return settings.pipeline.flatMap(id => { const agent = settings.agents.find(agent => agent.id === id); return agent ? [agent.role] : []; }); }
+  public static hasSaboteur(settings: AutomationSettings): boolean {
+    if (settings.workflowGraph) {
+      return settings.workflowGraph.nodes.some(node => node.kind === WorkflowNodeKind.Agent && node.role === AgentRole.Saboteur);
+    }
+    return this.roles(settings).includes(AgentRole.Saboteur);
+  }
+  public static saboteurConfigurationProblems(settings: AutomationSettings): string[] {
+    if (!this.hasSaboteur(settings)) return [];
+    const problems: string[] = [];
+    if (!settings.saboteurTypecheck?.command?.trim()) {
+      problems.push('Для графа с Диверсантом укажите команду проверки типов тестов (saboteurTypecheck) с аргументом {files}.');
+    }
+    if (!settings.saboteurTestRun?.command?.trim()) {
+      problems.push('Для графа с Диверсантом укажите команду запуска выбранных тестов (saboteurTestRun) с аргументом {files}.');
+    }
+    return problems;
+  }
   public static writes(settings: AutomationSettings): boolean {
     if (settings.workflowGraph) {
       return settings.workflowGraph.nodes.some(node => node.kind === WorkflowNodeKind.Agent && node.accessMode === 'write');

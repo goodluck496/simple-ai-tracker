@@ -438,12 +438,13 @@ export class TrackerToolRegistry {
           const result = args['result'] as {
             screenshots?: unknown; checkFailed?: unknown; checkIds?: string[]; criterionImages?: unknown;
             workflowReceipts?: import('../../../shared/automation/workflow-execution.js').WorkflowNodeReceipt[];
+            saboteur?: import('../../../shared/automation/contracts.js').SaboteurRunState;
           } | undefined;
           const completion = [id(), token(), args['outcome'] as AgentOutcome, requireString(args, 'branch'), requireString(args, 'commitSha'),
             result?.screenshots, result?.checkFailed === true, result?.checkIds, result?.criterionImages] as const;
           return json(Array.isArray(result?.workflowReceipts)
-            ? service.completeWorkerStage([...completion], result.workflowReceipts)
-            : service.completeStage(...completion));
+            ? service.completeWorkerStage([...completion], result.workflowReceipts, result?.saboteur)
+            : service.completeStage(...completion, undefined, result?.saboteur));
         }
         case AutomationTool.Fail: service.fail(id(), token(), requireString(args, 'text'), asString(args, 'error'), args['result']); return json({ ok: true });
         case AutomationTool.Cancel: service.cancel(id()); return json({ ok: true });

@@ -1,6 +1,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { AgentRole, RunnerId, ProviderKind, WRITABLE_AGENT_ROLES, AGENT_VERDICTS, AUTOMATION_LIMITS, type AgentJob, type AgentRunner, type RunnerResult } from '../../../../shared/automation/contracts.js';
+import { AgentRole, RunnerId, ProviderKind, TEST_WRITABLE_AGENT_ROLES, WRITABLE_AGENT_ROLES, AGENT_VERDICTS, AUTOMATION_LIMITS, type AgentJob, type AgentRunner, type RunnerResult } from '../../../../shared/automation/contracts.js';
+import { assertTestWritableTarget } from '../worker/test-writable-path.js';
 import { ProcessExecutor, ProcessExecutionError } from './process-executor.js';
 import { UsageParser } from './usage-parser.js';
 import { TokenMeter, type TokenUsage } from '../../../../shared/automation/token-usage.js';
@@ -32,7 +33,10 @@ export class ModelApiRunner implements AgentRunner {
     const url = `${base}${job.connection.kind === ProviderKind.Ollama && !base.endsWith('/v1') ? '/v1' : ''}/chat/completions`;
     const secret = job.connection.credentialEnv ? process.env[job.connection.credentialEnv] : undefined;
     if (job.connection.credentialEnv && !secret) throw new Error(`Missing worker environment variable: ${job.connection.credentialEnv}`);
-    const writable = WRITABLE_AGENT_ROLES.includes(job.profile.role);
+    const fullWritable = WRITABLE_AGENT_ROLES.includes(job.profile.role);
+    const testWritable = TEST_WRITABLE_AGENT_ROLES.includes(job.profile.role);
+    const writable = fullWritable || testWritable;
+    const isSaboteur = job.profile.role === AgentRole.Saboteur;
     const contents: unknown[] = [{ type: 'text', text: job.prompt }];
     const visual = job.profile.role === AgentRole.VisualValidator;
     if (visual && job.connection.supportsImages) {
@@ -54,8 +58,10 @@ export class ModelApiRunner implements AgentRunner {
       for (const url of job.reviewImageData ?? []) contents.push({ type: 'image_url', image_url: { url } });
     }
     const messages: Message[] = [{ role: 'system', content: 'Follow the task instructions and return the requested JSON outcome. Use only the supplied tools. Use save_progress(note) to save findings and implementationPlan, not .sat filesystem writes. inspect_changes() lists changed files, inspect_changes(path) reads a focused current Git diff.' }, { role: 'user', content: contents.length > 1 ? contents : job.prompt }];
-    const names: string[] = [...READ_MODEL_TOOLS.filter(name => name !== ModelTool.RunCheck || (!visual && job.settings.checks.length > 0)),
-      ...(job.projectMcp?.length ? [ModelTool.Project] : []), ...(job.librarySkills?.length ? ['read_skill'] : []),
+    const names: string[] = [...READ_MODEL_TOOLS.filter(name =>
+      (name !== ModelTool.RunCheck || (!visual && !isSaboteur && job.settings.checks.length > 0))
+      && (name !== ModelTool.Changes || !isSaboteur)),
+      ...(!isSaboteur && job.projectMcp?.length ? [ModelTool.Project] : []), ...(job.librarySkills?.length ? ['read_skill'] : []),
       ...(writable ? [ModelTool.WriteFile, ModelTool.EditFile] : []), ModelTool.Finish];
     messages.push({ role: 'system', content: 'When the assigned work is finished or blocked, call finish_task with the actual verdict and evidence as structured arguments. It ends this stage immediately; no prose final answer or extra confirmation is needed. Never report pass when required work or checks are incomplete. The worker independently validates changes and configured checks.' });
     if (visual && contents.length === 1) messages.push({ role: 'system', content: 'No usable screenshot is attached. Review the current implementation through the read tools. Report code-backed findings and distinguish them from unverified rendered appearance.' });
@@ -338,6 +344,12 @@ export class ModelApiRunner implements AgentRunner {
         content: lines.slice(start - 1, end).join('\n') };
     }
     if (name === ModelTool.EditFile) {
+      if (!WRITABLE_AGENT_ROLES.includes(job.profile.role) && !TEST_WRITABLE_AGENT_ROLES.includes(job.profile.role)) {
+        throw new Error(`Role ${job.profile.role} is not permitted to edit files.`);
+      }
+      if (TEST_WRITABLE_AGENT_ROLES.includes(job.profile.role)) {
+        await assertTestWritableTarget(job.cwd, relative, { allowMissing: false });
+      }
       if (typeof args.oldText !== 'string' || !args.oldText || typeof args.newText !== 'string') throw new Error('edit_file requires nonempty oldText and newText.');
       const before = await fs.readFile(file, 'utf8');
       // read_file returns LF ranges even when the Windows file uses CRLF.
@@ -362,6 +374,12 @@ export class ModelApiRunner implements AgentRunner {
       return { saved: relative, edited: true };
     }
     if (name === ModelTool.WriteFile) {
+      if (!WRITABLE_AGENT_ROLES.includes(job.profile.role) && !TEST_WRITABLE_AGENT_ROLES.includes(job.profile.role)) {
+        throw new Error(`Role ${job.profile.role} is not permitted to write files.`);
+      }
+      if (TEST_WRITABLE_AGENT_ROLES.includes(job.profile.role)) {
+        await assertTestWritableTarget(job.cwd, relative, { allowMissing: true });
+      }
       if (typeof args.content !== 'string' || Buffer.byteLength(args.content) > MAX_FILE_BYTES) throw new Error('Invalid file content.');
       try { await fs.access(file); throw new Error('Use edit_file for an existing file; write_file only creates new files.'); }
       catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; }

@@ -145,11 +145,13 @@ export const WorkflowContextInput = {
 export type WorkflowContextInput = typeof WorkflowContextInput[keyof typeof WorkflowContextInput];
 export const WORKFLOW_CONTEXT_INPUTS = Object.values(WorkflowContextInput);
 
+export type WorkflowAccessMode = 'read-only' | 'test-write' | 'write';
+
 export interface AgentWorkflowNode extends WorkflowNodeBase {
   kind: typeof WorkflowNodeKind.Agent;
   profileId: string;
   role: AgentRole;
-  accessMode: 'read-only' | 'write';
+  accessMode: WorkflowAccessMode;
   skillIds?: string[];
   mcpServers?: string[];
   /** Task card fields/artifacts this agent should focus on (e.g. screenshots, design_mockup, plan, attachments). */

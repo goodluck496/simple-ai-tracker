@@ -1204,6 +1204,39 @@
                   </div>
                 }
 
+                <p-panel header="Команды Диверсанта (Saboteur)" [toggleable]="true" [collapsed]="!settings.saboteurTypecheck && !settings.saboteurTestRun && !saboteurPreflightProblems.length">
+                  <p class="card-hint">
+                    Опциональные команды для роли «Диверсант». Обязательны для пресета «Разработка со взломом тестами (Developer → Saboteur → Check)».
+                    В массиве аргументов обязательно укажите отдельный элемент <code>&#123;files&#125;</code> — воркер развернёт его в относительные пути новых/изменённых тестов отдельными элементами argv (пробелы в путях сохраняются).
+                  </p>
+                  @if (saboteurPreflightProblems.length) {
+                    <p-message severity="warn" [text]="saboteurPreflightProblems.join(' ')" />
+                  }
+                  <div class="custom-cmd-section">
+                    <h6><span class="phase-label">[Saboteur Typecheck]</span> Проверка типов новых тестов (saboteurTypecheck)</h6>
+                    <div class="custom-cmd-row">
+                      <input pInputText [ngModel]="saboteurCommand('saboteurTypecheck')" (ngModelChange)="setSaboteurCommand('saboteurTypecheck', $event)"
+                        placeholder="node" [pTooltip]="'Команда проверки типов для выбранных тестовых файлов'" />
+                      <input pInputText class="grow-field" [ngModel]="saboteurArgsJson('saboteurTypecheck')" (ngModelChange)="setSaboteurArgs('saboteurTypecheck', $event)"
+                        placeholder='["scripts/saboteur-typecheck.mjs", "{files}"]' [pTooltip]="'JSON-массив аргументов с отдельным элементом {files}'" />
+                      @if (settings.saboteurTypecheck) {
+                        <button pButton severity="secondary" size="small" type="button" icon="pi pi-times" (click)="clearSaboteurCommand('saboteurTypecheck')"></button>
+                      }
+                    </div>
+
+                    <h6><span class="phase-label">[Saboteur Test Run]</span> Запуск выбранных тестов (saboteurTestRun)</h6>
+                    <div class="custom-cmd-row">
+                      <input pInputText [ngModel]="saboteurCommand('saboteurTestRun')" (ngModelChange)="setSaboteurCommand('saboteurTestRun', $event)"
+                        placeholder="node" [pTooltip]="'Команда запуска новых/изменённых тестовых файлов'" />
+                      <input pInputText class="grow-field" [ngModel]="saboteurArgsJson('saboteurTestRun')" (ngModelChange)="setSaboteurArgs('saboteurTestRun', $event)"
+                        placeholder='["--test", "{files}"]' [pTooltip]="'JSON-массив аргументов с отдельным элементом {files}'" />
+                      @if (settings.saboteurTestRun) {
+                        <button pButton severity="secondary" size="small" type="button" icon="pi pi-times" (click)="clearSaboteurCommand('saboteurTestRun')"></button>
+                      }
+                    </div>
+                  </div>
+                </p-panel>
+
                 <p-panel header="Дополнительные скриншоты для визуальной проверки" [toggleable]="true" [collapsed]="true">
                   <label class="field-label-block">
                     <span>Пути относительно корня проекта, по одному на строку</span>

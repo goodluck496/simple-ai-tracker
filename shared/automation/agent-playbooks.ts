@@ -115,6 +115,34 @@ export class AgentPlaybooks {
           { id: 'step-write-plan', kind: WorkflowNodeKind.Agent, label: 'Сборка плана и критериев', profileId, role, accessMode: 'read-only' },
         ]);
 
+      case AgentRole.Saboteur:
+        return makeChain('playbook-saboteur', 'Микро-граф: Диверсант', [
+          {
+            id: 'step-blind-intake',
+            kind: WorkflowNodeKind.Agent,
+            label: 'Слепой анализ ТЗ и AC-*',
+            description: 'Изучить только описание карточки, ответы пользователя, критерии AC-* и код в worktree без отчётов разработчика',
+            profileId,
+            role,
+            accessMode: 'read-only',
+          },
+          {
+            id: 'step-write-attacks',
+            kind: WorkflowNodeKind.Agent,
+            label: 'Написание атакующих тестов',
+            description: 'Создать компилируемые тесты на граничные случаи строго в **/*.spec.ts, **/*.test.ts или e2e/**',
+            profileId,
+            role,
+            accessMode: 'test-write',
+          },
+          {
+            id: 'step-worker-protocol',
+            kind: WorkflowNodeKind.Check,
+            label: 'Трёхходовой протокол воркера',
+            description: 'Проверка типов, исполнение новых тестов и классификация исхода (red/green/questions)',
+          },
+        ]);
+
       case AgentRole.Tester:
         return makeChain('playbook-tester', 'Микро-граф: Тестировщик', [
           { id: 'step-review-ac', kind: WorkflowNodeKind.Agent, label: 'Сверка с критериями приёмки', profileId, role, accessMode: 'read-only' },

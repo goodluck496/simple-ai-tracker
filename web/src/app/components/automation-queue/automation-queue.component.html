@@ -633,7 +633,7 @@
             <!-- TAB 3: ДОКАЗАТЕЛЬСТВА РЕЗУЛЬТАТОВ -->
             <p-tabpanel value="evidence">
               @if (detail()?.run?.id === item.id && detail(); as result) {
-                @if (result.checks?.length || result.run.acceptance || result.userAcceptance) {
+                @if (result.checks?.length || result.run.acceptance || result.userAcceptance || result.run.saboteur?.attacks?.length) {
                   <div class="inspector-card evidence-inspector-card">
                     <h4>Критерии и результаты приёмки</h4>
                     @for (criterion of result.run.acceptance?.results; track criterion.id) {
@@ -662,6 +662,32 @@
                           Пользовательская приёмка №{{ accepted.id }} · {{ timestamp(accepted.at) }}
                         </button>
                       </div>
+                    }
+
+                    @if (result.run.saboteur?.attacks?.length) {
+                      <h4 class="checks-subheading">Проверенные атаки Диверсанта ({{ result.run.saboteur!.attacks.length }})</h4>
+                      @for (attack of result.run.saboteur!.attacks; track $index) {
+                        <div class="run-proof-row">
+                          <div class="proof-row-top">
+                            <strong>{{ attack.file }} :: {{ attack.testName }}</strong>
+                            <span class="proof-badge-manual">
+                              {{ attack.outcome === 'fixed' ? 'Исправлено' : attack.outcome === 'passed' ? 'Выдержано' : attack.outcome === 'failed' ? 'Красный тест' : attack.outcome === 'question' ? 'Серая зона' : 'Blocked' }}
+                            </span>
+                          </div>
+                          <p class="proof-evidence-text">
+                            @if (attack.criterionId) { <strong>{{ attack.criterionId }}</strong> · }
+                            {{ attack.expectation }}
+                            @if (attack.redSha && attack.greenSha) {
+                              <span> · red {{ attack.redSha.slice(0, 8) }} → green {{ attack.greenSha.slice(0, 8) }}</span>
+                            } @else if (attack.redSha) {
+                              <span> · red {{ attack.redSha.slice(0, 8) }}</span>
+                            } @else if (attack.greenSha) {
+                              <span> · sha {{ attack.greenSha.slice(0, 8) }}</span>
+                            }
+                            @if (attack.details) { <span> · {{ attack.details }}</span> }
+                          </p>
+                        </div>
+                      }
                     }
 
                     @if (result.checks; as checks) {

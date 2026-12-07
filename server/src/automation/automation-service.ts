@@ -697,7 +697,7 @@ export class AutomationService {
       : pendingQuestions ? `Ответьте на вопросы в карточке ${scope?.taskId ?? task.id}.` : otherActive ? 'У задачи есть другой активный запуск.'
       : task.status === TaskStatus.Done || (task.status === TaskStatus.Review && !(run.stage >= run.settings.pipeline.length && run.settings.mergePolicy === MergePolicy.Local)) ? 'Задача уже на проверке или завершена.' : '';
     const resumable = RESUMABLE_RUN_STATUSES.includes(run.status) && (run.stage < run.settings.pipeline.length || run.settings.mergePolicy === MergePolicy.Local);
-    return { id: run.id, workflowVersion: run.workflowVersion, workflowState: run.workflowState, manualAcceptance: run.manualAcceptance, proposedFix: run.proposedFix, trustedExecution: run.trustedExecution === true, taskId: run.taskId, title: task.title, cleanup: run.cleanup, taskStatus: task.status, status: run.status, stage: run.stage, revision: run.revision,
+    return { id: run.id, workflowVersion: run.workflowVersion, workflowState: run.workflowState, manualAcceptance: run.manualAcceptance, proposedFix: run.proposedFix, saboteur: run.saboteur, trustedExecution: run.trustedExecution === true, taskId: run.taskId, title: task.title, cleanup: run.cleanup, taskStatus: task.status, status: run.status, stage: run.stage, revision: run.revision,
       pipeline: run.settings.pipeline.map((id) => { const agent = run.settings.agents.find((a) => a.id === id)!; return { role: agent.role, runner: agent.runner, model: agent.model }; }),
       phase: run.phase, phaseStartedAt: run.phaseStartedAt, heartbeatAt: run.heartbeatAt ?? (run.leaseUntil ? new Date(Date.parse(run.leaseUntil) - LEASE_MS).toISOString() : undefined),
       progressAt: run.progressAt, lastMessage: run.lastMessage ?? '', createdAt: run.createdAt, startedAt: run.startedAt,
@@ -1009,10 +1009,11 @@ export class AutomationService {
     args: [id: string, token: string, outcome: AgentOutcome, branch: string, sha: string,
       screenshots?: unknown, checkFailed?: boolean, checkIds?: string[], criterionImages?: unknown],
     receipts: WorkflowNodeReceipt[],
+    saboteur?: import('../../../shared/automation/contracts.js').SaboteurRunState,
   ): AgentRun | { workflowNode: WorkflowNodeRequest } {
     try {
       const [id, token, outcome, branch, sha, screenshots, checkFailed, checkIds, criterionImages] = args;
-      return this.completeStage(id, token, outcome, branch, sha, screenshots, checkFailed, checkIds, criterionImages, receipts);
+      return this.completeStage(id, token, outcome, branch, sha, screenshots, checkFailed, checkIds, criterionImages, receipts, saboteur);
     } catch (error) {
       if (error instanceof WorkflowNodePending) return { workflowNode: error.request };
       throw error;
@@ -1020,7 +1021,8 @@ export class AutomationService {
   }
 
   public completeStage(id: string, token: string, outcome: AgentOutcome, branch: string, commitSha: string,
-    screenshots?: unknown, checkFailed = false, checkIds?: string[], criterionImages?: unknown, receipts?: WorkflowNodeReceipt[]): AgentRun {
+    screenshots?: unknown, checkFailed = false, checkIds?: string[], criterionImages?: unknown, receipts?: WorkflowNodeReceipt[],
+    saboteur?: import('../../../shared/automation/contracts.js').SaboteurRunState): AgentRun {
     return this.runs.db.transaction(() => {
       const run = this.owned(id, token);
       if (run.status !== RunStatus.Running) throw new TrackerError('CONFLICT', 'Pipeline is already complete.');
@@ -1050,6 +1052,7 @@ export class AutomationService {
       if (run.routing && profile.role !== AgentRole.Router && run.routing.sourceDescription !== (this.tasks.getTaskCard(taskId).description ?? '')) throw new TrackerError('VALIDATION_FAILED', 'Requirements changed after routing; resume the run to refresh routing in the saved worktree.');
       const now = this.clock.now();
       let updated: AgentRun = { ...run, branch, commitSha, updatedAt: now, summary: outcome.summary,
+        ...(saboteur ? { saboteur } : {}),
         budgetElapsedMs: RunBudget.elapsed(run, Date.parse(now)), budgetUpdatedAt: now };
       updated.budgetApproval = undefined;
       if (checkIds !== undefined) {
@@ -1281,6 +1284,7 @@ export class AutomationService {
         verdict: outcome.verdict,
         summary: outcome.summary,
         conditionContext: wfConditionCtx,
+        ignoreEdgeLimits: run.trustedExecution === true,
       });
 
       // Graph-driven routing when an explicit custom WorkflowGraph is configured

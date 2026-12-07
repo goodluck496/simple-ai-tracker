@@ -40,3 +40,55 @@ test('task trust defaults off, requires user, snapshots per run and bypasses all
     assert.equal(service.detail(run.id).run.status, 'cancelled', 'Manual stop still works');
   } finally { app.close(); }
 });
+
+test('SAT-118: Developer <-> Saboteur graph cycle enforces maxTraversals normally and bypasses it in trustedExecution', async () => {
+  const { WORKFLOW_PRESETS } = await import('../../../shared/automation/workflow-migration.js');
+  const { AgentRole, AgentVerdict } = await import('../../../shared/automation/contracts.js');
+  const app = createContainer({ config: { dbPath: ':memory:' }, logger: new SilentLogger() });
+  try {
+    const tasks = app.taskService, service = app.automationService;
+    const baseSettings = {
+      ...structuredClone(DEFAULT_AUTOMATION_SETTINGS),
+      repositoryPath: '/fixture',
+      maxRevisions: 1,
+      connections: [{ id: 'n', label: 'Native', kind: 'native' as const, supportsImages: false }],
+      agents: [
+        { id: 'developer', role: AgentRole.Developer, runner: 'codex' as const, connectionId: 'n', model: 'fixture', instructions: '' },
+        { id: 'saboteur', role: AgentRole.Saboteur, runner: 'codex' as const, connectionId: 'n', model: 'fixture', instructions: '' },
+      ],
+      pipeline: ['developer', 'saboteur'],
+      checks: [{ command: 'node', args: ['--version'] }],
+      saboteurTypecheck: { command: 'node', args: ['tc.mjs', '{files}'] },
+      saboteurTestRun: { command: 'node', args: ['run.mjs', '{files}'] },
+    };
+    const graph = WORKFLOW_PRESETS.find(p => p.id === 'saboteur-adversarial')!.build(baseSettings);
+    service.configure({ ...baseSettings, workflowGraph: graph });
+
+    // 1. Normal run: 1st changes_requested returns to Developer, 2nd hits maxTraversals=1 and fails
+    const normalTask = tasks.createTask({ title: 'Normal Saboteur cycle' });
+    const normalQueued = service.enqueue(normalTask.id);
+    const normalClaimed = service.claim('fixture')!;
+    service.completeWorkerStage([normalQueued.id, normalClaimed.leaseToken!, { verdict: AgentVerdict.Pass, summary: 'Dev 1' }, `sat/${normalQueued.id}`, 'a'.repeat(40)], []);
+    const r1 = service.completeWorkerStage([normalQueued.id, normalClaimed.leaseToken!, { verdict: AgentVerdict.ChangesRequested, summary: 'Red 1' }, `sat/${normalQueued.id}`, 'b'.repeat(40)], []);
+    assert.ok(!('workflowNode' in r1));
+    assert.equal(r1.status, 'running');
+    assert.equal(r1.workflowState?.activeNodeId, 'node-dev');
+    service.completeWorkerStage([normalQueued.id, normalClaimed.leaseToken!, { verdict: AgentVerdict.Pass, summary: 'Dev 2' }, `sat/${normalQueued.id}`, 'c'.repeat(40)], []);
+    const r2 = service.completeWorkerStage([normalQueued.id, normalClaimed.leaseToken!, { verdict: AgentVerdict.ChangesRequested, summary: 'Red 2' }, `sat/${normalQueued.id}`, 'd'.repeat(40)], []);
+    assert.ok(!('workflowNode' in r2));
+    assert.equal(r2.status, 'failed', 'Normal run must stop when Developer <-> Saboteur cycle limit is exhausted');
+
+    // 2. Trusted run: bypasses maxTraversals=1 and returns to Developer on 2nd changes_requested
+    const trustedTask = tasks.createTask({ title: 'Trusted Saboteur cycle' });
+    tasks.updateTask({ id: trustedTask.id, trustedExecution: true, actor: 'user' });
+    const trustedQueued = service.enqueue(trustedTask.id);
+    const trustedClaimed = service.claim('fixture')!;
+    service.completeWorkerStage([trustedQueued.id, trustedClaimed.leaseToken!, { verdict: AgentVerdict.Pass, summary: 'Dev 1' }, `sat/${trustedQueued.id}`, 'a'.repeat(40)], []);
+    service.completeWorkerStage([trustedQueued.id, trustedClaimed.leaseToken!, { verdict: AgentVerdict.ChangesRequested, summary: 'Red 1' }, `sat/${trustedQueued.id}`, 'b'.repeat(40)], []);
+    service.completeWorkerStage([trustedQueued.id, trustedClaimed.leaseToken!, { verdict: AgentVerdict.Pass, summary: 'Dev 2' }, `sat/${trustedQueued.id}`, 'c'.repeat(40)], []);
+    const tr2 = service.completeWorkerStage([trustedQueued.id, trustedClaimed.leaseToken!, { verdict: AgentVerdict.ChangesRequested, summary: 'Red 2' }, `sat/${trustedQueued.id}`, 'd'.repeat(40)], []);
+    assert.ok(!('workflowNode' in tr2));
+    assert.equal(tr2.status, 'running', 'Trusted execution must allow Developer <-> Saboteur return beyond maxTraversals');
+    assert.equal(tr2.workflowState?.activeNodeId, 'node-dev');
+  } finally { app.close(); }
+});

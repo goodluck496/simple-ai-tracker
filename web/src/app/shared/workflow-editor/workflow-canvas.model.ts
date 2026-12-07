@@ -32,7 +32,7 @@ export interface CanvasNodeView {
   schematic: {
     detailLines: string[];
     conditionExpr?: string;
-    accessMode?: 'read-only' | 'write';
+    accessMode?: 'read-only' | 'test-write' | 'write';
     commands?: string[];
   };
 }

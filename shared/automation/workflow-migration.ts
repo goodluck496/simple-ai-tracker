@@ -1,6 +1,7 @@
 import {
   AgentRole,
   MergePolicy,
+  TEST_WRITABLE_AGENT_ROLES,
   WRITABLE_AGENT_ROLES,
   type AgentProfile,
   type AutomationSettings,
@@ -16,6 +17,7 @@ import {
   WorkflowExhaustedAction,
   WorkflowHumanKind,
   WorkflowNodeKind,
+  type AgentWorkflowNode,
   type WorkflowEdge,
   type WorkflowGraph,
   type WorkflowNode,
@@ -65,7 +67,11 @@ export class WorkflowMigration {
       const profile = settings.agents.find(a => a.id === profileId);
       const role = profile?.role ?? AgentRole.Developer;
       const label = profile ? agentProfileName(profile, settings.agents) : profileId;
-      const accessMode = WRITABLE_AGENT_ROLES.includes(role) ? 'write' : 'read-only';
+      const accessMode = WRITABLE_AGENT_ROLES.includes(role)
+        ? 'write'
+        : TEST_WRITABLE_AGENT_ROLES.includes(role)
+          ? 'test-write'
+          : 'read-only';
 
       nodes.push({
         id: stageIds[index],
@@ -261,7 +267,7 @@ function agentNode(
   fallbackLabel: string,
   x: number,
   y: number,
-): WorkflowNode {
+): AgentWorkflowNode {
   const role = profile?.role ?? fallbackRole;
   return {
     id,
@@ -269,7 +275,11 @@ function agentNode(
     label: profile?.name?.trim() || fallbackLabel,
     profileId: profile?.id ?? fallbackRole,
     role,
-    accessMode: WRITABLE_AGENT_ROLES.includes(role) ? 'write' : 'read-only',
+    accessMode: WRITABLE_AGENT_ROLES.includes(role)
+      ? 'write'
+      : TEST_WRITABLE_AGENT_ROLES.includes(role)
+        ? 'test-write'
+        : 'read-only',
     position: { x, y },
   };
 }
@@ -1030,6 +1040,107 @@ export const WORKFLOW_PRESETS: readonly WorkflowPresetDescriptor[] = [
         id: 'preset-migration-api-plan',
         name: 'План миграции или изменения API',
         entryNodeId: 'node-migration-analyst',
+        nodes,
+        edges,
+        policies: { requireCheckAfterWrite: true, requireCycleLimits: true },
+      };
+    },
+  },
+  {
+    id: 'saboteur-adversarial',
+    name: 'Разработка со взломом тестами (Developer → Saboteur → Check)',
+    description: 'Разработчик реализует задачу → Диверсант вслепую атакует граничные случаи автотестами (TEST_WRITABLE) с ограниченным возвратом к Разработчику → Проверки проекта → Ручная приёмка.',
+    build(settings) {
+      const developer = settings.agents.find(agent => agent.role === AgentRole.Developer);
+      const saboteur = settings.agents.find(agent => agent.role === AgentRole.Saboteur);
+      const missingRoles: string[] = [];
+      if (!developer) missingRoles.push('Разработчик (developer)');
+      if (!saboteur) missingRoles.push('Диверсант (saboteur)');
+      if (missingRoles.length > 0) {
+        throw new Error(
+          `Для пресета «Разработка со взломом тестами (Developer → Saboteur → Check)» не хватает обязательных ролей в команде: ${missingRoles.join(', ')}. Добавьте недостающие профили агентов в настройках команды.`,
+        );
+      }
+
+      const devProfile = developer!;
+      const saboteurProfile = saboteur!;
+      const nodes: WorkflowNode[] = [
+        {
+          ...agentNode('node-dev', devProfile, AgentRole.Developer, 'Разработчик', 80, BASE_Y),
+          description: 'Реализуй задачу по требованиям и критериям AC-*. При возврате от Диверсанта исправь реализацию под красный тест, не удаляя и не ослабляя его.',
+        },
+        {
+          ...agentNode('node-saboteur', saboteurProfile, AgentRole.Saboteur, 'Диверсант', 80 + STEP_X, BASE_Y),
+          accessMode: 'test-write',
+          description: 'Вслепую (без отчётов разработчика) найди пропущенные граничные сценарии по ТЗ, ответам пользователя и AC-* и попытайся уронить реализацию компилируемыми тестами (**/*.spec.ts, **/*.test.ts, e2e/**).',
+          contextInputs: [
+            WorkflowContextInput.Description,
+            WorkflowContextInput.Questions,
+          ],
+        },
+        {
+          id: 'node-check',
+          kind: WorkflowNodeKind.Check,
+          label: 'Проверки проекта',
+          requireCleanTree: true,
+          position: { x: 80 + STEP_X * 2, y: BASE_Y },
+        },
+        {
+          id: 'node-review',
+          kind: WorkflowNodeKind.Human,
+          label: 'Ручная приёмка',
+          humanKind: WorkflowHumanKind.Review,
+          position: { x: 80 + STEP_X * 3, y: BASE_Y },
+        },
+      ];
+
+      const edges: WorkflowEdge[] = [
+        {
+          id: 'e-dev-saboteur',
+          from: 'node-dev',
+          to: 'node-saboteur',
+          on: WorkflowEdgeTrigger.Pass,
+          label: 'На взлом тестами',
+        },
+        {
+          id: 'e-saboteur-retry',
+          from: 'node-saboteur',
+          to: 'node-dev',
+          on: WorkflowEdgeTrigger.ChangesRequested,
+          label: 'Исправить по тесту',
+          maxTraversals: Math.max(1, settings.maxRevisions),
+          onExhausted: WorkflowExhaustedAction.Stop,
+        },
+        {
+          id: 'e-saboteur-check',
+          from: 'node-saboteur',
+          to: 'node-check',
+          on: WorkflowEdgeTrigger.Pass,
+          label: 'Атаки выдержаны',
+        },
+        {
+          id: 'e-check-retry',
+          from: 'node-check',
+          to: 'node-dev',
+          on: WorkflowEdgeTrigger.CheckFailed,
+          label: 'Исправить проверки',
+          maxTraversals: Math.max(1, settings.maxRevisions),
+          onExhausted: WorkflowExhaustedAction.Stop,
+        },
+        {
+          id: 'e-check-review',
+          from: 'node-check',
+          to: 'node-review',
+          on: WorkflowEdgeTrigger.Pass,
+          label: 'На приёмку',
+        },
+      ];
+
+      return {
+        version: 1,
+        id: 'preset-saboteur-adversarial',
+        name: 'Разработка со взломом тестами (Developer → Saboteur → Check)',
+        entryNodeId: 'node-dev',
         nodes,
         edges,
         policies: { requireCheckAfterWrite: true, requireCycleLimits: true },
