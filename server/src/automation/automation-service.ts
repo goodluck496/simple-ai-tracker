@@ -1410,8 +1410,8 @@ export class AutomationService {
               && !hasManualCriterion
               && !checkFailed && !graphCheckFailed;
             updated = canAutoMergeGraph
-              ? { ...updated, status: RunStatus.Integrating, acceptedSha: commitSha, finishedAt: undefined }
-              : { ...updated, status: RunStatus.Review, leaseToken: null, finishedAt: now };
+              ? { ...updated, stage: run.settings.pipeline.length, status: RunStatus.Integrating, acceptedSha: commitSha, finishedAt: undefined }
+              : { ...updated, stage: run.settings.pipeline.length, status: RunStatus.Review, leaseToken: null, finishedAt: now };
           } else {
             updated = { ...updated, status: RunStatus.Waiting, leaseToken: null };
           }
@@ -1436,8 +1436,8 @@ export class AutomationService {
             && !hasManualCriterion
             && !checkFailed && !graphCheckFailed;
           updated = canAutoMergeGraph
-            ? { ...updated, status: RunStatus.Integrating, acceptedSha: commitSha, finishedAt: undefined }
-            : { ...updated, status: RunStatus.Review, leaseToken: null, finishedAt: now };
+            ? { ...updated, stage: run.settings.pipeline.length, status: RunStatus.Integrating, acceptedSha: commitSha, finishedAt: undefined }
+            : { ...updated, stage: run.settings.pipeline.length, status: RunStatus.Review, leaseToken: null, finishedAt: now };
         } else if ((wfStepped.outcome === 'continue' || wfStepped.outcome === 'escalated') && wfStepped.nextNode?.kind === WorkflowNodeKind.Agent) {
           const nextAgent = wfStepped.nextNode;
           let targetStage = WorkflowEngine.resolveStageIndex(wfGraph, nextAgent.id, updated.settings);
@@ -1852,7 +1852,7 @@ export class AutomationService {
         return this.publicRun(updated);
       }
       if (task.status !== TaskStatus.Review || !run || run.status !== RunStatus.Review || !run.checkout || run.cleanup
-        || !run.commitSha || (run.stage < run.settings.pipeline.length && run.manualAcceptance?.sha !== run.commitSha) || !PipelinePolicy.writes(run.settings)
+        || !run.commitSha || (!run.settings.workflowGraph && run.stage < run.settings.pipeline.length && run.manualAcceptance?.sha !== run.commitSha) || !PipelinePolicy.writes(run.settings)
         || task.openQuestionsCount || this.runs.hasActive(taskId)) {
         throw new TrackerError('CONFLICT', 'Нет завершённого агентского запуска, ожидающего приёмки.');
       }
