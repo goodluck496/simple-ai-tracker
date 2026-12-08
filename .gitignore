@@ -28,6 +28,7 @@ Thumbs.db
 # Local automation runtime artifacts
 .sat/
 .codegraph/
+.playwright-mcp/
 .docker-starting
 patches/
 *.patch

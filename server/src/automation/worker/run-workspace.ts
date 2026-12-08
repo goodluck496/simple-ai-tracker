@@ -30,8 +30,8 @@ export class RunWorkspace {
     let current = '';
     try { current = await fs.readFile(file, 'utf8'); } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; }
     const prefix = projectRelative.split(path.sep).join('/').replace(/[\\*?[\]]/g, '\\$&');
-    const patterns = ['/.sat/', '/.codegraph/'];
-    if (prefix) patterns.push('/' + prefix + '/.sat/', '/' + prefix + '/.codegraph/');
+    const patterns = ['/.sat/', '/.codegraph/', '/.playwright-mcp/'];
+    if (prefix) patterns.push('/' + prefix + '/.sat/', '/' + prefix + '/.codegraph/', '/' + prefix + '/.playwright-mcp/');
     const existing = new Set(current.split(/\r?\n/));
     const missing = patterns.filter(pattern => !existing.has(pattern));
     if (missing.length) await fs.appendFile(file, '\n' + missing.join('\n') + '\n', 'utf8');
