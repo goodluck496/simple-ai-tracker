@@ -1106,6 +1106,9 @@ export class AutomationService {
                 }
               }
             }
+            if (method === 'browser' && !checks.some(c => (c.browserResults?.length ?? 0) > 0)) {
+              return { ...result, status: 'manual' as const };
+            }
             if (WRITABLE_AGENT_ROLES.includes(profile.role)) return { ...result, status: 'failed' as const, evidence: 'No matching worker check evidence.' };
             return result;
           });
