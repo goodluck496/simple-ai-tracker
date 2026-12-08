@@ -15,7 +15,9 @@ type Server = NonNullable<AgentJob['projectMcp']>[number];
 interface FileRule { path: string; roles?: string[]; }
 interface Manifest { version: 1; instructions?: FileRule[]; skills?: FileRule[]; mcp?: (Server & { roles?: string[] })[]; }
 const LIMIT = 48000;
-const ROOT_FILES = ['AGENTS.md', 'AGENT_INSTRUCTIONS.md', 'CLAUDE.md'];
+const FULL_AGENT_INSTRUCTIONS = 'AGENT_INSTRUCTIONS.md';
+const WORKER_AGENT_INSTRUCTIONS = 'AGENT_INSTRUCTIONS.worker.md';
+const ROOT_FILES = ['AGENTS.md', FULL_AGENT_INSTRUCTIONS, 'CLAUDE.md'];
 const digest = (text: string) => createHash('sha256').update(text).digest('hex');
 const strings = (value: unknown): value is string[] => Array.isArray(value) && value.every(v => typeof v === 'string' && v.length > 0);
 
@@ -51,6 +53,21 @@ export class ProjectEnvironment {
     }
     if (!manifest || manifest.version !== 1 || Object.keys(manifest).some(k => !['version', 'instructions', 'skills', 'mcp'].includes(k))) throw new Error('Invalid environment profile version or field.');
     const selected = (rule: { roles?: string[] }) => !rule.roles || rule.roles.includes(job.profile.role);
+    const explicitRules: FileRule[] = [];
+    for (const key of ['instructions', 'skills'] as const) {
+      const entries = manifest[key] ?? [];
+      if (!Array.isArray(entries) || entries.length > 32) throw new Error('Invalid environment file list.');
+      for (const entry of entries) {
+        if (!entry || typeof entry.path !== 'string' || (entry.roles !== undefined && !strings(entry.roles)) || Object.keys(entry).some(k => !['path', 'roles'].includes(k))) throw new Error('Invalid environment file rule.');
+        if (selected(entry)) explicitRules.push(entry);
+      }
+    }
+    const explicitFullInstructionDirs = new Set<string>();
+    for (const entry of explicitRules) {
+      if (path.posix.basename(entry.path) === FULL_AGENT_INSTRUCTIONS) {
+        explicitFullInstructionDirs.add(path.resolve(root, path.dirname(entry.path)));
+      }
+    }
     const rules = new Map<string, { file: string; base: string }>();
     const worktree = job.worktreeRoot ? await fs.realpath(job.worktreeRoot) : root;
     const relative = path.relative(worktree, root);
@@ -58,17 +75,22 @@ export class ProjectEnvironment {
     const directories = [worktree];
     for (const part of relative.split(path.sep).filter(Boolean)) directories.push(path.join(directories.at(-1)!, part));
     for (const base of directories) for (const file of ROOT_FILES) {
-      const declared = path.relative(root, path.join(base, file)).split(path.sep).join('/');
-      try { await fs.lstat(path.join(base, file)); rules.set(declared, { file, base }); }
+      let candidate = file;
+      if (file === FULL_AGENT_INSTRUCTIONS && !explicitFullInstructionDirs.has(path.resolve(base))) {
+        try {
+          await fs.lstat(path.join(base, WORKER_AGENT_INSTRUCTIONS));
+          candidate = WORKER_AGENT_INSTRUCTIONS;
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+        }
+      }
+      const declared = path.relative(root, path.join(base, candidate)).split(path.sep).join('/');
+      try { await fs.lstat(path.join(base, candidate)); rules.set(declared, { file: candidate, base }); }
       catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; }
     }
-    for (const key of ['instructions', 'skills'] as const) {
-      const entries = manifest[key] ?? [];
-      if (!Array.isArray(entries) || entries.length > 32) throw new Error('Invalid environment file list.');
-      for (const entry of entries) {
-        if (!entry || typeof entry.path !== 'string' || (entry.roles !== undefined && !strings(entry.roles)) || Object.keys(entry).some(k => !['path', 'roles'].includes(k))) throw new Error('Invalid environment file rule.');
-        if (selected(entry)) rules.set(entry.path, { file: entry.path, base: root });
-      }
+    for (const entry of explicitRules) {
+      const declared = path.relative(root, path.resolve(root, entry.path)).split(path.sep).join('/');
+      rules.set(declared, { file: entry.path, base: root });
     }
     const receipts: { path: string; sha256: string; chars: number }[] = [];
     const texts: string[] = [];

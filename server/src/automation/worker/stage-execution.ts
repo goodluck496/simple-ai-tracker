@@ -1,0 +1,266 @@
+import path from 'node:path';
+import {
+  AgentVerdict,
+  type AgentOutcome,
+  type AgentRun,
+} from '../../../../shared/automation/contracts.js';
+import { RunBudget } from '../../../../shared/automation/budget.js';
+import { AutomationTool } from '../../../../shared/automation/protocol.js';
+import { RunPhase } from '../../../../shared/automation/queue.js';
+import type { LibrarySkill } from '../../../../shared/automation/skills.js';
+import type { StageMemory } from '../../../../shared/automation/stage-note.js';
+import { TaskRouting } from '../../../../shared/automation/task-routing.js';
+import { TokenMeter, type TokenUsage } from '../../../../shared/automation/token-usage.js';
+import type { AgentRunnerRegistry } from '../runners/registry.js';
+import { TerminalAgentError } from '../runners/terminal-agent-error.js';
+import { GitIntegrityError } from './git-integrity.js';
+import type { TrackerChannel } from './mcp-client.js';
+import { RunWorkspace } from './run-workspace.js';
+import type { StageCheckpoint, StageResult } from './stage-checkpoint.js';
+import { StageJournal } from './stage-journal.js';
+import { parseAgentOutcome } from './stage-prompt.js';
+
+export interface GuardedAgentAttemptInput {
+  readonly channel: TrackerChannel;
+  readonly registry: AgentRunnerRegistry;
+  readonly run: AgentRun;
+  readonly token: string;
+  readonly profile: AgentRun['settings']['agents'][number];
+  readonly connection: AgentRun['settings']['connections'][number];
+  readonly stageSettings: AgentRun['settings'];
+  readonly stageTaskId: string;
+  readonly worktree: string;
+  readonly cwd: string;
+  readonly prompt: string;
+  readonly packet: string;
+  readonly requirementsKey: string;
+  readonly baseline: string;
+  readonly key: string;
+  readonly sessionKey: string;
+  readonly memory?: StageMemory;
+  readonly priorSha: string;
+  readonly priorStatus: string;
+  readonly priorFingerprint?: string;
+  readonly checkpoint: StageCheckpoint;
+  readonly needsPreparation: boolean;
+  readonly overlapPreparation: boolean;
+  readonly writerReportsAcceptance: boolean;
+  readonly effectiveMaxToolCalls: number;
+  readonly reviewImageData: string[];
+  readonly visualArtifactData?: string[];
+  readonly hasDoctorRepair: boolean;
+  readonly hasRecovery: boolean;
+  readonly hasChannelError: () => boolean;
+  readonly controller: AbortController;
+  readonly phase: (value: RunPhase, text: string) => Promise<void>;
+  readonly progress: (text: string) => void;
+  readonly redact: (value: string) => string;
+  readonly armBudget: () => void;
+  readonly clearBudget: () => void;
+  readonly setBudgetError: (message: string) => void;
+  readonly setPreparationError: (error: unknown) => void;
+  readonly setRun: (run: AgentRun) => void;
+  readonly setMetering: (sample: { attemptId: string; usage?: TokenUsage; terminal?: boolean } | undefined) => void;
+  readonly getMetering: () => { attemptId: string; usage?: TokenUsage; terminal?: boolean } | undefined;
+  readonly reportUsage: (sample: { attemptId: string; usage?: TokenUsage }, finished?: boolean) => Promise<void>;
+  readonly prepareStage: (guarded?: boolean) => Promise<void>;
+  readonly guardGit: <T>(worktreePath: string, stageLabel: string, fn: () => Promise<T>) => Promise<T>;
+  readonly git: (args: string[], dir?: string) => Promise<string>;
+}
+
+export type GuardedAgentAttemptResult =
+  | { readonly recovered: true; readonly recoveryError: string }
+  | { readonly recovered: false; readonly outcome: AgentOutcome; readonly saved: StageResult; readonly priorStatus: string };
+
+export async function executeGuardedAgentAttempt(input: GuardedAgentAttemptInput): Promise<GuardedAgentAttemptResult> {
+  const {
+    channel, registry, token, profile, connection, stageSettings, stageTaskId, worktree, cwd, prompt, packet,
+    requirementsKey, baseline, key, sessionKey, memory, priorSha, priorFingerprint, checkpoint,
+    needsPreparation, overlapPreparation, writerReportsAcceptance, effectiveMaxToolCalls,
+    reviewImageData, visualArtifactData, hasDoctorRepair, hasRecovery, hasChannelError, controller,
+    phase, progress, redact, armBudget, clearBudget, setBudgetError, setPreparationError,
+    setRun, setMetering, getMetering, reportUsage, prepareStage, guardGit, git,
+  } = input;
+  let { run, priorStatus } = input;
+
+  const reason = RunBudget.reason(run, Date.now(), true);
+  if (reason) throw new Error(reason);
+  await RunWorkspace.atomic(path.join(cwd, '.sat', 'work-order.json'), { workOrderKey: requirementsKey, ...JSON.parse(packet) });
+  await phase(RunPhase.Preparing, `Роль ${profile.role}: выполнение текущего плана.`);
+  const started = await channel.call<{ attemptId?: string }>(AutomationTool.BeginStage, { id: run.id, leaseToken: token });
+  setMetering(started.attemptId ? { attemptId: started.attemptId } : undefined);
+  let usageComplete = false;
+  let recoveringAgentCall = false;
+  let pendingPreparation: Promise<void> | undefined;
+  const journal = new StageJournal(cwd, sessionKey, async update => {
+    const result = JSON.parse(redact(JSON.stringify(update)));
+    await channel.call(AutomationTool.Checkpoint, { id: run.id, leaseToken: token, attemptId: started.attemptId, result });
+  }, progress, () => controller.abort());
+  await journal.start(memory);
+
+  let outcome: AgentOutcome;
+  try {
+    let preparationReady = !overlapPreparation;
+    const runGuardedAgent = async () => {
+      if (overlapPreparation) {
+        progress('Агент читает код и планирует параллельно подготовке зависимостей. Запись и проверки ждут готовности.\n');
+        pendingPreparation = prepareStage(false).then(async () => {
+          if ((await git(['rev-parse', 'HEAD'], cwd)).trim() !== priorSha) throw new Error('Preparation changed worktree HEAD.');
+          priorStatus = await git(['status', '--porcelain', '--', '.', ':!.sat'], cwd);
+          preparationReady = true;
+        }).catch((error: unknown) => {
+          setPreparationError(error);
+          controller.abort();
+          throw error;
+        });
+        void pendingPreparation.catch(() => {});
+      }
+      const waitForPreparation = async () => {
+        controller.signal.throwIfAborted();
+        if (preparationReady) return;
+        clearBudget();
+        await phase(RunPhase.Setup, 'Анализ выполнен; ожидание зависимостей перед записью или проверками.');
+        await pendingPreparation;
+        controller.signal.throwIfAborted();
+        await phase(RunPhase.Agent, 'Зависимости готовы; агент продолжает тот же разговор.');
+        run = await channel.call<AgentRun>(AutomationTool.Heartbeat, { id: run.id, leaseToken: token });
+        setRun(run);
+        armBudget();
+      };
+      run = await channel.call<AgentRun>(AutomationTool.Heartbeat, { id: run.id, leaseToken: token });
+      setRun(run);
+      armBudget();
+      const librarySkills = run.skillVersions?.length && run.settings.skillBindings?.some(binding => binding.roles.includes(profile.role))
+        ? await channel.call<LibrarySkill[]>(AutomationTool.StageSkills, { id: run.id, leaseToken: token })
+        : undefined;
+      recoveringAgentCall = true;
+      const agentResult = await registry.get(profile.runner).run({
+        runId: run.id,
+        cwd,
+        worktreeRoot: worktree,
+        prompt,
+        profile,
+        connection,
+        settings: stageSettings,
+        librarySkills,
+        trustedExecution: run.trustedExecution,
+        signal: controller.signal,
+        auditAttempt: started.attemptId ? {
+          id: started.attemptId,
+          workspace: channel.workspace ?? process.env.SAT_WORKSPACE ?? 'default',
+          taskId: stageTaskId,
+          stage: run.stage,
+          revision: run.revision,
+          handoffBytes: Buffer.byteLength(packet),
+        } : undefined,
+        onAudit: async record => { await channel.call(AutomationTool.StageAudit, { id: run.id, leaseToken: token, record }).catch(() => {}); },
+        baseSha: baseline,
+        onCheckpoint: note => journal.checkpoint(note),
+        waitForPreparation,
+        reviewImageData,
+        visualArtifactData,
+        sessionId: profile.runner === 'antigravity' && !run.summary?.startsWith('Execution blocked') ? memory?.conversationId : undefined,
+        sessionUsage: memory?.conversationId && !run.summary?.startsWith('Execution blocked')
+          ? (run.usageAttempts ?? [])
+              .filter(attempt => attempt.nativeSessionId === memory.conversationId && attempt.usage?.source === 'antigravity-json')
+              .reduce<TokenUsage | undefined>((total, attempt) => attempt.usage ? TokenMeter.add(total, attempt.usage) : total, undefined)
+          : undefined,
+        onSession: id => (run.summary?.startsWith('Execution blocked') && memory?.conversationId ? Promise.resolve() : journal.session(id)),
+        maxToolCalls: effectiveMaxToolCalls,
+        onUsage: (usage, state) => {
+          const currentMetering = getMetering();
+          if (currentMetering) {
+            const nextMetering = { ...currentMetering, usage, terminal: state?.terminal };
+            setMetering(nextMetering);
+            const previous = (run.usageAttempts ?? []).filter(a => a.id !== nextMetering.attemptId);
+            const total = RunBudget.usedInput(previous) + RunBudget.chargeableInput(usage);
+            if (!run.trustedExecution && total >= RunBudget.limits(run).input && !state?.terminal) {
+              setBudgetError(`Run stopped: input token budget exhausted (${total}; reported cache reads excluded).`);
+              controller.abort();
+            }
+          }
+        },
+      }, progress);
+      recoveringAgentCall = false;
+      if (needsPreparation && pendingPreparation) {
+        await waitForPreparation();
+        await pendingPreparation;
+        pendingPreparation = undefined;
+      }
+      return agentResult;
+    };
+
+    const result = await guardGit(worktree, `agent:${profile.role}`, async () => {
+      try {
+        return await runGuardedAgent();
+      } finally {
+        if (pendingPreparation) {
+          controller.abort();
+          await pendingPreparation.catch(() => {});
+          pendingPreparation = undefined;
+        }
+      }
+    });
+    const currentMetering = getMetering();
+    if (result.usage && currentMetering) setMetering({ ...currentMetering, usage: result.usage });
+    usageComplete = true;
+    recoveringAgentCall = true;
+    try {
+      outcome = parseAgentOutcome(result.text);
+    } catch {
+      const detail = profile.runner === 'opencode'
+        ? ' OpenCode must return verdict and summary in its final assistant message, even if worktree changes were saved.'
+        : '';
+      throw new Error('Agent returned an invalid JSON verdict.' + detail);
+    }
+    if (writerReportsAcceptance && outcome.verdict === AgentVerdict.Pass && !outcome.questions?.length) {
+      TaskRouting.acceptance(outcome.plan ?? '', run.routing!.decision.brief);
+    }
+    recoveringAgentCall = false;
+    outcome.summary = redact(outcome.summary);
+    if (typeof outcome.commitMessage === 'string') outcome.commitMessage = redact(outcome.commitMessage);
+    if (outcome.plan) outcome.plan = redact(outcome.plan);
+    if (outcome.questions) outcome.questions = outcome.questions.map(redact);
+    if (outcome.decomposition) {
+      outcome.decomposition = outcome.decomposition.map(c => ({
+        ...c, title: redact(c.title), description: redact(c.description), plan: redact(c.plan),
+      }));
+    }
+    if (outcome.verdict === AgentVerdict.Pass) {
+      await checkpoint.save({ key, head: priorSha, fingerprint: '', priorHead: priorSha, priorStatus, priorFingerprint, outcome });
+    }
+  } catch (error) {
+    if (error instanceof GitIntegrityError) throw error;
+    const message = `${profile.role}/${profile.runner}: ${error instanceof Error ? error.message : String(error)}`;
+    if (recoveringAgentCall && !(error instanceof TerminalAgentError) && !hasDoctorRepair && !hasRecovery && !controller.signal.aborted && !hasChannelError()) {
+      const recoveryError = redact(message).slice(0, 2000);
+      progress('Автоматическое восстановление этапа: ' + recoveryError + '\n');
+      return { recovered: true, recoveryError };
+    }
+    throw new Error(message);
+  } finally {
+    clearBudget();
+    if (pendingPreparation) {
+      controller.abort();
+      await pendingPreparation.catch(() => {});
+      pendingPreparation = undefined;
+    }
+    try {
+      await journal.close();
+    } finally {
+      await phase(RunPhase.Preparing, 'Вызов агента завершён; сохранение результата worker.');
+      const sample = getMetering();
+      if (sample) {
+        setMetering(undefined);
+        await reportUsage(sample, usageComplete);
+      }
+    }
+  }
+
+  const saved: StageResult = {
+    key, head: priorSha, fingerprint: '', priorHead: priorSha, priorStatus, priorFingerprint, outcome,
+    checkAttempt: (run.usageAttempts?.length ?? 0) + 1,
+  };
+  if (outcome.verdict === AgentVerdict.Pass) await checkpoint.save(saved);
+  return { recovered: false, outcome, saved, priorStatus };
+}

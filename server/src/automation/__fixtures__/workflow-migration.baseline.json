@@ -1,0 +1,1836 @@
+{
+  "presetIds": [
+    "clarify-task",
+    "regression-diagnosis",
+    "regression-before-after",
+    "branch-acceptance",
+    "quick-fix",
+    "full-feature",
+    "ui-visual-task",
+    "self-improvement",
+    "smart-ui-split",
+    "migration-api-plan",
+    "saboteur-adversarial"
+  ],
+  "presets": {
+    "clarify-task": {
+      "graph": {
+        "version": 1,
+        "id": "preset-clarify-task",
+        "name": "Уточнение задачи",
+        "entryNodeId": "has-plan",
+        "nodes": [
+          {
+            "id": "has-plan",
+            "kind": "condition",
+            "label": "Есть план?",
+            "condition": {
+              "field": "hasPlan",
+              "op": "truthy"
+            },
+            "position": {
+              "x": 70,
+              "y": 90
+            }
+          },
+          {
+            "id": "clarify",
+            "kind": "agent",
+            "label": "Уточнение",
+            "profileId": "analyst",
+            "role": "analyst",
+            "accessMode": "read-only",
+            "position": {
+              "x": 410,
+              "y": 90
+            },
+            "description": "Уточни требования. Если для плана нужны ответы пользователя, верни вопросы. Иначе составь план и измеримые критерии приёмки."
+          },
+          {
+            "id": "plan-review",
+            "kind": "agent",
+            "label": "Ревью плана",
+            "profileId": "reviewer",
+            "role": "reviewer",
+            "accessMode": "read-only",
+            "position": {
+              "x": 750,
+              "y": 90
+            },
+            "description": "Проверь план и критерии приёмки. Верни changes_requested, если разработчик не сможет однозначно выполнить или проверить задачу."
+          },
+          {
+            "id": "accept-plan",
+            "kind": "human",
+            "label": "Приёмка плана",
+            "humanKind": "review",
+            "position": {
+              "x": 750,
+              "y": 320
+            }
+          }
+        ],
+        "edges": [
+          {
+            "id": "has-plan-yes",
+            "from": "has-plan",
+            "to": "plan-review",
+            "on": "true"
+          },
+          {
+            "id": "has-plan-no",
+            "from": "has-plan",
+            "to": "clarify",
+            "on": "false"
+          },
+          {
+            "id": "clarify-review",
+            "from": "clarify",
+            "to": "plan-review",
+            "on": "pass"
+          },
+          {
+            "id": "review-retry",
+            "from": "plan-review",
+            "to": "clarify",
+            "on": "changes_requested",
+            "maxTraversals": 1,
+            "onExhausted": "stop"
+          },
+          {
+            "id": "review-accept",
+            "from": "plan-review",
+            "to": "accept-plan",
+            "on": "pass"
+          }
+        ]
+      },
+      "version": "wf-0e41ad6f2e38313b"
+    },
+    "regression-diagnosis": {
+      "graph": {
+        "version": 1,
+        "id": "preset-regression-diagnosis",
+        "name": "Диагностика регрессии",
+        "entryNodeId": "reproduction",
+        "nodes": [
+          {
+            "id": "reproduction",
+            "kind": "agent",
+            "label": "Воспроизведение",
+            "profileId": "analyst",
+            "role": "analyst",
+            "accessMode": "read-only",
+            "position": {
+              "x": 70,
+              "y": 90
+            },
+            "description": "Опиши шаги воспроизведения, ожидаемое и наблюдаемое поведение. Укажи, что подтверждают настроенные проверки."
+          },
+          {
+            "id": "diagnostic-check",
+            "kind": "check",
+            "label": "Проверки воспроизведения",
+            "position": {
+              "x": 410,
+              "y": 90
+            }
+          },
+          {
+            "id": "diagnosis-failed",
+            "kind": "agent",
+            "label": "Диагноз по отказу",
+            "profileId": "reviewer",
+            "role": "reviewer",
+            "accessMode": "read-only",
+            "position": {
+              "x": 750,
+              "y": 90
+            },
+            "description": "Составь отчёт: шаги воспроизведения, первая упавшая проверка, предполагаемая причина и файлы для расследования. Отдели факты от гипотез. Верни pass, когда отчёт готов."
+          },
+          {
+            "id": "diagnosis-passed",
+            "kind": "agent",
+            "label": "Отчёт о проверке",
+            "profileId": "reviewer",
+            "role": "reviewer",
+            "accessMode": "read-only",
+            "position": {
+              "x": 750,
+              "y": 320
+            },
+            "description": "Составь отчёт о проверенных шагах и условиях. Если регрессия не воспроизвелась, укажи какие данные и файлы проверить дальше."
+          },
+          {
+            "id": "diagnosis-review",
+            "kind": "human",
+            "label": "Приёмка отчёта",
+            "humanKind": "review",
+            "position": {
+              "x": 410,
+              "y": 320
+            }
+          }
+        ],
+        "edges": [
+          {
+            "id": "reproduction-check",
+            "from": "reproduction",
+            "to": "diagnostic-check",
+            "on": "pass"
+          },
+          {
+            "id": "check-passed",
+            "from": "diagnostic-check",
+            "to": "diagnosis-passed",
+            "on": "pass"
+          },
+          {
+            "id": "check-failed",
+            "from": "diagnostic-check",
+            "to": "diagnosis-failed",
+            "on": "check_failed"
+          },
+          {
+            "id": "accept-passed",
+            "from": "diagnosis-passed",
+            "to": "diagnosis-review",
+            "on": "pass"
+          },
+          {
+            "id": "accept-failed",
+            "from": "diagnosis-failed",
+            "to": "diagnosis-review",
+            "on": "pass"
+          }
+        ]
+      },
+      "version": "wf-68f3437901971805"
+    },
+    "regression-before-after": {
+      "graph": {
+        "version": 1,
+        "id": "preset-regression-before-after",
+        "name": "Регрессия: до и после",
+        "entryNodeId": "diagnose",
+        "nodes": [
+          {
+            "id": "diagnose",
+            "kind": "agent",
+            "label": "Диагностика",
+            "profileId": "analyst",
+            "role": "analyst",
+            "accessMode": "read-only",
+            "position": {
+              "x": 70,
+              "y": 90
+            },
+            "description": "Опиши регрессию, ожидаемый отказ первой настроенной проверки и план исправления. Не меняй исходники."
+          },
+          {
+            "id": "baseline",
+            "kind": "check",
+            "label": "Воспроизвести на исходном коммите",
+            "commands": [
+              {
+                "command": "npm",
+                "args": [
+                  "test"
+                ]
+              }
+            ],
+            "requireReproducedFailure": true,
+            "position": {
+              "x": 410,
+              "y": 90
+            }
+          },
+          {
+            "id": "fix",
+            "kind": "agent",
+            "label": "Исправить регрессию",
+            "profileId": "developer",
+            "role": "developer",
+            "accessMode": "write",
+            "position": {
+              "x": 750,
+              "y": 90
+            },
+            "description": "Устрани подтверждённую причину. Не ослабляй воспроизводящую проверку."
+          },
+          {
+            "id": "verify",
+            "kind": "check",
+            "label": "Повторить на исправленном коммите",
+            "commands": [
+              {
+                "command": "npm",
+                "args": [
+                  "test"
+                ]
+              }
+            ],
+            "baselineCheckId": "baseline",
+            "position": {
+              "x": 750,
+              "y": 320
+            }
+          },
+          {
+            "id": "accept",
+            "kind": "human",
+            "label": "Приёмка исправления",
+            "humanKind": "review",
+            "position": {
+              "x": 410,
+              "y": 320
+            }
+          }
+        ],
+        "edges": [
+          {
+            "id": "diagnose-baseline",
+            "from": "diagnose",
+            "to": "baseline",
+            "on": "pass"
+          },
+          {
+            "id": "baseline-fix",
+            "from": "baseline",
+            "to": "fix",
+            "on": "check_failed",
+            "label": "Регрессия воспроизведена"
+          },
+          {
+            "id": "fix-verify",
+            "from": "fix",
+            "to": "verify",
+            "on": "pass"
+          },
+          {
+            "id": "verify-accept",
+            "from": "verify",
+            "to": "accept",
+            "on": "pass",
+            "label": "Проверка прошла"
+          }
+        ]
+      },
+      "version": "wf-6852a801d42b7fad"
+    },
+    "branch-acceptance": {
+      "graph": {
+        "version": 1,
+        "id": "preset-branch-acceptance",
+        "name": "Приёмка готовой ветки",
+        "entryNodeId": "branch-context",
+        "nodes": [
+          {
+            "id": "branch-context",
+            "kind": "agent",
+            "label": "Контекст ветки",
+            "profileId": "reviewer",
+            "role": "reviewer",
+            "accessMode": "read-only",
+            "position": {
+              "x": 70,
+              "y": 90
+            },
+            "description": "Проверь текущий SHA и указанную в карточке ветку сравнения. Если сравнение невозможно или не указано, задай вопрос. Зафиксируй SHA базы для этапа ревью."
+          },
+          {
+            "id": "branch-checks",
+            "kind": "check",
+            "label": "Проверки ветки",
+            "position": {
+              "x": 410,
+              "y": 90
+            }
+          },
+          {
+            "id": "branch-diff",
+            "kind": "agent",
+            "label": "Ревью изменений",
+            "profileId": "reviewer",
+            "role": "reviewer",
+            "accessMode": "read-only",
+            "position": {
+              "x": 750,
+              "y": 90
+            },
+            "description": "Сравни текущий HEAD с согласованной базой, учитывая результаты проверок. Составь итог с найденными проблемами и критериями приёмки."
+          },
+          {
+            "id": "branch-check-report",
+            "kind": "agent",
+            "label": "Отчёт об отказе",
+            "profileId": "reviewer",
+            "role": "reviewer",
+            "accessMode": "read-only",
+            "position": {
+              "x": 750,
+              "y": 320
+            },
+            "description": "Зафиксируй SHA, первую неуспешную проверку и шаги воспроизведения. Возвращай blocked с отчётом, поскольку ветка не прошла проверки."
+          },
+          {
+            "id": "branch-manual",
+            "kind": "condition",
+            "label": "Нужна ручная проверка?",
+            "condition": {
+              "field": "requiresManualTest",
+              "op": "truthy"
+            },
+            "position": {
+              "x": 410,
+              "y": 320
+            }
+          },
+          {
+            "id": "branch-manual-review",
+            "kind": "human",
+            "label": "Ручная проверка ветки",
+            "humanKind": "review",
+            "position": {
+              "x": 70,
+              "y": 320
+            }
+          },
+          {
+            "id": "branch-report",
+            "kind": "human",
+            "label": "Итоговый отчёт",
+            "humanKind": "review",
+            "position": {
+              "x": 410,
+              "y": 550
+            }
+          }
+        ],
+        "edges": [
+          {
+            "id": "branch-start",
+            "from": "branch-context",
+            "to": "branch-checks",
+            "on": "pass"
+          },
+          {
+            "id": "branch-checks-pass",
+            "from": "branch-checks",
+            "to": "branch-diff",
+            "on": "pass"
+          },
+          {
+            "id": "branch-checks-failed",
+            "from": "branch-checks",
+            "to": "branch-check-report",
+            "on": "check_failed"
+          },
+          {
+            "id": "branch-review-pass",
+            "from": "branch-diff",
+            "to": "branch-manual",
+            "on": "pass"
+          },
+          {
+            "id": "branch-manual-yes",
+            "from": "branch-manual",
+            "to": "branch-manual-review",
+            "on": "true"
+          },
+          {
+            "id": "branch-manual-no",
+            "from": "branch-manual",
+            "to": "branch-report",
+            "on": "false"
+          }
+        ]
+      },
+      "version": "wf-c82475f2769bf796"
+    },
+    "quick-fix": {
+      "graph": {
+        "version": 1,
+        "id": "preset-quick-fix",
+        "name": "Быстрый фикс",
+        "entryNodeId": "node-router",
+        "nodes": [
+          {
+            "id": "node-router",
+            "kind": "agent",
+            "label": "Роутер",
+            "profileId": "router",
+            "role": "router",
+            "accessMode": "read-only",
+            "position": {
+              "x": 80,
+              "y": 90
+            }
+          },
+          {
+            "id": "node-dev",
+            "kind": "agent",
+            "label": "Разработчик",
+            "profileId": "developer",
+            "role": "developer",
+            "accessMode": "write",
+            "position": {
+              "x": 420,
+              "y": 90
+            }
+          },
+          {
+            "id": "node-check",
+            "kind": "check",
+            "label": "Сборка и тесты",
+            "requireCleanTree": true,
+            "position": {
+              "x": 760,
+              "y": 90
+            }
+          },
+          {
+            "id": "node-review",
+            "kind": "human",
+            "label": "Ручная приёмка",
+            "humanKind": "review",
+            "position": {
+              "x": 1100,
+              "y": 90
+            }
+          }
+        ],
+        "edges": [
+          {
+            "id": "e-router-dev",
+            "from": "node-router",
+            "to": "node-dev",
+            "on": "pass",
+            "label": "Критерии готовы"
+          },
+          {
+            "id": "e-dev-check",
+            "from": "node-dev",
+            "to": "node-check",
+            "on": "pass",
+            "label": "Проверить код"
+          },
+          {
+            "id": "e-check-review",
+            "from": "node-check",
+            "to": "node-review",
+            "on": "pass",
+            "label": "Зелёные тесты"
+          },
+          {
+            "id": "e-check-retry",
+            "from": "node-check",
+            "to": "node-dev",
+            "on": "check_failed",
+            "label": "Исправить сбой",
+            "maxTraversals": 1,
+            "onExhausted": "stop"
+          }
+        ],
+        "policies": {
+          "requireCheckAfterWrite": true,
+          "requireCycleLimits": true
+        }
+      },
+      "version": "wf-984536ff4a02e25b"
+    },
+    "full-feature": {
+      "graph": {
+        "version": 1,
+        "id": "preset-full-feature",
+        "name": "Полная фича с декомпозицией",
+        "entryNodeId": "cond-has-plan",
+        "nodes": [
+          {
+            "id": "cond-has-plan",
+            "kind": "condition",
+            "label": "Есть план?",
+            "condition": {
+              "field": "hasPlan",
+              "op": "truthy"
+            },
+            "position": {
+              "x": 80,
+              "y": 90
+            }
+          },
+          {
+            "id": "node-analyst",
+            "kind": "agent",
+            "label": "Аналитик",
+            "profileId": "analyst",
+            "role": "analyst",
+            "accessMode": "read-only",
+            "position": {
+              "x": 320,
+              "y": 60
+            }
+          },
+          {
+            "id": "node-plan-review",
+            "kind": "agent",
+            "label": "Ревью плана",
+            "profileId": "plan-reviewer",
+            "role": "plan-reviewer",
+            "accessMode": "read-only",
+            "position": {
+              "x": 560,
+              "y": 60
+            }
+          },
+          {
+            "id": "action-decompose",
+            "kind": "action",
+            "label": "Декомпозиция DAG",
+            "action": "decompose_dag",
+            "position": {
+              "x": 800,
+              "y": 60
+            }
+          },
+          {
+            "id": "node-dev",
+            "kind": "agent",
+            "label": "Разработчик",
+            "profileId": "developer",
+            "role": "developer",
+            "accessMode": "write",
+            "position": {
+              "x": 800,
+              "y": 220
+            }
+          },
+          {
+            "id": "node-check",
+            "kind": "check",
+            "label": "Полные проверки",
+            "requireCleanTree": true,
+            "position": {
+              "x": 1040,
+              "y": 220
+            }
+          },
+          {
+            "id": "node-reviewer",
+            "kind": "agent",
+            "label": "Ревьюер",
+            "profileId": "reviewer",
+            "role": "reviewer",
+            "accessMode": "read-only",
+            "position": {
+              "x": 1280,
+              "y": 220
+            }
+          },
+          {
+            "id": "node-review",
+            "kind": "human",
+            "label": "Ручная приёмка",
+            "humanKind": "review",
+            "position": {
+              "x": 1520,
+              "y": 220
+            }
+          }
+        ],
+        "edges": [
+          {
+            "id": "e-cond-true",
+            "from": "cond-has-plan",
+            "to": "node-dev",
+            "on": "true",
+            "label": "План готов"
+          },
+          {
+            "id": "e-cond-false",
+            "from": "cond-has-plan",
+            "to": "node-analyst",
+            "on": "false",
+            "label": "Нужен анализ"
+          },
+          {
+            "id": "e-analyst-planrev",
+            "from": "node-analyst",
+            "to": "node-plan-review",
+            "on": "pass",
+            "label": "На ревью плана"
+          },
+          {
+            "id": "e-planrev-retry",
+            "from": "node-plan-review",
+            "to": "node-analyst",
+            "on": "changes_requested",
+            "label": "Доработать план",
+            "maxTraversals": 1,
+            "onExhausted": "ask"
+          },
+          {
+            "id": "e-planrev-decomp",
+            "from": "node-plan-review",
+            "to": "action-decompose",
+            "on": "pass",
+            "label": "План одобрен"
+          },
+          {
+            "id": "e-decomp-dev",
+            "from": "action-decompose",
+            "to": "node-dev",
+            "on": "pass",
+            "label": "К реализации"
+          },
+          {
+            "id": "e-dev-check",
+            "from": "node-dev",
+            "to": "node-check",
+            "on": "pass",
+            "label": "На проверки"
+          },
+          {
+            "id": "e-check-retry",
+            "from": "node-check",
+            "to": "node-dev",
+            "on": "check_failed",
+            "label": "Исправить проверки",
+            "maxTraversals": 1,
+            "onExhausted": "stop"
+          },
+          {
+            "id": "e-check-reviewer",
+            "from": "node-check",
+            "to": "node-reviewer",
+            "on": "pass",
+            "label": "На код-ревью"
+          },
+          {
+            "id": "e-reviewer-review",
+            "from": "node-reviewer",
+            "to": "node-review",
+            "on": "pass",
+            "label": "Одобрено"
+          },
+          {
+            "id": "e-reviewer-retry",
+            "from": "node-reviewer",
+            "to": "node-dev",
+            "on": "changes_requested",
+            "label": "Правки по ревью",
+            "maxTraversals": 1,
+            "onExhausted": "ask"
+          }
+        ],
+        "policies": {
+          "requireCheckAfterWrite": true,
+          "requireCycleLimits": true
+        }
+      },
+      "version": "wf-e2c72b2c7ee3f090"
+    },
+    "ui-visual-task": {
+      "graph": {
+        "version": 1,
+        "id": "preset-ui-visual",
+        "name": "UI-задача с визуальной проверкой",
+        "entryNodeId": "node-writer",
+        "nodes": [
+          {
+            "id": "node-writer",
+            "kind": "agent",
+            "label": "Дизайнер",
+            "profileId": "designer",
+            "role": "designer",
+            "accessMode": "read-only",
+            "position": {
+              "x": 80,
+              "y": 90
+            }
+          },
+          {
+            "id": "node-check",
+            "kind": "check",
+            "label": "Сборка и E2E",
+            "requireCleanTree": true,
+            "position": {
+              "x": 320,
+              "y": 90
+            }
+          },
+          {
+            "id": "node-parallel",
+            "kind": "parallel",
+            "label": "Параллельный контроль",
+            "branchNodeIds": [
+              "node-reviewer",
+              "node-visual"
+            ],
+            "joinNodeId": "node-join",
+            "position": {
+              "x": 560,
+              "y": 90
+            }
+          },
+          {
+            "id": "node-reviewer",
+            "kind": "agent",
+            "label": "Ревьюер",
+            "profileId": "reviewer",
+            "role": "reviewer",
+            "accessMode": "read-only",
+            "position": {
+              "x": 800,
+              "y": 60
+            }
+          },
+          {
+            "id": "node-visual",
+            "kind": "agent",
+            "label": "Визуальный валидатор",
+            "profileId": "visual-validator",
+            "role": "visual-validator",
+            "accessMode": "read-only",
+            "position": {
+              "x": 800,
+              "y": 220
+            }
+          },
+          {
+            "id": "node-join",
+            "kind": "join",
+            "label": "Слияние проверок",
+            "mode": "all",
+            "position": {
+              "x": 1040,
+              "y": 90
+            }
+          },
+          {
+            "id": "node-review",
+            "kind": "human",
+            "label": "Ручная приёмка",
+            "humanKind": "review",
+            "position": {
+              "x": 1280,
+              "y": 90
+            }
+          }
+        ],
+        "edges": [
+          {
+            "id": "e-writer-check",
+            "from": "node-writer",
+            "to": "node-check",
+            "on": "pass",
+            "label": "Проверить сборку"
+          },
+          {
+            "id": "e-check-retry",
+            "from": "node-check",
+            "to": "node-writer",
+            "on": "check_failed",
+            "label": "Исправить UI",
+            "maxTraversals": 1,
+            "onExhausted": "stop"
+          },
+          {
+            "id": "e-check-parallel",
+            "from": "node-check",
+            "to": "node-parallel",
+            "on": "pass",
+            "label": "Запустить контроль"
+          },
+          {
+            "id": "e-rev-join",
+            "from": "node-reviewer",
+            "to": "node-join",
+            "on": "pass",
+            "label": "Код OK"
+          },
+          {
+            "id": "e-vis-join",
+            "from": "node-visual",
+            "to": "node-join",
+            "on": "pass",
+            "label": "UI OK"
+          },
+          {
+            "id": "e-rev-retry",
+            "from": "node-reviewer",
+            "to": "node-writer",
+            "on": "changes_requested",
+            "label": "Правки кода",
+            "maxTraversals": 1,
+            "onExhausted": "ask"
+          },
+          {
+            "id": "e-vis-retry",
+            "from": "node-visual",
+            "to": "node-writer",
+            "on": "changes_requested",
+            "label": "Правки вёрстки",
+            "maxTraversals": 1,
+            "onExhausted": "ask"
+          },
+          {
+            "id": "e-join-review",
+            "from": "node-join",
+            "to": "node-review",
+            "on": "pass",
+            "label": "Всё пройдено"
+          }
+        ],
+        "policies": {
+          "requireCheckAfterWrite": true,
+          "requireCycleLimits": true
+        }
+      },
+      "version": "wf-ff88bfd2c1873b4e"
+    },
+    "self-improvement": {
+      "graph": {
+        "version": 1,
+        "id": "preset-self-improvement",
+        "name": "Мета-граф: Самоулучшение",
+        "entryNodeId": "meta-analyst",
+        "nodes": [
+          {
+            "id": "meta-analyst",
+            "kind": "agent",
+            "label": "Мета-аналитик сбоев",
+            "profileId": "analyst",
+            "role": "analyst",
+            "accessMode": "read-only",
+            "position": {
+              "x": 70,
+              "y": 90
+            }
+          },
+          {
+            "id": "meta-dev",
+            "kind": "agent",
+            "label": "Улучшение кода / скила",
+            "profileId": "developer",
+            "role": "developer",
+            "accessMode": "write",
+            "position": {
+              "x": 410,
+              "y": 90
+            }
+          },
+          {
+            "id": "meta-check",
+            "kind": "check",
+            "label": "Регрессионные проверки",
+            "requireCleanTree": true,
+            "position": {
+              "x": 750,
+              "y": 90
+            }
+          },
+          {
+            "id": "meta-reviewer",
+            "kind": "agent",
+            "label": "Ревью улучшения",
+            "profileId": "reviewer",
+            "role": "reviewer",
+            "accessMode": "read-only",
+            "position": {
+              "x": 750,
+              "y": 320
+            }
+          },
+          {
+            "id": "meta-review",
+            "kind": "human",
+            "label": "Приёмка улучшения",
+            "humanKind": "review",
+            "position": {
+              "x": 410,
+              "y": 320
+            }
+          }
+        ],
+        "edges": [
+          {
+            "id": "me-1",
+            "from": "meta-analyst",
+            "to": "meta-dev",
+            "on": "pass",
+            "label": "План улучшения"
+          },
+          {
+            "id": "me-2",
+            "from": "meta-dev",
+            "to": "meta-check",
+            "on": "pass",
+            "label": "Проверить эффект"
+          },
+          {
+            "id": "me-check-retry",
+            "from": "meta-check",
+            "to": "meta-dev",
+            "on": "check_failed",
+            "label": "Исправить регрессию",
+            "maxTraversals": 1,
+            "onExhausted": "stop"
+          },
+          {
+            "id": "me-3",
+            "from": "meta-check",
+            "to": "meta-reviewer",
+            "on": "pass",
+            "label": "На ревью"
+          },
+          {
+            "id": "me-4",
+            "from": "meta-reviewer",
+            "to": "meta-review",
+            "on": "pass",
+            "label": "Одобрено"
+          },
+          {
+            "id": "me-rev-retry",
+            "from": "meta-reviewer",
+            "to": "meta-dev",
+            "on": "changes_requested",
+            "label": "Доработать",
+            "maxTraversals": 1,
+            "onExhausted": "ask"
+          }
+        ],
+        "policies": {
+          "requireCheckAfterWrite": true,
+          "requireCycleLimits": true
+        }
+      },
+      "version": "wf-f638673cc3f4ca18"
+    },
+    "smart-ui-split": {
+      "graph": {
+        "version": 1,
+        "id": "preset-smart-ui-split",
+        "name": "Умный граф (IF: UI / Бэкенд)",
+        "entryNodeId": "smart-router",
+        "nodes": [
+          {
+            "id": "smart-router",
+            "kind": "agent",
+            "label": "Роутер",
+            "profileId": "router",
+            "role": "router",
+            "accessMode": "read-only",
+            "position": {
+              "x": 60,
+              "y": 90
+            }
+          },
+          {
+            "id": "smart-analyst",
+            "kind": "agent",
+            "label": "Аналитик",
+            "profileId": "analyst",
+            "role": "analyst",
+            "accessMode": "read-only",
+            "position": {
+              "x": 390,
+              "y": 90
+            }
+          },
+          {
+            "id": "if-ui",
+            "kind": "condition",
+            "label": "Затрагивает UI?",
+            "description": "Если в плане или тегах есть UI/web/дизайн — подключает Дизайнера и Визуального валидатора; иначе экономит токены.",
+            "condition": {
+              "field": "touchesUi",
+              "op": "truthy"
+            },
+            "position": {
+              "x": 720,
+              "y": 90
+            }
+          },
+          {
+            "id": "smart-designer",
+            "kind": "agent",
+            "label": "Дизайнер (UI)",
+            "profileId": "designer",
+            "role": "designer",
+            "accessMode": "read-only",
+            "maxToolCalls": 20,
+            "position": {
+              "x": 1050,
+              "y": -40
+            }
+          },
+          {
+            "id": "smart-dev",
+            "kind": "agent",
+            "label": "Разработчик",
+            "profileId": "developer",
+            "role": "developer",
+            "accessMode": "write",
+            "position": {
+              "x": 1050,
+              "y": 220
+            }
+          },
+          {
+            "id": "smart-check",
+            "kind": "check",
+            "label": "Проверки проекта",
+            "requireCleanTree": true,
+            "position": {
+              "x": 1380,
+              "y": 90
+            }
+          },
+          {
+            "id": "smart-reviewer",
+            "kind": "agent",
+            "label": "Ревьюер",
+            "profileId": "reviewer",
+            "role": "reviewer",
+            "accessMode": "read-only",
+            "position": {
+              "x": 1710,
+              "y": 90
+            }
+          },
+          {
+            "id": "if-ui-visual",
+            "kind": "condition",
+            "label": "Нужна визуальная проверка?",
+            "condition": {
+              "field": "touchesUi",
+              "op": "truthy"
+            },
+            "position": {
+              "x": 2040,
+              "y": 90
+            }
+          },
+          {
+            "id": "smart-visual",
+            "kind": "agent",
+            "label": "Визуальный валидатор",
+            "profileId": "visual-validator",
+            "role": "visual-validator",
+            "accessMode": "read-only",
+            "position": {
+              "x": 2370,
+              "y": -30
+            }
+          },
+          {
+            "id": "smart-review",
+            "kind": "human",
+            "label": "Ручная приёмка",
+            "humanKind": "review",
+            "position": {
+              "x": 2370,
+              "y": 210
+            }
+          }
+        ],
+        "edges": [
+          {
+            "id": "se-ra",
+            "from": "smart-router",
+            "to": "smart-analyst",
+            "on": "pass",
+            "label": "К плану"
+          },
+          {
+            "id": "se-aif",
+            "from": "smart-analyst",
+            "to": "if-ui",
+            "on": "pass",
+            "label": "План готов"
+          },
+          {
+            "id": "se-ui-yes",
+            "from": "if-ui",
+            "to": "smart-designer",
+            "on": "true",
+            "label": "Да (UI)"
+          },
+          {
+            "id": "se-ui-no",
+            "from": "if-ui",
+            "to": "smart-dev",
+            "on": "false",
+            "label": "Нет (Бэкенд)"
+          },
+          {
+            "id": "se-dd",
+            "from": "smart-designer",
+            "to": "smart-dev",
+            "on": "pass",
+            "label": "UI готов"
+          },
+          {
+            "id": "se-dc",
+            "from": "smart-dev",
+            "to": "smart-check",
+            "on": "pass",
+            "label": "Проверить"
+          },
+          {
+            "id": "se-check-fail",
+            "from": "smart-check",
+            "to": "smart-dev",
+            "on": "check_failed",
+            "label": "Исправить ошибки",
+            "maxTraversals": 1,
+            "onExhausted": "stop"
+          },
+          {
+            "id": "se-cnext",
+            "from": "smart-check",
+            "to": "smart-reviewer",
+            "on": "pass",
+            "label": "Проверки пройдены"
+          },
+          {
+            "id": "se-rev-retry",
+            "from": "smart-reviewer",
+            "to": "smart-dev",
+            "on": "changes_requested",
+            "label": "На доработку",
+            "maxTraversals": 1,
+            "onExhausted": "ask"
+          },
+          {
+            "id": "se-rnext",
+            "from": "smart-reviewer",
+            "to": "if-ui-visual",
+            "on": "pass",
+            "label": "Одобрено"
+          },
+          {
+            "id": "se-vis-yes",
+            "from": "if-ui-visual",
+            "to": "smart-visual",
+            "on": "true",
+            "label": "Да (UI)"
+          },
+          {
+            "id": "se-vis-no",
+            "from": "if-ui-visual",
+            "to": "smart-review",
+            "on": "false",
+            "label": "Нет (Бэкенд)"
+          },
+          {
+            "id": "se-vdone",
+            "from": "smart-visual",
+            "to": "smart-review",
+            "on": "pass",
+            "label": "Проверено"
+          }
+        ],
+        "policies": {
+          "requireCheckAfterWrite": true,
+          "requireCycleLimits": true
+        }
+      },
+      "version": "wf-ac9c8ab404f46dd0"
+    },
+    "migration-api-plan": {
+      "graph": {
+        "version": 1,
+        "id": "preset-migration-api-plan",
+        "name": "План миграции или изменения API",
+        "entryNodeId": "node-migration-analyst",
+        "nodes": [
+          {
+            "id": "node-migration-analyst",
+            "kind": "agent",
+            "label": "Аналитик",
+            "description": "Подготовь подробный read-only план миграции или изменения API: затронутые компоненты и потребители, обратная совместимость и контракты, зависимости, пошаговый план выкладки, план отката и наблюдаемые критерии проверки.",
+            "profileId": "analyst",
+            "role": "analyst",
+            "accessMode": "read-only",
+            "contextInputs": [
+              "description",
+              "questions",
+              "relations",
+              "attachments",
+              "comments"
+            ],
+            "position": {
+              "x": 80,
+              "y": 90
+            }
+          },
+          {
+            "id": "node-migration-reviewer",
+            "kind": "agent",
+            "label": "Ревьюер плана",
+            "description": "Проверь план миграции или изменения API: обратную совместимость контрактов, неучтённые зависимости и потребителей, безопасность шагов выкладки, реализуемость отката и полноту критериев проверки. При замечаниях верни changes_requested с конкретными правками для аналитика.",
+            "profileId": "plan-reviewer",
+            "role": "plan-reviewer",
+            "accessMode": "read-only",
+            "contextInputs": [
+              "description",
+              "plan",
+              "questions",
+              "relations"
+            ],
+            "position": {
+              "x": 420,
+              "y": 90
+            }
+          },
+          {
+            "id": "node-migration-approval",
+            "kind": "human",
+            "label": "Согласование плана",
+            "description": "Ручное согласование плана миграции или изменения API и стратегии отката перед реализацией.",
+            "humanKind": "plan_approval",
+            "position": {
+              "x": 760,
+              "y": 90
+            }
+          }
+        ],
+        "edges": [
+          {
+            "id": "e-mig-analyst-reviewer",
+            "from": "node-migration-analyst",
+            "to": "node-migration-reviewer",
+            "on": "pass",
+            "label": "На ревью совместимости"
+          },
+          {
+            "id": "e-mig-reviewer-retry",
+            "from": "node-migration-reviewer",
+            "to": "node-migration-analyst",
+            "on": "changes_requested",
+            "label": "Доработать план",
+            "maxTraversals": 1,
+            "onExhausted": "stop"
+          },
+          {
+            "id": "e-mig-reviewer-approval",
+            "from": "node-migration-reviewer",
+            "to": "node-migration-approval",
+            "on": "pass",
+            "label": "На согласование"
+          }
+        ],
+        "policies": {
+          "requireCheckAfterWrite": true,
+          "requireCycleLimits": true
+        }
+      },
+      "version": "wf-3d5a667349a33437"
+    },
+    "saboteur-adversarial": {
+      "graph": {
+        "version": 1,
+        "id": "preset-saboteur-adversarial",
+        "name": "Разработка со взломом тестами (Developer → Saboteur → Check)",
+        "entryNodeId": "node-dev",
+        "nodes": [
+          {
+            "id": "node-dev",
+            "kind": "agent",
+            "label": "Разработчик",
+            "profileId": "developer",
+            "role": "developer",
+            "accessMode": "write",
+            "position": {
+              "x": 80,
+              "y": 90
+            },
+            "description": "Реализуй задачу по требованиям и критериям AC-*. При возврате от Диверсанта исправь реализацию под красный тест, не удаляя и не ослабляя его."
+          },
+          {
+            "id": "node-saboteur",
+            "kind": "agent",
+            "label": "Диверсант",
+            "profileId": "saboteur",
+            "role": "saboteur",
+            "accessMode": "test-write",
+            "position": {
+              "x": 420,
+              "y": 90
+            },
+            "description": "Вслепую (без отчётов разработчика) найди пропущенные граничные сценарии по ТЗ, ответам пользователя и AC-* и попытайся уронить реализацию компилируемыми тестами (**/*.spec.ts, **/*.test.ts, e2e/**).",
+            "contextInputs": [
+              "description",
+              "questions"
+            ]
+          },
+          {
+            "id": "node-check",
+            "kind": "check",
+            "label": "Проверки проекта",
+            "requireCleanTree": true,
+            "position": {
+              "x": 760,
+              "y": 90
+            }
+          },
+          {
+            "id": "node-review",
+            "kind": "human",
+            "label": "Ручная приёмка",
+            "humanKind": "review",
+            "position": {
+              "x": 1100,
+              "y": 90
+            }
+          }
+        ],
+        "edges": [
+          {
+            "id": "e-dev-saboteur",
+            "from": "node-dev",
+            "to": "node-saboteur",
+            "on": "pass",
+            "label": "На взлом тестами"
+          },
+          {
+            "id": "e-saboteur-retry",
+            "from": "node-saboteur",
+            "to": "node-dev",
+            "on": "changes_requested",
+            "label": "Исправить по тесту",
+            "maxTraversals": 1,
+            "onExhausted": "stop"
+          },
+          {
+            "id": "e-saboteur-check",
+            "from": "node-saboteur",
+            "to": "node-check",
+            "on": "pass",
+            "label": "Атаки выдержаны"
+          },
+          {
+            "id": "e-check-retry",
+            "from": "node-check",
+            "to": "node-dev",
+            "on": "check_failed",
+            "label": "Исправить проверки",
+            "maxTraversals": 1,
+            "onExhausted": "stop"
+          },
+          {
+            "id": "e-check-review",
+            "from": "node-check",
+            "to": "node-review",
+            "on": "pass",
+            "label": "На приёмку"
+          }
+        ],
+        "policies": {
+          "requireCheckAfterWrite": true,
+          "requireCycleLimits": true
+        }
+      },
+      "version": "wf-1ce14927501db873"
+    }
+  },
+  "legacyCases": {
+    "basic": {
+      "version": 1,
+      "id": "migrated-pipeline",
+      "name": "Текущий маршрут",
+      "entryNodeId": "stage-1",
+      "nodes": [
+        {
+          "id": "stage-1",
+          "kind": "agent",
+          "label": "Разработчик",
+          "profileId": "developer",
+          "role": "developer",
+          "accessMode": "write",
+          "position": {
+            "x": 70,
+            "y": 90
+          }
+        },
+        {
+          "id": "check-1",
+          "kind": "check",
+          "label": "Проверки проекта",
+          "requireCleanTree": true,
+          "position": {
+            "x": 410,
+            "y": 90
+          }
+        },
+        {
+          "id": "stage-2",
+          "kind": "agent",
+          "label": "Ревьюер",
+          "profileId": "reviewer",
+          "role": "reviewer",
+          "accessMode": "read-only",
+          "position": {
+            "x": 750,
+            "y": 90
+          }
+        },
+        {
+          "id": "human-review",
+          "kind": "human",
+          "label": "Ручная приёмка",
+          "humanKind": "review",
+          "position": {
+            "x": 750,
+            "y": 320
+          }
+        }
+      ],
+      "edges": [
+        {
+          "id": "pass-1",
+          "from": "stage-1",
+          "to": "check-1",
+          "on": "pass",
+          "label": "На проверку"
+        },
+        {
+          "id": "check-pass-2",
+          "from": "check-1",
+          "to": "stage-2",
+          "on": "pass",
+          "label": "Проверки пройдены"
+        },
+        {
+          "id": "check-retry-3",
+          "from": "check-1",
+          "to": "stage-1",
+          "on": "check_failed",
+          "label": "Исправить ошибки",
+          "maxTraversals": 1,
+          "onExhausted": "stop"
+        },
+        {
+          "id": "pass-4",
+          "from": "stage-2",
+          "to": "human-review",
+          "on": "pass",
+          "label": "Далее"
+        },
+        {
+          "id": "retry-5",
+          "from": "stage-2",
+          "to": "stage-1",
+          "on": "changes_requested",
+          "label": "На доработку",
+          "maxTraversals": 1,
+          "onExhausted": "stop"
+        }
+      ],
+      "policies": {
+        "requireCheckAfterWrite": true,
+        "requireCycleLimits": true
+      }
+    },
+    "localFull": {
+      "version": 1,
+      "id": "migrated-pipeline",
+      "name": "Текущий маршрут",
+      "entryNodeId": "stage-1",
+      "nodes": [
+        {
+          "id": "stage-1",
+          "kind": "agent",
+          "label": "Аналитик",
+          "profileId": "analyst",
+          "role": "analyst",
+          "accessMode": "read-only",
+          "position": {
+            "x": 70,
+            "y": 90
+          }
+        },
+        {
+          "id": "stage-2",
+          "kind": "agent",
+          "label": "Ревьюер плана",
+          "profileId": "plan-reviewer",
+          "role": "plan-reviewer",
+          "accessMode": "read-only",
+          "position": {
+            "x": 410,
+            "y": 90
+          }
+        },
+        {
+          "id": "stage-3",
+          "kind": "agent",
+          "label": "Разработчик",
+          "profileId": "developer",
+          "role": "developer",
+          "accessMode": "write",
+          "position": {
+            "x": 750,
+            "y": 90
+          }
+        },
+        {
+          "id": "stage-4",
+          "kind": "agent",
+          "label": "Тестировщик",
+          "profileId": "tester",
+          "role": "tester",
+          "accessMode": "read-only",
+          "position": {
+            "x": 750,
+            "y": 320
+          }
+        },
+        {
+          "id": "check-4",
+          "kind": "check",
+          "label": "Проверки проекта",
+          "requireCleanTree": true,
+          "position": {
+            "x": 410,
+            "y": 320
+          }
+        },
+        {
+          "id": "stage-5",
+          "kind": "agent",
+          "label": "Ревьюер",
+          "profileId": "reviewer",
+          "role": "reviewer",
+          "accessMode": "read-only",
+          "position": {
+            "x": 70,
+            "y": 320
+          }
+        },
+        {
+          "id": "human-review",
+          "kind": "human",
+          "label": "Ручная приёмка",
+          "humanKind": "review",
+          "position": {
+            "x": 70,
+            "y": 550
+          }
+        },
+        {
+          "id": "action-squash-merge",
+          "kind": "action",
+          "label": "Squash-слияние",
+          "action": "squash_merge",
+          "position": {
+            "x": 410,
+            "y": 550
+          }
+        }
+      ],
+      "edges": [
+        {
+          "id": "edge-review-merge",
+          "from": "human-review",
+          "to": "action-squash-merge",
+          "on": "pass",
+          "label": "Принято"
+        },
+        {
+          "id": "pass-1",
+          "from": "stage-1",
+          "to": "stage-2",
+          "on": "pass",
+          "label": "Далее"
+        },
+        {
+          "id": "pass-2",
+          "from": "stage-2",
+          "to": "stage-3",
+          "on": "pass",
+          "label": "Далее"
+        },
+        {
+          "id": "plan-retry-3",
+          "from": "stage-2",
+          "to": "stage-1",
+          "on": "changes_requested",
+          "label": "Доработать план",
+          "maxTraversals": 1,
+          "onExhausted": "stop"
+        },
+        {
+          "id": "pass-4",
+          "from": "stage-3",
+          "to": "stage-4",
+          "on": "pass",
+          "label": "Далее"
+        },
+        {
+          "id": "pass-5",
+          "from": "stage-4",
+          "to": "check-4",
+          "on": "pass",
+          "label": "На проверку"
+        },
+        {
+          "id": "check-pass-6",
+          "from": "check-4",
+          "to": "stage-5",
+          "on": "pass",
+          "label": "Проверки пройдены"
+        },
+        {
+          "id": "check-retry-7",
+          "from": "check-4",
+          "to": "stage-3",
+          "on": "check_failed",
+          "label": "Исправить ошибки",
+          "maxTraversals": 1,
+          "onExhausted": "stop"
+        },
+        {
+          "id": "pass-8",
+          "from": "stage-5",
+          "to": "human-review",
+          "on": "pass",
+          "label": "Далее"
+        },
+        {
+          "id": "retry-9",
+          "from": "stage-5",
+          "to": "stage-3",
+          "on": "changes_requested",
+          "label": "На доработку",
+          "maxTraversals": 1,
+          "onExhausted": "stop"
+        }
+      ],
+      "policies": {
+        "requireCheckAfterWrite": true,
+        "requireCycleLimits": true
+      }
+    },
+    "customRoutes": {
+      "version": 1,
+      "id": "migrated-pipeline",
+      "name": "Текущий маршрут",
+      "entryNodeId": "stage-1",
+      "nodes": [
+        {
+          "id": "stage-1",
+          "kind": "agent",
+          "label": "Разработчик",
+          "profileId": "developer",
+          "role": "developer",
+          "accessMode": "write",
+          "position": {
+            "x": 70,
+            "y": 90
+          }
+        },
+        {
+          "id": "stage-2",
+          "kind": "agent",
+          "label": "Тестировщик",
+          "profileId": "tester",
+          "role": "tester",
+          "accessMode": "read-only",
+          "position": {
+            "x": 410,
+            "y": 90
+          }
+        },
+        {
+          "id": "check-2",
+          "kind": "check",
+          "label": "Проверки проекта",
+          "requireCleanTree": true,
+          "position": {
+            "x": 750,
+            "y": 90
+          }
+        },
+        {
+          "id": "stage-3",
+          "kind": "agent",
+          "label": "Ревьюер",
+          "profileId": "reviewer",
+          "role": "reviewer",
+          "accessMode": "read-only",
+          "position": {
+            "x": 750,
+            "y": 320
+          }
+        },
+        {
+          "id": "human-review",
+          "kind": "human",
+          "label": "Ручная приёмка",
+          "humanKind": "review",
+          "position": {
+            "x": 410,
+            "y": 320
+          }
+        }
+      ],
+      "edges": [
+        {
+          "id": "pass-1",
+          "from": "stage-1",
+          "to": "stage-2",
+          "on": "pass",
+          "label": "Далее"
+        },
+        {
+          "id": "pass-2",
+          "from": "stage-2",
+          "to": "check-2",
+          "on": "pass",
+          "label": "На проверку"
+        },
+        {
+          "id": "check-pass-3",
+          "from": "check-2",
+          "to": "stage-3",
+          "on": "pass",
+          "label": "Проверки пройдены"
+        },
+        {
+          "id": "check-retry-4",
+          "from": "check-2",
+          "to": "stage-1",
+          "on": "check_failed",
+          "label": "Исправить ошибки",
+          "maxTraversals": 3,
+          "onExhausted": "ask"
+        },
+        {
+          "id": "pass-5",
+          "from": "stage-3",
+          "to": "human-review",
+          "on": "pass",
+          "label": "Далее"
+        },
+        {
+          "id": "retry-6",
+          "from": "stage-3",
+          "to": "stage-1",
+          "on": "changes_requested",
+          "label": "На доработку",
+          "maxTraversals": 2,
+          "onExhausted": "stop"
+        }
+      ],
+      "policies": {
+        "requireCheckAfterWrite": true,
+        "requireCycleLimits": true
+      }
+    }
+  }
+}

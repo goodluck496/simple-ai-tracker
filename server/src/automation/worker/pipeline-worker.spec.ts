@@ -14,6 +14,36 @@ import { WorktreePreparation } from './worktree-preparation.js';
 import { AutomationTool } from '../../../../shared/automation/protocol.js';
 import { WorkflowActionKind, WorkflowEdgeTrigger, WorkflowNodeKind } from '../../../../shared/automation/workflow-graph.js';
 
+test('worker leaves an empty queue untouched and does not claim after stop', async () => {
+  const calls: string[] = [];
+  const worker = new PipelineWorker({ async call<T>(name: string): Promise<T> {
+    calls.push(name);
+    return null as T;
+  } }, 'empty-worker');
+  assert.equal(await worker.tick(), false);
+  assert.deepEqual(calls, [AutomationTool.Claim]);
+  worker.stop();
+  assert.equal(await worker.tick(), false);
+  assert.deepEqual(calls, [AutomationTool.Claim]);
+});
+
+test('worker releases a claim once when stopped while claiming without preparing an attempt', async () => {
+  const calls: { name: string; args: Record<string, unknown> }[] = [];
+  const worker = new PipelineWorker({ async call<T>(name: string, args = {}): Promise<T> {
+    calls.push({ name, args });
+    if (name === AutomationTool.Claim) {
+      worker.stop();
+      return { id: 'stopped-run', leaseToken: 'stopped-lease' } as T;
+    }
+    return undefined as T;
+  } }, 'stopped-worker');
+  assert.equal(await worker.tick(), true);
+  assert.equal(await worker.tick(), false);
+  assert.deepEqual(calls.map(call => call.name), [AutomationTool.Claim, AutomationTool.Fail]);
+  assert.equal(calls[1].args.id, 'stopped-run');
+  assert.equal(calls[1].args.leaseToken, 'stopped-lease');
+});
+
 test('worker replays startup check evidence after lost acknowledgement without rerunning the command', async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), 'sc-'));
   const repo = path.join(root, 'r');

@@ -197,4 +197,56 @@ describe('HTTP API', () => {
     assert.equal(response.status, 200);
     assert.match(text, /tracker_get_task/);
   });
+
+  it('S1: закрепляет контракты маршрутов автоматизации и preflight (успех и ошибки)', async () => {
+    const catalog = await request<{ roles: string[]; runners: string[] }>('/api/automation/catalog');
+    assert.equal(catalog.status, 200);
+    assert.ok(catalog.body.roles.includes('developer'));
+    assert.ok(catalog.body.runners.includes('codex'));
+
+    const settings = await request<{ repositoryPath: string; pipeline: string[] }>('/api/automation/settings');
+    assert.equal(settings.status, 200);
+    assert.equal(typeof settings.body.repositoryPath, 'string');
+    assert.ok(Array.isArray(settings.body.pipeline));
+
+    const runsList = await request<{ runs: unknown[]; activeTaskIds: string[]; tasks: unknown[] }>('/api/automation/runs');
+    assert.equal(runsList.status, 200);
+    assert.ok(Array.isArray(runsList.body.runs));
+    assert.ok(Array.isArray(runsList.body.activeTaskIds));
+    assert.ok(Array.isArray(runsList.body.tasks));
+
+    const queue = await request<{ items: unknown[]; host: unknown; serverTime: string }>('/api/automation/queue');
+    assert.equal(queue.status, 200);
+    assert.ok(Array.isArray(queue.body.items));
+    assert.equal(typeof queue.body.serverTime, 'string');
+
+    const missingRun = await request<{ error: { code: string } }>('/api/automation/runs/run-does-not-exist');
+    assert.equal(missingRun.status, 404);
+    assert.equal(missingRun.body.error.code, 'TASK_NOT_FOUND');
+
+    const badEventId = await request<{ error: { code: string } }>('/api/automation/runs/run-1?eventId=abc');
+    assert.equal(badEventId.status, 400);
+    assert.equal(badEventId.body.error.code, 'VALIDATION_FAILED');
+
+    const preflight = await request<{ ok: boolean; issues: unknown[]; checkedAt: string }>('/api/automation/preflight');
+    assert.equal(preflight.status, 200);
+    assert.equal(typeof preflight.body.ok, 'boolean');
+    assert.ok(Array.isArray(preflight.body.issues));
+
+    const badLaunchPreflight = await request<{ error: { code: string } }>('/api/automation/launch-preflight', {
+      method: 'POST',
+      body: JSON.stringify({}),
+    });
+    assert.equal(badLaunchPreflight.status, 400);
+    assert.equal(badLaunchPreflight.body.error.code, 'VALIDATION_FAILED');
+
+    const task = app.taskService.createTask({ title: 'S1 launch preflight task' });
+    const launchPreflight = await request<{ firstNode: string | null; profiles: unknown[]; problems: string[] }>('/api/automation/launch-preflight', {
+      method: 'POST',
+      body: JSON.stringify({ taskId: task.id }),
+    });
+    assert.equal(launchPreflight.status, 200);
+    assert.ok(Array.isArray(launchPreflight.body.profiles));
+    assert.ok(Array.isArray(launchPreflight.body.problems));
+  });
 });

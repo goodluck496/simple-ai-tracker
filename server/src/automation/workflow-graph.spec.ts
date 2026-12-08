@@ -1,6 +1,8 @@
 import { PipelinePolicy } from '../../../shared/automation/pipeline-policy.js';
 import { WorkflowEngine } from '../../../shared/automation/workflow-engine.js';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
 import test from 'node:test';
 import {
   AGENT_ROLES,
@@ -319,4 +321,57 @@ test('SAT-118: Saboteur preset builds, validates, persists and rejects full writ
   const legacyValidated = validator.validate(fixtureSettings());
   assert.equal(legacyValidated.saboteurTypecheck, undefined);
   assert.equal(legacyValidated.saboteurTestRun, undefined);
+});
+
+test('S1: WORKFLOW_PRESETS order, graphs, versions, legacy fromSettings and explicit workflowGraph match baseline', () => {
+  const baselinePath = path.resolve(import.meta.dirname, '__fixtures__/workflow-migration.baseline.json');
+  const baseline = JSON.parse(readFileSync(baselinePath, 'utf8')) as {
+    presetIds: string[];
+    presets: Record<string, { graph: WorkflowGraph; version: string }>;
+    legacyCases: Record<string, WorkflowGraph>;
+  };
+
+  const base = fixtureSettings({
+    saboteurTypecheck: { command: 'node', args: ['tc.mjs', '{files}'] },
+    saboteurTestRun: { command: 'node', args: ['test.mjs', '{files}'] },
+  });
+
+  assert.equal(WORKFLOW_PRESETS.length, 11);
+  assert.deepEqual(WORKFLOW_PRESETS.map((p) => p.id), baseline.presetIds);
+
+  for (const preset of WORKFLOW_PRESETS) {
+    const graph = preset.build(base);
+    assert.deepEqual(graph, baseline.presets[preset.id].graph, `Preset ${preset.id} graph must match baseline`);
+    assert.equal(WorkflowEngine.version(graph), baseline.presets[preset.id].version, `Preset ${preset.id} version must match baseline`);
+  }
+
+  assert.deepEqual(WorkflowMigration.fromSettings(base), baseline.legacyCases.basic);
+  assert.deepEqual(
+    WorkflowMigration.fromSettings({
+      ...base,
+      pipeline: ['analyst', 'plan-reviewer', 'developer', 'tester', 'reviewer'],
+      mergePolicy: MergePolicy.Local,
+    }),
+    baseline.legacyCases.localFull,
+  );
+  assert.deepEqual(
+    WorkflowMigration.fromSettings({
+      ...base,
+      pipeline: ['developer', 'tester', 'reviewer'],
+      pipelineRoutes: [
+        { from: 'tester', passTo: 'reviewer', retry: { to: 'developer', limit: 3, exhausted: 'ask' } },
+        { from: 'reviewer', passTo: null, retry: { to: 'developer', limit: 2, exhausted: 'stop' } },
+      ],
+    }),
+    baseline.legacyCases.customRoutes,
+  );
+
+  // Explicit workflowGraph overrides legacy pipeline
+  const explicitGraph = WORKFLOW_PRESETS[0].build(base);
+  const resolvedExplicit = WorkflowEngine.resolveGraph({ ...base, workflowGraph: explicitGraph });
+  assert.deepEqual(resolvedExplicit, explicitGraph);
+  assert.equal(WorkflowEngine.version(resolvedExplicit), baseline.presets[WORKFLOW_PRESETS[0].id].version);
+
+  const resolvedLegacy = WorkflowEngine.resolveGraph(base);
+  assert.deepEqual(resolvedLegacy, baseline.legacyCases.basic);
 });

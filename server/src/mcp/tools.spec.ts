@@ -1,4 +1,7 @@
 import assert from 'node:assert/strict';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { describe, it, beforeEach } from 'node:test';
 import { createContainer, type AppContainer } from '../bootstrap/container.js';
 import { NodeSqliteDatabase } from '../db/node-sqlite-database.js';
@@ -236,5 +239,59 @@ describe('MCP-инструменты', () => {
 
     const unknown = await registry.call('tracker_nope', {});
     assert.equal(unknown.isError, true);
+  });
+
+  it('S1: definitions() совпадает с эталонным каталогом (порядок, описания, схемы)', () => {
+    const baselinePath = path.resolve(import.meta.dirname, '__fixtures__/tool-definitions.baseline.json');
+    const baseline = JSON.parse(readFileSync(baselinePath, 'utf8'));
+    assert.deepEqual(registry.definitions(), baseline);
+  });
+
+  it('S1: call выбирает workspace и проверяет content/isError для валидных и ошибочных вызовов', async () => {
+    const root = mkdtempSync(path.join(os.tmpdir(), 'sat-mcp-ws-'));
+    const multi = createContainer({
+      config: {
+        appRoot: root,
+        dbPath: path.join(root, 'data', 'tracker.db'),
+        imagesDir: path.join(root, 'data', 'images'),
+        backupDir: path.join(root, 'data', 'backups'),
+      },
+      logger: new SilentLogger(),
+    });
+    try {
+      multi.taskService.createTask({ title: 'Alpha workspace task' });
+      multi.workspaceManager.create('beta');
+      multi.workspaceManager.within('beta', () => {
+        multi.taskService.createTask({ title: 'Beta workspace task' });
+      });
+      const wsRegistry = new TrackerToolRegistry(multi);
+
+      const alphaTask = await wsRegistry.call('tracker_get_task', { workspace: 'default', id: 'SAT-1' });
+      assert.equal(alphaTask.isError, undefined);
+      assert.equal(alphaTask.content.length, 1);
+      assert.equal((parse(alphaTask) as { title: string }).title, 'Alpha workspace task');
+
+      const betaTask = await wsRegistry.call('tracker_get_task', { workspace: 'beta', id: 'SAT-1' });
+      assert.equal(betaTask.isError, undefined);
+      assert.equal(betaTask.content.length, 1);
+      assert.equal((parse(betaTask) as { title: string }).title, 'Beta workspace task');
+
+      const missingArg = await wsRegistry.call('tracker_get_task', { workspace: 'beta' });
+      assert.equal(missingArg.isError, true);
+      assert.equal(missingArg.content.length, 1);
+      assert.match(textOf(missingArg), /VALIDATION_FAILED/);
+
+      const unknownTool = await wsRegistry.call('tracker_nonexistent_s1', { workspace: 'beta' });
+      assert.equal(unknownTool.isError, true);
+      assert.equal(unknownTool.content.length, 1);
+      assert.match(textOf(unknownTool), /tracker_nonexistent_s1/);
+
+      // Ensure beta error did not mutate default workspace
+      const alphaList = parse(await wsRegistry.call('tracker_list_tasks', { workspace: 'default' })) as { title: string }[];
+      assert.deepEqual(alphaList.map((item) => item.title), ['Alpha workspace task']);
+    } finally {
+      multi.close();
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 });
