@@ -10,7 +10,9 @@ export const AGENT_OUTCOME_SCHEMA = {
     screenshots: { type: 'array', items: { type: 'string' } },
     decomposition: { type: 'array', items: { type: 'object', additionalProperties: false,
       properties: { key: { type: 'string' }, title: { type: 'string' }, description: { type: 'string' }, plan: { type: 'string' },
-        dependsOn: { type: 'array', items: { type: 'string' } } }, required: ['key', 'title', 'description', 'plan', 'dependsOn'] } },
+        dependsOn: { type: 'array', items: { type: 'string' } },
+        touchedFiles: { type: ['array', 'null'], items: { type: 'string' } } },
+      required: ['key', 'title', 'description', 'plan', 'dependsOn', 'touchedFiles'] } },
   },
   required: ['verdict', 'summary', 'questions', 'plan', 'commitMessage', 'decomposition', 'screenshots'],
 } as const;

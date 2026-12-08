@@ -38,5 +38,28 @@ test('custom pipelines run only selected roles; readonly results do not merge or
     const smallerTeam = { ...settings, pipeline: ['analyst', 'developer', 'reviewer'] };
     assert.equal(PipelinePolicy.canDecompose(smallerTeam), false, 'Existing snapshots use their original decomposition rules');
     assert.equal(PipelinePolicy.canDecompose(smallerTeam, true), true);
+
+    const routedTeam = { ...settings, pipeline: ['router', 'analyst', 'plan-reviewer', 'developer', 'tester', 'reviewer'] };
+    const snap = (complexity: 'simple' | 'normal' | 'complex', estimatedFileCount?: number) => ({
+      decision: {
+        version: 1 as const,
+        complexity,
+        risk: 'medium' as const,
+        uncertainty: 'low' as const,
+        ...(estimatedFileCount !== undefined ? { estimatedFileCount } : {}),
+        reason: 'test',
+        brief: { goal: 'g', scope: 's', criteria: [{ id: 'AC-1', requirement: 'r', method: 'unit' as const }] },
+        assignments: [],
+      },
+      sourceDescription: '',
+      createdAt: '',
+    });
+    assert.deepEqual(PipelinePolicy.decompositionMode({ settings: routedTeam, taskType: 'task', routing: snap('complex') }), { allowed: true, required: true });
+    assert.equal(PipelinePolicy.decompositionMode({ settings: routedTeam, taskType: 'task', routing: snap('normal', 5) }).allowed, false);
+    assert.deepEqual(PipelinePolicy.decompositionMode({ settings: routedTeam, taskType: 'task', routing: snap('normal', 6) }), { allowed: true, required: true });
+    assert.equal(PipelinePolicy.decompositionMode({ settings: routedTeam, taskType: 'task', routing: snap('normal') }).allowed, false);
+    assert.deepEqual(PipelinePolicy.decompositionMode({ settings: routedTeam, taskType: 'feature', routing: snap('normal', 2) }), { allowed: true, required: false });
+    assert.equal(PipelinePolicy.decompositionMode({ settings: routedTeam, taskType: 'bug', routing: snap('complex', 10) }).allowed, false);
+    assert.equal(PipelinePolicy.decompositionMode({ settings: routedTeam, taskType: 'task', routing: snap('complex', 10), isChildRun: true }).allowed, false);
   } finally { app.close(); }
 });

@@ -1,6 +1,20 @@
 import { AgentRole, AUTOMATION_LIMITS, EVIDENCE_AGENT_ROLES, TEST_WRITABLE_AGENT_ROLES, WRITABLE_AGENT_ROLES, type AutomationSettings, type PipelineRoute } from './contracts.js';
 import { WorkflowNodeKind } from './workflow-graph.js';
 import type { FeatureExecution } from './decomposition.js';
+import type { RoutingSnapshot } from './task-routing.js';
+
+export type DecompositionTaskType = 'feature' | 'task' | 'bug';
+export interface DecompositionPolicyInput {
+  settings: AutomationSettings;
+  taskType: DecompositionTaskType;
+  routing?: RoutingSnapshot;
+  isChildRun?: boolean;
+}
+export interface DecompositionPolicyResult {
+  allowed: boolean;
+  required: boolean;
+  reason?: string;
+}
 
 /** Execution is derived from selected stages, never from a named team preset. */
 export class PipelinePolicy {
@@ -165,22 +179,56 @@ export class PipelinePolicy {
       ?? feature?.finalDeveloperStage
       ?? settings.pipeline.findIndex(id => settings.agents.some(agent => agent.id === id && WRITABLE_AGENT_ROLES.includes(agent.role)));
   }
-  public static checkAt(settings: AutomationSettings, stage: number, feature?: FeatureExecution): boolean {
+  public static checkAt(settings: AutomationSettings, stage: number, feature?: FeatureExecution, hasDag = false): boolean {
     const roles = this.roles(settings);
     // The aggregate developer is reserved for repairs and skipped on the initial delivery.
-    if (feature && !roles.includes(AgentRole.Tester)) return stage === roles.length - 1 && roles[stage] === AgentRole.Reviewer;
+    if ((feature || hasDag) && !roles.includes(AgentRole.Tester)) return stage === roles.length - 1 && roles[stage] === AgentRole.Reviewer;
     if (roles[stage] === AgentRole.Tester) return true;
     return WRITABLE_AGENT_ROLES.includes(roles[stage]) && !roles.slice(stage + 1).some(role => WRITABLE_AGENT_ROLES.includes(role) || role === AgentRole.Tester);
   }
-  public static reportsAcceptance(settings: AutomationSettings, stage: number): boolean {
+  public static reportsAcceptance(settings: AutomationSettings, stage: number, feature?: FeatureExecution, hasDag = false): boolean {
     const roles = this.roles(settings);
     if (roles.includes(AgentRole.Tester)) return roles[stage] === AgentRole.Tester;
-    return this.checkAt(settings, stage);
+    return this.checkAt(settings, stage, feature, hasDag);
   }
   public static canDecompose(settings: AutomationSettings, allowWithoutTester = false): boolean {
     if (settings.workflowGraph && !this.writes(settings)) return false;
     const roles = this.roles(settings).filter(role => role !== AgentRole.PlanReviewer).join(',');
     return !settings.pipelineRoutes?.length && (roles === 'analyst,developer,tester,reviewer' || (allowWithoutTester && roles === 'analyst,developer,reviewer'));
+  }
+  public static canDecomposeRoute(settings: AutomationSettings): boolean {
+    if (!this.writes(settings)) return false;
+    if (settings.workflowGraph) {
+      const roles = new Set(settings.workflowGraph.nodes
+        .flatMap(node => node.kind === WorkflowNodeKind.Agent && node.role ? [node.role] : []));
+      return roles.has(AgentRole.Analyst) && roles.has(AgentRole.Developer) && roles.has(AgentRole.Reviewer);
+    }
+    if (settings.pipelineRoutes?.length) return false;
+    const roles = this.roles(settings);
+    const analystIdx = roles.indexOf(AgentRole.Analyst);
+    const developerIdx = roles.indexOf(AgentRole.Developer);
+    const reviewerIdx = roles.lastIndexOf(AgentRole.Reviewer);
+    return analystIdx >= 0 && developerIdx > analystIdx && reviewerIdx > developerIdx;
+  }
+  public static decompositionMode(input: DecompositionPolicyInput): DecompositionPolicyResult {
+    if (input.isChildRun) {
+      return { allowed: false, required: false, reason: 'Дочерний запуск DAG не может декомпозироваться повторно.' };
+    }
+    if (input.taskType === 'bug') {
+      return { allowed: false, required: false, reason: 'Авто-декомпозиция не применяется к задачам типа bug.' };
+    }
+    if (!this.canDecomposeRoute(input.settings)) {
+      return { allowed: false, required: false, reason: 'Выбранный маршрут не поддерживает декомпозицию.' };
+    }
+    const decision = input.routing?.decision;
+    const isComplex = decision?.complexity === 'complex'
+      || (decision?.estimatedFileCount !== undefined && decision.estimatedFileCount > 5);
+    if (input.taskType === 'task') {
+      return isComplex
+        ? { allowed: true, required: true }
+        : { allowed: false, required: false, reason: 'Для обычной задачи декомпозиция включается при complexity="complex" или estimatedFileCount > 5.' };
+    }
+    return { allowed: true, required: false };
   }
   public static needsPlan(settings: AutomationSettings, hasPlan: boolean): boolean {
     const roles = this.roles(settings); const writer = roles.findIndex(role => WRITABLE_AGENT_ROLES.includes(role));

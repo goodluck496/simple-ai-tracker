@@ -27,14 +27,14 @@ test('plan review approves the current proposal before creating feature children
     assert.throws(() => service.configure({ ...settings, pipeline: [...settings.pipeline, 'plan-reviewer'] }), /после последнего аналитика/);
     settings.pipeline.splice(1, 0, 'plan-reviewer');
     service.configure(settings);
-    const task = app.taskService.createTask({ title: 'Feature with a reviewed split', description: 'Initial requirements' });
+    const task = app.taskService.createTask({ title: 'Feature with a reviewed split', type: 'feature', description: 'Initial requirements' });
     const queued = service.enqueue(task.id);
     const run = service.claim('fixture')!;
     const finish = (outcome: Parameters<typeof service.completeStage>[2]) =>
       service.completeStage(queued.id, run.leaseToken!, outcome, `sat/${queued.id}`, 'a'.repeat(40));
     const decomposition = [
-      { key: 'first', title: 'First', description: 'Implement the first part', plan: '1. Implement first.', dependsOn: [] },
-      { key: 'second', title: 'Second', description: 'Implement the second part', plan: '1. Implement second.', dependsOn: ['first'] },
+      { key: 'first', title: 'First', description: 'Implement the first part', plan: '1. Implement first.', dependsOn: [], touchedFiles: ['src/first.ts'] },
+      { key: 'second', title: 'Second', description: 'Implement the second part', plan: '1. Implement second.', dependsOn: ['first'], touchedFiles: ['src/second.ts'] },
     ];
     finish({ verdict: 'pass', summary: 'Draft', plan: '1. Deliver two parts.', decomposition });
     assert.equal(app.taskService.getTaskCard(task.id).subtasks.length, 0);
@@ -44,11 +44,14 @@ test('plan review approves the current proposal before creating feature children
     assert.equal(app.taskService.getTaskCard(task.id).subtasks.length, 0);
     finish({ verdict: 'pass', summary: 'Updated draft', plan: '1. Deliver two updated parts.', decomposition });
     const approved = finish({ verdict: 'pass', summary: 'Reviewed the new draft' });
-    assert.equal(approved.stage, 2);
-    assert.equal(approved.feature?.children[0].developerStage, 2);
+    assert.equal(approved.status, 'waiting');
+    assert.equal(approved.dag?.phase, 'draft');
     assert.equal(approved.planProposal, undefined);
-    assert.equal(app.taskService.getTaskCard(task.id).subtasks.length, 2);
+    assert.equal(app.taskService.getTaskCard(task.id).subtasks.length, 0, 'Children are created only after DAG confirmation');
     assert.equal(app.taskService.getTaskCard(task.id).plan?.content, '1. Deliver two updated parts.');
+    const confirmed = service.confirmDag(approved.id, approved.dag!.revision);
+    assert.equal(confirmed.dag.phase, 'confirmed');
+    assert.equal(app.taskService.getTaskCard(task.id).subtasks.length, 2);
   } finally { app.close(); }
 });
 

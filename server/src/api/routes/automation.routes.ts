@@ -27,6 +27,14 @@ export function registerAutomationRoutes(router: Router, app: AppContainer): voi
   router.post('/api/automation/improvements/evaluate', ({ res }) => sendJson(res, 200, app.automationService.evaluateSelfImprovement()));
   router.post('/api/automation/runs/:id/accept-manually', ({ params, res }) =>
     sendJson(res, 200, { run: app.automationService.acceptManually(params.id) }));
+  router.get('/api/automation/tasks/:id/dag', ({ params, res }) =>
+    sendJson(res, 200, app.automationService.getTaskDag(params.id) ?? { dag: null }));
+  router.get('/api/automation/runs/:id/dag', ({ params, res }) =>
+    sendJson(res, 200, app.automationService.getRunDag(params.id)));
+  router.patch('/api/automation/runs/:id/dag', ({ params, body, res }) =>
+    sendJson(res, 200, app.automationService.updateDagEdges(params.id, bodyField(body, 'expectedRevision'), bodyField(body, 'edges'))));
+  router.post('/api/automation/runs/:id/dag/confirm', ({ params, body, res }) =>
+    sendJson(res, 200, app.automationService.confirmDag(params.id, bodyField(body, 'expectedRevision'))));
   router.get('/api/automation/tasks/:id/preview-patch', ({ params, res }) =>
     sendJson(res, 200, app.automationService.taskReviewState(params.id)));
   router.post('/api/automation/tasks/:id/preview-patch', ({ params, body, res }) =>

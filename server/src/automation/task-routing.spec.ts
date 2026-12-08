@@ -236,3 +236,49 @@ test('a routed writer retries the current stage when a claimed pass has no check
     assert.match(result.summary, /AC-1.*worker check evidence/);
   } finally { app.close(); }
 });
+
+test('router validates estimatedFileCount and unlocks required decomposition for complex tasks after routing', () => {
+  const config = settings();
+  const parsed = TaskRouting.parse(JSON.stringify({ ...decision(), estimatedFileCount: 6 }), config, 0);
+  assert.equal(parsed.estimatedFileCount, 6);
+  const legacyParsed = TaskRouting.parse(JSON.stringify(decision()), config, 0);
+  assert.equal(legacyParsed.estimatedFileCount, undefined);
+  assert.throws(() => TaskRouting.parse(JSON.stringify({ ...decision(), estimatedFileCount: -1 }), config, 0), /Invalid router decision/);
+  assert.throws(() => TaskRouting.parse(JSON.stringify({ ...decision(), estimatedFileCount: 2.5 }), config, 0), /Invalid router decision/);
+
+  const app = createContainer({ config: { dbPath: ':memory:' }, logger: new SilentLogger() });
+  try {
+    const service = app.automationService;
+    service.configure(config);
+    const task = app.taskService.createTask({ title: 'Complex routed task', type: 'task', description: 'Touches 6+ modules' });
+    const queued = service.enqueue(task.id);
+    assert.equal(queued.decompositionAllowed, false, 'Before routing, normal task has decompositionAllowed=false');
+    const run = service.claim('router-worker')!;
+    const token = run.leaseToken!;
+    service.beginStage(run.id, token);
+    const afterRouter = service.completeStage(run.id, token, {
+      verdict: 'pass',
+      summary: 'Routed as complex',
+      plan: JSON.stringify({ ...decision(), complexity: 'complex', estimatedFileCount: 6 }),
+    }, `sat/${run.id}`, 'a'.repeat(40));
+    assert.equal(afterRouter.decompositionAllowed, true, 'Router complex decision must unlock decomposition');
+    assert.equal(afterRouter.routing?.decision.estimatedFileCount, 6);
+
+    // Empty decomposition on required complex task must throw recoverable validation error
+    service.beginStage(run.id, token);
+    assert.throws(() => service.completeStage(run.id, token, {
+      verdict: 'pass',
+      summary: 'No split',
+      plan: '# Single plan',
+      decomposition: [],
+    }, `sat/${run.id}`, 'a'.repeat(40)), /декомпозиции/);
+
+    // Questions verdict still works normally without decomposition
+    const asked = service.completeStage(run.id, token, {
+      verdict: 'questions',
+      summary: 'Need clarification',
+      questions: ['Clarify scope?'],
+    }, `sat/${run.id}`, 'a'.repeat(40));
+    assert.equal(asked.status, 'waiting');
+  } finally { app.close(); }
+});

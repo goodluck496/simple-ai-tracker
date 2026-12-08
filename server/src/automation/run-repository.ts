@@ -91,6 +91,21 @@ export class AgentRunRepository {
     const row = this.db.prepare('SELECT payload FROM agent_runs WHERE status = ? ORDER BY updated_at ASC, id ASC LIMIT 1').get<{ payload: string }>([RunStatus.Queued]);
     return row ? JSON.parse(row.payload) as AgentRun : undefined;
   }
+  public dagParentsActive(): AgentRun[] {
+    return this.db.prepare(`SELECT payload FROM agent_runs WHERE status = ? AND json_extract(payload, '$.dag.phase') IN ('confirmed', 'running') ORDER BY updated_at ASC, id ASC`)
+      .all<{ payload: string }>([RunStatus.Waiting])
+      .map(({ payload }) => JSON.parse(payload) as AgentRun);
+  }
+  public dagChildren(parentRunId: string): AgentRun[] {
+    return this.db.prepare(`SELECT payload FROM agent_runs WHERE json_extract(payload, '$.dagParentRunId') = ? ORDER BY updated_at ASC, id ASC`)
+      .all<{ payload: string }>([parentRunId])
+      .map(({ payload }) => JSON.parse(payload) as AgentRun);
+  }
+  public latestTaskDagRun(taskId: string): AgentRun | undefined {
+    const row = this.db.prepare(`SELECT payload FROM agent_runs WHERE task_id = ? AND json_extract(payload, '$.dag.version') = 2 ORDER BY updated_at DESC, id DESC LIMIT 1`)
+      .get<{ payload: string }>([taskId]);
+    return row ? JSON.parse(row.payload) as AgentRun : undefined;
+  }
   public hasActive(taskId: string): boolean {
     const placeholders = ACTIVE_RUN_STATUSES.map(() => '?').join(',');
     return !!this.db.prepare(`SELECT id FROM agent_runs WHERE task_id = ? AND status IN (${placeholders}) LIMIT 1`).get([taskId, ...ACTIVE_RUN_STATUSES]);

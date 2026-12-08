@@ -154,6 +154,12 @@
 
       <p-tabpanels>
         <p-tabpanel value="overview">
+          @if (dagHasDraft()) {
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:10px;padding:8px 12px;border-radius:8px;background:rgba(245,158,11,0.14);border:1px solid rgba(245,158,11,0.5);">
+              <span>Черновик графа подзадач (Task DAG) ожидает подтверждения перед запуском.</span>
+              <p-button label="Открыть граф и подтвердить" icon="pi pi-sitemap" severity="warn" size="small" (onClick)="onTabChange('plan')" />
+            </div>
+          }
           <ng-container [ngTemplateOutlet]="overviewPanel" />
         </p-tabpanel>
 
@@ -208,6 +214,13 @@
                       ></p-button>
                     </div>
                   }
+
+                  <sat-task-dag
+                    [taskId]="card.id"
+                    (taskOpened)="openTask($event)"
+                    (confirmed)="store.reloadOpenCard()"
+                    (draftDetected)="dagHasDraft.set($event)"
+                  />
 
                   <sat-plan-viewer [attachments]="card.attachments" [currentPlan]="card.plan" />
                 </div>

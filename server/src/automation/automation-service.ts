@@ -18,7 +18,7 @@ import { ProjectRequests } from './project-requests.js';
 import { RunPhase, RUN_PHASES, RunProgressText, type QueueItem, type QueueSnapshot } from '../../../shared/automation/queue.js';
 import { TokenMeter, type TokenUsage, type UsageAttempt } from '../../../shared/automation/token-usage.js';
 import { RunBudget, RUN_BUDGET_FIELDS } from '../../../shared/automation/budget.js';
-import { Decomposition } from '../../../shared/automation/decomposition.js';
+import { Decomposition, type TaskDagNode, type TaskDagState } from '../../../shared/automation/decomposition.js';
 import { FeaturePlanning } from './feature-planning.js';
 import { PipelinePolicy } from '../../../shared/automation/pipeline-policy.js';
 import { WorkflowEngine } from '../../../shared/automation/workflow-engine.js';
@@ -552,7 +552,7 @@ export class AutomationService {
       }
       if (value.phase === 'candidate' ? run.status !== RunStatus.Integrating || run.integration?.candidateSha !== value.sha
         || run.integration.attempt !== value.attempt : value.phase !== 'stage' || run.status !== RunStatus.Running
-        || !PipelinePolicy.checkAt(run.settings, run.stage, run.feature)) {
+        || !PipelinePolicy.checkAt(run.settings, run.stage, run.feature, Boolean(run.dag))) {
         if (!cancelled) throw new TrackerError('CONFLICT', 'Execution belongs to a different stage or integration candidate.');
       }
       if (begin) {
@@ -649,7 +649,7 @@ export class AutomationService {
       const run: AgentRun = { id: randomUUID(), taskId, status: RunStatus.Queued, stage: initialStage, revision: 0,
         workerId: null, leaseToken: null, leaseUntil: null, settings: runSettings, createdAt: now, updatedAt: now,
         workflowVersion: WorkflowEngine.version(graph), workflowState: initialWfState,
-        trustedExecution, decompositionAllowed: PipelinePolicy.canDecompose(runSettings, true),
+        trustedExecution, decompositionAllowed: PipelinePolicy.decompositionMode({ settings: runSettings, taskType: task.type, isChildRun: false }).allowed,
         ...(settings.skillBindings?.length ? { skillVersions: this.skillLibrary.versions(settings.skillBindings) } : {}),
         branch: null, commitSha: null, summary: '', restartedFromId: previous?.id, usageAttempts: [] };
       if (integrationRestart) {
@@ -705,7 +705,7 @@ export class AutomationService {
       workerId: run.workerId, branch: run.branch, checkout: run.checkout, integration: run.integration, integrationSourceSha: run.integrationSourceSha, restartedFromId: run.restartedFromId, openQuestions: task.openQuestionsCount,
       timeoutMinutes: run.settings.timeoutMinutes, tokenUsage: TokenMeter.summary(run.usageAttempts, run.usageIncomplete),
       queuePosition: run.status === RunStatus.Queued ? queued.findIndex((r) => r.id === run.id) + 1 : undefined,
-      canResume: resumable && !actionReason && !this.isAwaitingPlanApproval(run), canRestart: RESUMABLE_RUN_STATUSES.includes(run.status) && !actionReason, actionReason };
+      canResume: resumable && !actionReason && !this.isAwaitingPlanApproval(run) && run.dag?.phase !== 'draft', canRestart: RESUMABLE_RUN_STATUSES.includes(run.status) && !actionReason, actionReason };
   }
   public claim(workerId: string): AgentRun | null {
     if (!workerId.trim()) throw new TrackerError('VALIDATION_FAILED', 'Worker ID is required.');
@@ -713,7 +713,7 @@ export class AutomationService {
       const now = this.clock.now();
       this.expireLeases();
       const run = this.runs.nextQueued();
-      if (!run) return null;
+      if (!run) return this.claimReadyDagNode(workerId, now);
       let mergeReviewRequired = run.mergeReviewRequired;
       if (run.stage >= run.settings.pipeline.length && run.settings.mergePolicy === MergePolicy.Local) {
         const task = this.tasks.getTaskCard(run.taskId);
@@ -726,6 +726,9 @@ export class AutomationService {
         leaseUntil: new Date(new Date(now).getTime() + LEASE_MS).toISOString(), startedAt: run.startedAt ?? now, updatedAt: now, heartbeatAt: now, phase: RunPhase.Preparing,
         phaseStartedAt: now, attemptStartedAt: now, budgetUpdatedAt: now, progressAt: undefined, lastMessage: '' };
       this.runs.save(claimed);
+      if (claimed.dagParentRunId && claimed.dagNodeKey) {
+        this.syncDagNodeState(claimed.dagParentRunId, claimed.dagNodeKey, { status: 'running', childRunId: claimed.id, error: undefined }, now);
+      }
       return claimed;
     });
   }
@@ -1056,7 +1059,7 @@ export class AutomationService {
         budgetElapsedMs: RunBudget.elapsed(run, Date.parse(now)), budgetUpdatedAt: now };
       updated.budgetApproval = undefined;
       if (checkIds !== undefined) {
-        if (!Array.isArray(checkIds) || !PipelinePolicy.checkAt(run.settings, run.stage, run.feature)
+        if (!Array.isArray(checkIds) || !PipelinePolicy.checkAt(run.settings, run.stage, run.feature, Boolean(run.dag))
           || !verifyRefs(this.runs.checks(id), checkIds, run, 'stage', commitSha, run.stage))
           throw new TrackerError('VALIDATION_FAILED', 'Stage check evidence does not match the verified SHA and command set.');
         const prior = run.stageChecks ?? [];
@@ -1071,11 +1074,17 @@ export class AutomationService {
         if (decision.uncertainty === 'high' && !PipelinePolicy.roles(run.settings).includes(AgentRole.Analyst)) throw new TrackerError('VALIDATION_FAILED', 'High uncertainty requires an analyst or user answers.');
         decision.assignments = decision.assignments.filter(a => !run.profileOverrides?.includes(a.stage));
         updated.routing = { decision, sourceDescription: this.tasks.getTaskCard(taskId).description ?? '', createdAt: now };
-        this.runs.event(id, 'routing', JSON.stringify({complexity: decision.complexity, risk: decision.risk, uncertainty: decision.uncertainty, replacements: decision.assignments.length, criteria: decision.brief.criteria.length}), now);
+        updated.decompositionAllowed = PipelinePolicy.decompositionMode({
+          settings: updated.settings,
+          taskType: this.tasks.getTaskCard(taskId).type,
+          routing: updated.routing,
+          isChildRun: Boolean(updated.dagParentRunId),
+        }).allowed;
+        this.runs.event(id, 'routing', JSON.stringify({complexity: decision.complexity, risk: decision.risk, uncertainty: decision.uncertainty, ...(decision.estimatedFileCount !== undefined ? { estimatedFileCount: decision.estimatedFileCount } : {}), replacements: decision.assignments.length, criteria: decision.brief.criteria.length}), now);
       }
       let writerAcceptanceFailed = false;
       if (run.routing && WRITABLE_AGENT_ROLES.includes(profile.role)) updated.acceptance = undefined;
-      if (run.routing && PipelinePolicy.reportsAcceptance(run.settings, run.stage) && outcome.verdict === AgentVerdict.Pass) {
+      if (run.routing && PipelinePolicy.reportsAcceptance(run.settings, run.stage, run.feature, Boolean(run.dag)) && outcome.verdict === AgentVerdict.Pass) {
         try {
           const brief = run.routing.decision.brief;
           const images = Array.isArray(criterionImages) && criterionImages.length ? this.attachStageScreenshots(taskId, criterionImages, now) : new Map<string, string>();
@@ -1117,12 +1126,12 @@ export class AutomationService {
         }
         else updated.mergeMessage = outcome.commitMessage;
       }
-      if (EVIDENCE_AGENT_ROLES.includes(profile.role) || PipelinePolicy.checkAt(run.settings, run.stage, run.feature)) {
+      if (EVIDENCE_AGENT_ROLES.includes(profile.role) || PipelinePolicy.checkAt(run.settings, run.stage, run.feature, Boolean(run.dag))) {
         this.tasks.addAttachment(taskId, { kind: 'report', name: `${profile.role}-${run.id}-${run.revision}.md`,
           content: `# ${profile.role}\n\nVerdict: ${outcome.verdict}\nCommit: ${commitSha}\nBranch: ${branch}\n\n${outcome.summary}\n\n## Worker evidence\n${this.runs.events(id).filter((event) => event.kind === 'progress').slice(-10).map((event) => event.text).join('\n')}` });
       }
       const budgetReason = RunBudget.reason(run, Date.parse(now));
-      const retryWriterCheck = (checkFailed || writerAcceptanceFailed) && WRITABLE_AGENT_ROLES.includes(profile.role) && PipelinePolicy.checkAt(run.settings, run.stage, run.feature);
+      const retryWriterCheck = (checkFailed || writerAcceptanceFailed) && WRITABLE_AGENT_ROLES.includes(profile.role) && PipelinePolicy.checkAt(run.settings, run.stage, run.feature, Boolean(run.dag));
       const doctorRepair = run.doctorRepair?.revision === run.revision ? run.doctorRepair : undefined;
       if (doctorRepair && (outcome.verdict !== AgentVerdict.Pass || run.stage >= doctorRepair.failedStage)) updated.doctorRepair = undefined;
       if ((budgetReason && outcome.verdict !== AgentVerdict.Questions) || outcome.verdict === AgentVerdict.Blocked
@@ -1183,25 +1192,76 @@ export class AutomationService {
         if (profile.role === AgentRole.Analyst || proposal) {
           const analysis = proposal ?? outcome;
           if (!analysis.plan?.trim()) throw new TrackerError('VALIDATION_FAILED', 'Analyst must return a plan.');
-          const parts = (run.decompositionAllowed ?? PipelinePolicy.canDecompose(run.settings)) ? analysis.decomposition : undefined;
+          const parentCard = this.tasks.getTaskCard(run.taskId);
+          const decompPolicy = PipelinePolicy.decompositionMode({
+            settings: run.settings,
+            taskType: parentCard.type,
+            routing: updated.routing ?? run.routing,
+            isChildRun: Boolean(run.dagParentRunId),
+          });
+          updated.decompositionAllowed = decompPolicy.allowed;
+          if (decompPolicy.allowed && decompPolicy.required && !analysis.decomposition?.length) {
+            throw new TrackerError('VALIDATION_FAILED', 'Сложная задача требует декомпозиции на 2–6 подзадач с dependsOn и touchedFiles.');
+          }
+          const parts = decompPolicy.allowed ? analysis.decomposition : undefined;
           if (submitsProposal) {
-            updated.planProposal = { plan: analysis.plan.trim(), decomposition: parts?.length ? Decomposition.validate(parts) : undefined,
-              taskKey: this.planReviewKey(this.tasks.getTaskCard(taskId)) };
+            let validatedParts;
+            if (parts?.length) {
+              try { validatedParts = Decomposition.validate(parts, { mode: 'dag' }); }
+              catch (error) { throw new TrackerError('VALIDATION_FAILED', String(error)); }
+            }
+            updated.planProposal = { plan: analysis.plan.trim(), decomposition: validatedParts,
+              taskKey: this.planReviewKey(parentCard) };
           } else {
             this.tasks.attachPlan({ id: run.taskId, planContent: analysis.plan, summary: outcome.summary, actor: 'agent' });
             updated.planProposal = undefined;
           }
           if (!submitsProposal && parts?.length) {
-            if (run.feature) throw new TrackerError('CONFLICT', 'Feature was already decomposed.');
-            let planned;
-            try { planned = FeaturePlanning.apply({ ...run, settings: { ...run.settings, agents: run.settings.agents.filter(agent => run.settings.pipeline.includes(agent.id)) } }, { ...outcome, decomposition: parts }, this.tasks); }
-            catch (error) { throw new TrackerError('VALIDATION_FAILED', String(error)); }
-            updated = { ...updated, feature: planned.feature, settings: { ...run.settings, pipeline: planned.pipeline, maxAgentCalls: planned.feature.callBudget!.limit } };
-            this.runs.event(id, 'budget', `Автоматический расчёт: план ${planned.feature.callBudget!.planned}, исправления ${planned.feature.callBudget!.revisions}, resolver ${planned.feature.callBudget!.resolver}, предел ${planned.feature.callBudget!.limit}. Лимиты токенов и времени сохранены.`, now);
-            this.tasks.setStatus({ id: run.taskId, status: TaskStatus.InProgress, actor: 'agent' });
-            const title = this.tasks.getTaskCard(run.taskId).title.replace(/\s+/g, ' ').slice(0, 120);
-            updated.mergeMessage = `[#${run.taskId}] - Объединены изменения «${title}» для реализации общей фичи`;
+            if (run.feature || run.dag) throw new TrackerError('CONFLICT', 'Feature or DAG was already decomposed.');
+            const refreshedParent = this.tasks.getTaskCard(run.taskId);
+            let draft;
+            try {
+              draft = Decomposition.buildDraft(parts, {
+                requirementsKey: FeaturePlanning.requirementsKey(refreshedParent),
+                planContentHash: FeaturePlanning.planHash(refreshedParent.plan?.content ?? analysis.plan),
+              });
+            } catch (error) {
+              throw new TrackerError('VALIDATION_FAILED', String(error));
+            }
+            draft.finalStage = this.dagFinalStage(run.settings, run.stage);
+            updated = {
+              ...updated,
+              dag: draft,
+              status: RunStatus.Waiting,
+              leaseToken: null,
+              workerId: null,
+              leaseUntil: null,
+              summary: `Черновик DAG из ${draft.nodes.length} подзадач готов и ждёт подтверждения в карточке задачи.`,
+            };
+            this.runs.event(id, 'dag_draft', JSON.stringify({ revision: draft.revision, nodes: draft.nodes.length, edges: draft.edges.length }), now);
           }
+        }
+        const dagChildDelivery = Boolean(run.dagParentRunId && run.dagNodeKey);
+        if (dagChildDelivery && WRITABLE_AGENT_ROLES.includes(profile.role)) {
+          this.syncDagNodeState(run.dagParentRunId!, run.dagNodeKey!, { status: 'review', sourceSha: commitSha }, now);
+        }
+        if (dagChildDelivery && profile.role === AgentRole.Reviewer) {
+          const delivery = outcome.delivery;
+          if (!delivery || delivery.childKey !== run.dagNodeKey || delivery.sourceSha !== run.commitSha || delivery.mergedSha !== commitSha) {
+            throw new TrackerError('VALIDATION_FAILED', 'Reviewed DAG child requires a durable squash delivery.');
+          }
+          updated = { ...updated, status: RunStatus.Merged, leaseToken: null, finishedAt: now };
+          const childCard = this.tasks.getTaskCard(taskId);
+          if (childCard.status !== TaskStatus.InProgress && childCard.status !== TaskStatus.Testing && childCard.status !== TaskStatus.Review) {
+            this.tasks.setStatus({ id: taskId, status: TaskStatus.InProgress, actor: 'agent' });
+          }
+          if (this.tasks.getTaskCard(taskId).status === TaskStatus.InProgress) {
+            this.tasks.setStatus({ id: taskId, status: TaskStatus.Testing, actor: 'agent' });
+          }
+          if (this.tasks.getTaskCard(taskId).status !== TaskStatus.Review) {
+            this.tasks.setStatus({ id: taskId, status: TaskStatus.Review, actor: 'agent' });
+          }
+          this.completeDagNodeDelivery(run.dagParentRunId!, run.dagNodeKey!, delivery.sourceSha, commitSha, now);
         }
         if (child && profile.role === AgentRole.Reviewer) {
           const delivery = outcome.delivery;
@@ -1210,7 +1270,7 @@ export class AutomationService {
           this.tasks.setStatus({ id: taskId, status: TaskStatus.Testing, actor: 'agent' });
           this.tasks.setStatus({ id: taskId, status: TaskStatus.Review, actor: 'agent' });
         }
-        if (!run.settings.workflowGraph) {
+        if (!run.settings.workflowGraph && updated.dag?.phase !== 'draft' && !(dagChildDelivery && profile.role === AgentRole.Reviewer)) {
         const next = PipelinePolicy.passStage(run.settings, run.stage);
         if (run.routing && PipelinePolicy.writes(run.settings) && next >= run.settings.pipeline.length
           && (!updated.acceptance || updated.acceptance.sha !== commitSha || updated.acceptance.results.some(r => r.status === 'failed'))) throw new TrackerError('VALIDATION_FAILED', 'Current commit has no passing acceptance report.');
@@ -1288,7 +1348,7 @@ export class AutomationService {
       });
 
       // Graph-driven routing when an explicit custom WorkflowGraph is configured
-      if (run.settings.workflowGraph) {
+      if (run.settings.workflowGraph && updated.dag?.phase !== 'draft') {
         let actionHops = 0;
         let receiptIndex = 0;
         let graphCheckFailed = false;
@@ -1488,6 +1548,13 @@ export class AutomationService {
         this.runs.event(id, 'route', kind === 'exhausted' ? updated.summary
           : `Этап ${from + 1} → ${destination}. ${kind === 'retry' ? `Возврат ${updated.routeRetries?.[from]}/${PipelinePolicy.route(run.settings, from)?.retry?.limit ?? run.settings.maxRevisions}. ${outcome.summary}` : 'Проверка пройдена.'}`, now);
       }
+      if (run.dagParentRunId && run.dagNodeKey) {
+        if (updated.status === RunStatus.Failed || updated.status === RunStatus.Waiting) {
+          this.syncDagNodeState(run.dagParentRunId, run.dagNodeKey, { status: 'failed', error: updated.summary }, now);
+        } else if (outcome.verdict === AgentVerdict.ChangesRequested && updated.status === RunStatus.Running) {
+          this.syncDagNodeState(run.dagParentRunId, run.dagNodeKey, { status: 'running', error: undefined }, now);
+        }
+      }
       const eventId = this.runs.event(id, updated.status === RunStatus.Failed ? 'failed' : outcome.verdict, updated.summary, now);
       if (outcome.verdict === AgentVerdict.ChangesRequested || updated.status === RunStatus.Failed) {
         const failedCheck = this.failedCheck(run, 'stage', commitSha);
@@ -1548,6 +1615,9 @@ export class AutomationService {
       cause ? 'Проверка наличия обязательных скриптов остановила запуск.' : check ? 'Обязательная проверка завершилась отказом.' : 'Выполнение остановлено с ошибкой.',
       !!check || !!cause, check?.sha ?? sha, check?.attempt ?? run.integration?.attempt, cause || undefined);
     this.tasks.addComment({ id: run.taskId, text: `[AUTOMATION FAILED] ${message}`, actor: 'agent' });
+    if (run.dagParentRunId && run.dagNodeKey) {
+      this.syncDagNodeState(run.dagParentRunId, run.dagNodeKey, { status: 'failed', error: message }, now);
+    }
     const failScreenshots = (evidence as { screenshots?: unknown } | undefined)?.screenshots;
     if (Array.isArray(failScreenshots) && failScreenshots.length) {
       const failTaskId = Decomposition.child(run)?.taskId ?? run.taskId;
@@ -1637,6 +1707,7 @@ export class AutomationService {
     const acceptedMerge = run.status === RunStatus.Review && !!run.acceptedSha && run.acceptedSha === run.commitSha
       && run.stage >= run.settings.pipeline.length && run.settings.mergePolicy === MergePolicy.Local;
     if (this.isAwaitingPlanApproval(run)) throw new TrackerError('CONFLICT', 'Согласуйте план через ручную приёмку.');
+    if (run.dag?.phase === 'draft') throw new TrackerError('CONFLICT', 'Подтвердите граф подзадач (Task DAG) в карточке задачи перед запуском.');
     if (!RESUMABLE_RUN_STATUSES.includes(run.status) && !acceptedMerge) throw new TrackerError('CONFLICT', 'Run cannot be resumed.');
     if (this.projects.hasPreviewPatch(run.id)) throw new TrackerError('CONFLICT', 'Сначала откатите патч проверки.');
     const mergeOnly = run.stage >= run.settings.pipeline.length && run.settings.mergePolicy === MergePolicy.Local;
@@ -1715,6 +1786,9 @@ export class AutomationService {
       });
     }
     const updated: AgentRun = { ...run, settings, stage, status: RunStatus.Queued, proposedFix: null, leaseToken: null, workerId: null, leaseUntil: null, updatedAt: this.clock.now(), finishedAt: undefined };
+    if (updated.dagParentRunId && updated.dagNodeKey) {
+      this.syncDagNodeState(updated.dagParentRunId, updated.dagNodeKey, { status: 'backlog', error: undefined }, updated.updatedAt);
+    }
     if (reroute) {
       updated.revision++;
       updated.routing = undefined;
@@ -2190,6 +2264,271 @@ export class AutomationService {
     this.runs.save(updated);
     this.runs.event(id, 'cancelled', 'Предложение диагностики отклонено.', now);
     return this.publicRun(updated);
+  }
+
+  public getTaskDag(taskId: string) {
+    this.tasks.getTaskCard(taskId);
+    const run = this.runs.latestTaskDagRun(taskId);
+    if (!run?.dag) return null;
+    return this.dagResponse(run);
+  }
+
+  public getRunDag(runId: string) {
+    const run = this.requireRun(runId);
+    if (!run.dag) throw new TrackerError('TASK_NOT_FOUND', 'У запуска нет графа декомпозиции (Task DAG).');
+    return this.dagResponse(run);
+  }
+
+  public updateDagEdges(runId: string, expectedRevision: unknown, edges: unknown) {
+    return this.runs.db.transaction(() => {
+      const run = this.requireRun(runId);
+      if (!run.dag) throw new TrackerError('VALIDATION_FAILED', 'У запуска нет графа декомпозиции (Task DAG).');
+      if (run.dag.phase !== 'draft') {
+        throw new TrackerError('CONFLICT', 'Редактирование зависимостей недоступно после подтверждения запуска.', { dag: this.dagResponse(run) });
+      }
+      if (!Number.isSafeInteger(expectedRevision) || expectedRevision !== run.dag.revision) {
+        throw new TrackerError('CONFLICT', `Граф был изменён в другой вкладке (актуальная ревизия: ${run.dag.revision}). Обновите связи и повторите действие.`, { dag: this.dagResponse(run) });
+      }
+      if (!Array.isArray(edges)) {
+        throw new TrackerError('VALIDATION_FAILED', 'Передайте массив зависимостей edges.');
+      }
+      let nextDag: TaskDagState;
+      try {
+        nextDag = Decomposition.applyDraftEdges(run.dag, edges as { from: string; to: string }[]);
+      } catch (error) {
+        throw new TrackerError('VALIDATION_FAILED', error instanceof Error ? error.message : String(error), { dag: this.dagResponse(run) });
+      }
+      const now = this.clock.now();
+      const updated: AgentRun = { ...run, dag: nextDag, updatedAt: now };
+      this.runs.save(updated);
+      this.runs.event(run.id, 'dag_updated', JSON.stringify({ revision: nextDag.revision, edges: nextDag.edges.length }), now);
+      return this.dagResponse(updated);
+    });
+  }
+
+  public confirmDag(runId: string, expectedRevision?: unknown) {
+    return this.runs.db.transaction(() => {
+      const run = this.requireRun(runId);
+      if (!run.dag) throw new TrackerError('VALIDATION_FAILED', 'У запуска нет графа декомпозиции (Task DAG).');
+      if (run.dag.phase !== 'draft') {
+        if (expectedRevision === undefined || expectedRevision === run.dag.revision) {
+          return this.dagResponse(run);
+        }
+        throw new TrackerError('CONFLICT', `Граф уже подтверждён (ревизия ${run.dag.revision}).`, { dag: this.dagResponse(run) });
+      }
+      if (expectedRevision !== undefined && (!Number.isSafeInteger(expectedRevision) || expectedRevision !== run.dag.revision)) {
+        throw new TrackerError('CONFLICT', `Граф был изменён в другой вкладке (актуальная ревизия: ${run.dag.revision}). Проверьте актуальную версию перед подтверждением.`, { dag: this.dagResponse(run) });
+      }
+      const parent = this.tasks.getTaskCard(run.taskId);
+      const reqKey = FeaturePlanning.requirementsKey(parent);
+      const planHash = FeaturePlanning.planHash(parent.plan?.content ?? '');
+      if (reqKey !== run.dag.requirementsKey || planHash !== run.dag.planContentHash) {
+        throw new TrackerError('CONFLICT', 'Описание или план задачи изменились после построения черновика. Перезапустите анализ для обновления графа.', {
+          dag: this.dagResponse(run),
+          requirementsStale: true,
+        });
+      }
+      const { keyToTaskId, callBudget } = FeaturePlanning.materializeDagChildren(run, run.dag, this.tasks);
+      const now = this.clock.now();
+      const confirmedDag: TaskDagState = {
+        ...run.dag,
+        phase: 'confirmed',
+        confirmedAt: now,
+        callBudget,
+        nodes: run.dag.nodes.map(node => ({
+          ...node,
+          taskId: keyToTaskId.get(node.key)!,
+          status: 'backlog',
+        })),
+      };
+      if (parent.status !== TaskStatus.InProgress && parent.status !== TaskStatus.Testing && parent.status !== TaskStatus.Review) {
+        this.tasks.setStatus({ id: parent.id, status: TaskStatus.InProgress, actor: 'agent' });
+      }
+      const title = parent.title.replace(/\s+/g, ' ').slice(0, 120);
+      const updated: AgentRun = {
+        ...run,
+        dag: confirmedDag,
+        status: RunStatus.Waiting,
+        leaseToken: null,
+        workerId: null,
+        leaseUntil: null,
+        updatedAt: now,
+        branch: run.branch ?? `sat/${run.id}`,
+        mergeMessage: run.mergeMessage ?? `[#${run.taskId}] - Объединены изменения «${title}» для реализации декомпозированной задачи`,
+        settings: { ...run.settings, maxAgentCalls: Math.max(run.settings.maxAgentCalls ?? 0, callBudget.limit) },
+        summary: `Граф DAG подтверждён (${confirmedDag.nodes.length} подзадач). Ожидает исполнения узлов.`,
+      };
+      this.runs.save(updated);
+      this.runs.event(run.id, 'dag_confirmed', JSON.stringify({ revision: confirmedDag.revision, nodes: confirmedDag.nodes.length }), now);
+      return this.dagResponse(updated);
+    });
+  }
+
+  private dagFinalStage(settings: AutomationSettings, analystStage: number): number {
+    const roles = PipelinePolicy.roles(settings);
+    const devIdx = roles.indexOf(AgentRole.Developer, analystStage + 1);
+    if (devIdx >= 0 && devIdx + 1 < settings.pipeline.length) return devIdx + 1;
+    const next = PipelinePolicy.passStage(settings, analystStage);
+    return Math.min(next, settings.pipeline.length);
+  }
+
+  private dagResponse(run: AgentRun) {
+    const parent = this.tasks.getTaskCard(run.taskId);
+    const dag = run.dag!;
+    const requirementsStale = dag.phase === 'draft' && (
+      FeaturePlanning.requirementsKey(parent) !== dag.requirementsKey
+      || FeaturePlanning.planHash(parent.plan?.content ?? '') !== dag.planContentHash
+    );
+    return {
+      runId: run.id,
+      taskId: run.taskId,
+      runStatus: run.status,
+      maxParallelRuns: run.settings.maxParallelRuns ?? 2,
+      requirementsStale,
+      dag,
+    };
+  }
+
+  private claimReadyDagNode(workerId: string, now: string): AgentRun | null {
+    const parents = this.runs.dagParentsActive();
+    for (const parent of parents) {
+      const dag = parent.dag;
+      if (!dag) continue;
+      const parentCard = this.tasks.getTaskCard(parent.taskId);
+      if (parentCard.status === TaskStatus.Done || parentCard.openQuestionsCount) continue;
+      const byKey = new Map(dag.nodes.map(n => [n.key, n]));
+      const readyNode = dag.nodes.find(node => {
+        if (node.status !== 'backlog' || !node.taskId) return false;
+        if (!node.dependsOn.every(depKey => {
+          const dep = byKey.get(depKey);
+          return dep?.status === 'merged' && Boolean(dep.mergedSha);
+        })) return false;
+        const childCard = this.tasks.getTaskCard(node.taskId);
+        if (childCard.status === TaskStatus.Done || childCard.openQuestionsCount) return false;
+        if (this.runs.hasActive(node.taskId)) return false;
+        return true;
+      });
+      if (!readyNode || !readyNode.taskId) continue;
+
+      const devProfileId = parent.settings.pipeline.find(id => parent.settings.agents.find(a => a.id === id)?.role === AgentRole.Developer);
+      const revProfileId = parent.settings.pipeline.find(id => parent.settings.agents.find(a => a.id === id)?.role === AgentRole.Reviewer);
+      if (!devProfileId || !revProfileId) continue;
+
+      const childPipeline = [devProfileId, revProfileId];
+      const familyUsedCalls = (parent.usageAttempts?.length ?? 0)
+        + this.runs.dagChildren(parent.id).reduce((sum, c) => sum + (c.usageAttempts?.length ?? 0), 0);
+      const familyLimit = dag.callBudget?.limit ?? parent.settings.maxAgentCalls ?? 20;
+      const remainingCalls = parent.trustedExecution ? familyLimit : Math.max(2, familyLimit - familyUsedCalls);
+      const childSettings: AutomationSettings = {
+        ...parent.settings,
+        pipeline: childPipeline,
+        pipelineRoutes: undefined,
+        workflowGraph: undefined,
+        maxAgentCalls: remainingCalls,
+      };
+      const childRun: AgentRun = {
+        id: randomUUID(),
+        taskId: readyNode.taskId,
+        dagParentRunId: parent.id,
+        dagNodeKey: readyNode.key,
+        dagPredecessors: readyNode.dependsOn.map(depKey => {
+          const dep = byKey.get(depKey)!;
+          return { key: dep.key, title: dep.title, taskId: dep.taskId, mergedSha: dep.mergedSha };
+        }),
+        status: RunStatus.Running,
+        stage: 0,
+        revision: 0,
+        workerId,
+        leaseToken: randomUUID(),
+        leaseUntil: new Date(new Date(now).getTime() + LEASE_MS).toISOString(),
+        settings: childSettings,
+        trustedExecution: parent.trustedExecution,
+        decompositionAllowed: false,
+        createdAt: now,
+        startedAt: now,
+        updatedAt: now,
+        heartbeatAt: now,
+        phase: RunPhase.Preparing,
+        phaseStartedAt: now,
+        attemptStartedAt: now,
+        budgetUpdatedAt: now,
+        branch: `sat-child/${parent.id}/${readyNode.key}`,
+        commitSha: null,
+        summary: '',
+        usageAttempts: [],
+      };
+      const updatedParent: AgentRun = {
+        ...parent,
+        updatedAt: now,
+        dag: {
+          ...dag,
+          phase: 'running',
+          nodes: dag.nodes.map(n => n.key === readyNode.key
+            ? { ...n, status: 'running', childRunId: childRun.id, error: undefined }
+            : n),
+        },
+      };
+      this.runs.save(childRun);
+      this.runs.save(updatedParent);
+      this.runs.event(parent.id, 'dag_node_started', JSON.stringify({ key: readyNode.key, taskId: readyNode.taskId, childRunId: childRun.id }), now);
+      this.runs.event(childRun.id, RunStatus.Running, `Запуск узла DAG «${readyNode.key}» (родитель ${parent.id}).`, now);
+      return childRun;
+    }
+    return null;
+  }
+
+  private syncDagNodeState(parentRunId: string, nodeKey: string, patch: Partial<TaskDagNode>, now: string): void {
+    const parent = this.runs.get(parentRunId);
+    if (!parent?.dag) return;
+    const nodes = parent.dag.nodes.map(n => n.key === nodeKey ? { ...n, ...patch } : n);
+    const hasFailed = nodes.some(n => n.status === 'failed');
+    const phase = parent.dag.phase === 'completed' ? 'completed' : hasFailed ? 'failed' : 'running';
+    this.runs.save({
+      ...parent,
+      updatedAt: now,
+      dag: { ...parent.dag, phase, nodes },
+    });
+  }
+
+  private completeDagNodeDelivery(parentRunId: string, nodeKey: string, sourceSha: string, mergedSha: string, now: string): void {
+    const parent = this.runs.get(parentRunId);
+    if (!parent?.dag) return;
+    const deliveryId = `${parentRunId}:${nodeKey}:${sourceSha}`;
+    const nodes = parent.dag.nodes.map(n => n.key === nodeKey
+      ? { ...n, status: 'merged' as const, sourceSha, mergedSha, deliveryId, error: undefined }
+      : n);
+    const allMerged = nodes.every(n => n.status === 'merged' && Boolean(n.mergedSha));
+    let updatedParent: AgentRun = {
+      ...parent,
+      branch: parent.branch ?? `sat/${parent.id}`,
+      commitSha: mergedSha,
+      updatedAt: now,
+      dag: {
+        ...parent.dag,
+        phase: allMerged ? 'completed' : nodes.some(n => n.status === 'failed') ? 'failed' : 'running',
+        nodes,
+      },
+    };
+    this.runs.event(parent.id, 'dag_node_merged', JSON.stringify({ key: nodeKey, sourceSha, mergedSha, deliveryId }), now);
+    if (allMerged && !parent.dag.finalResumedAt) {
+      const finalStage = parent.dag.finalStage ?? this.dagFinalStage(parent.settings, parent.stage);
+      updatedParent = {
+        ...updatedParent,
+        stage: finalStage,
+        status: RunStatus.Queued,
+        leaseToken: null,
+        workerId: null,
+        leaseUntil: null,
+        summary: `Все ${nodes.length} подзадач DAG влиты в ветку ${updatedParent.branch}. Возобновлены финальные проверки.`,
+        dag: {
+          ...updatedParent.dag!,
+          phase: 'completed',
+          finalResumedAt: now,
+        },
+      };
+      this.runs.event(parent.id, 'dag_completed', JSON.stringify({ nodes: nodes.length, finalStage, commitSha: mergedSha }), now);
+    }
+    this.runs.save(updatedParent);
   }
 
 }

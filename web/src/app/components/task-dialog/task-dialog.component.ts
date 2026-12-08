@@ -52,6 +52,7 @@ import { formatBytes, formatDateTime, formatRelative } from '../../shared/format
 import { PlanViewerComponent } from '../plan-viewer/plan-viewer.component';
 import { DecisionLogComponent } from '../decision-log/decision-log.component';
 import { QuestionsPanelComponent } from '../questions-panel/questions-panel.component';
+import { TaskDagComponent } from '../../shared/task-dag/task-dag.component';
 import { type DialogTab, isDialogTab, TaskLinkService } from '../../services/task-link';
 
 export interface ImageGalleryState {
@@ -112,6 +113,7 @@ interface TabDefinition {
     PlanViewerComponent,
     DecisionLogComponent,
     QuestionsPanelComponent,
+    TaskDagComponent,
   ],
   providers: [ConfirmationService],
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -300,10 +302,11 @@ export class TaskDialogComponent {
   public readonly statuses = computed(() => this.store.statuses());
   public readonly allTags = computed(() => this.store.tags());
   public readonly openQuestions = computed(() => this.task()?.openQuestionsCount ?? 0);
+  public readonly dagHasDraft = signal(false);
 
   public readonly tabs = computed<readonly TabDefinition[]>(() => [
     { id: 'overview', label: 'Обзор', badge: null },
-    { id: 'plan', label: 'План', badge: this.task()?.planHistory.length ?? null },
+    { id: 'plan', label: 'План', badge: (this.task()?.planHistory.length ?? 0) + (this.dagHasDraft() ? 1 : 0) || null },
     { id: 'questions', label: 'Вопросы', badge: this.openQuestions() || null },
     { id: 'discussion', label: 'Обсуждение', badge: this.task()?.comments.length ?? null },
     { id: 'relations', label: 'Связи', badge: this.task()?.links.length ?? null },

@@ -218,6 +218,10 @@ export interface AgentRun {
   budgetApproval?: { requiredCalls: number; currentCalls: number };
   checkpointBudgets?: Pick<AutomationSettings, 'maxAgentCalls' | 'maxInputTokens' | 'maxRunMinutes' | 'maxStageToolCalls' | 'timeoutMinutes'> & { maxRevisions?: number };
   feature?: import('./decomposition.js').FeatureExecution;
+  dag?: import('./decomposition.js').TaskDagState;
+  dagParentRunId?: string;
+  dagNodeKey?: string;
+  dagPredecessors?: { key: string; title: string; taskId?: string; mergedSha?: string }[];
   integrationSourceSha?: string;
   mergeReviewRequired?: boolean;
   acceptedSha?: string;
