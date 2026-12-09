@@ -1,0 +1,214 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import type { ProcessExecutor } from './process-executor.js';
+import { TaskEnvironment } from './task-environment.js';
+
+/** Where the resolved `dsh` entry point came from; shown in run diagnostics. */
+export const DshSource = { Environment: 'env', Path: 'path', Desktop: 'desktop', Checkout: 'checkout' } as const;
+export type DshSource = typeof DshSource[keyof typeof DshSource];
+
+/** Launchable CLI: an executable plus the argv prefix that reaches the real entry script. */
+export interface DshLauncher { command: string; prefixArgs: string[]; entry: string; source: DshSource; }
+
+export interface DshCapabilities { jsonEvents: boolean; permissionMode: boolean; addDir: boolean; approvalPolicy: boolean; }
+
+/** Effective profile composition read from `--dump-config`; never from private DSH state files. */
+export interface DshProfile {
+  headless: boolean;
+  provider?: string;
+  model?: string;
+  plugins: string[];
+}
+
+export const DSH_LIMITS = {
+  probeTimeoutMs: 60000,
+  maxOutputChars: 1024 * 1024,
+  profileNameLength: 64,
+  entryName: '@deepseek-ai/dsh',
+} as const;
+
+const PROFILE_NAME = /^[A-Za-z0-9][\w.-]*$/;
+const SCRIPT_ENTRY = /\.(?:mjs|cjs|js)$/i;
+const EMPTY_CAPABILITIES: DshCapabilities = { jsonEvents: false, permissionMode: false, addDir: false, approvalPolicy: false };
+
+/**
+ * Locate the DeepSeek Harness CLI without touching PATH or user profiles.
+ * Order: explicit SAT_DSH_PATH, `dsh` on PATH, the bundled desktop runtime, then an
+ * explicitly named checkout. A `.js` entry always runs through the worker's own node.
+ */
+export class DshCli {
+  private static readonly memo = new WeakMap<object, Map<string, Promise<unknown>>>();
+
+  public static resolve(environment: NodeJS.ProcessEnv = process.env): DshLauncher {
+    const explicit = environment.SAT_DSH_PATH?.trim();
+    if (explicit) return DshCli.fromFile(path.resolve(explicit), DshSource.Environment, 'SAT_DSH_PATH');
+    const onPath = DshCli.fromPath(environment);
+    if (onPath) return onPath;
+    for (const root of DshCli.runtimeRoots(environment)) {
+      const entry = path.join(root, 'node_modules', '@deepseek-ai', 'dsh', 'lib', 'bin.js');
+      if (DshCli.isFile(entry)) return { command: process.execPath, prefixArgs: [entry], entry, source: DshSource.Desktop };
+    }
+    const checkout = environment.SAT_DSH_CHECKOUT?.trim();
+    if (checkout) {
+      const entry = path.join(path.resolve(checkout), 'apps', 'cli', 'lib', 'bin.js');
+      if (DshCli.isFile(entry)) return { command: process.execPath, prefixArgs: [entry], entry, source: DshSource.Checkout };
+      throw new Error(`SAT_DSH_CHECKOUT не указывает на собранный DeepSeek Harness: нет файла ${entry}.`);
+    }
+    throw new Error('DeepSeek Harness CLI не найден. Укажите SAT_DSH_PATH на исполняемый файл dsh или на '
+      + 'apps/cli/lib/bin.js, установите dsh в PATH либо оставьте приложение DeepSeek Harness установленным. Проверены: '
+      + ['PATH', ...DshCli.runtimeRoots(environment)].join(', ') + '.');
+  }
+
+  /** Profile names are single path segments under $DSH_HOME/profiles. */
+  public static isProfileName(value: unknown): value is string {
+    return typeof value === 'string' && value.length <= DSH_LIMITS.profileNameLength && PROFILE_NAME.test(value);
+  }
+
+  /** Directory of a profile under $DSH_HOME/profiles; the name is validated, never interpolated raw. */
+  public static profileDirectory(profile: string, environment: NodeJS.ProcessEnv = process.env): string {
+    const name = profile.trim();
+    if (!DshCli.isProfileName(name)) {
+      throw new Error(`Некорректное имя профиля DeepSeek Harness «${profile}»: допустимы латинские буквы, цифры, «.», «_», «-».`);
+    }
+    const home = environment.DSH_HOME?.trim() || path.join(os.homedir(), '.dsh');
+    return path.join(home, 'profiles', name);
+  }
+
+  public static async version(launcher: DshLauncher, executor: Pick<ProcessExecutor, 'run'>,
+    environment: NodeJS.ProcessEnv = process.env): Promise<string> {
+    const output = await DshCli.probe(launcher, ['--version'], executor, environment);
+    const version = /\bv?(\d+\.\d+\.\d+(?:-[\w.]+)?)\b/.exec(output);
+    if (!version) throw new Error('Не удалось определить версию DeepSeek Harness CLI.');
+    return version[1];
+  }
+
+  /** Flags the installed headless app understands; version-gated, never hardcoded per release. */
+  public static async capabilities(launcher: DshLauncher, profile: string, executor: Pick<ProcessExecutor, 'run'>,
+    environment: NodeJS.ProcessEnv = process.env): Promise<DshCapabilities> {
+    return DshCli.memoized(launcher, 'cap', profile, executor, environment, async () => {
+      let output: string;
+      try { output = await DshCli.probe(launcher, ['--profile', profile, '--help'], executor, environment); }
+      catch { return { ...EMPTY_CAPABILITIES }; }
+      return {
+        jsonEvents: /--json\b/.test(output),
+        permissionMode: /--permission-mode\b/.test(output),
+        addDir: /--add-dir\b/.test(output),
+        approvalPolicy: /--approval-policy\b/.test(output),
+      };
+    });
+  }
+
+  /** Compose the profile via `--dump-config` to prove the headless bundle and read the effective model. */
+  public static async inspect(launcher: DshLauncher, profile: string, executor: Pick<ProcessExecutor, 'run'>,
+    environment: NodeJS.ProcessEnv = process.env): Promise<DshProfile> {
+    return DshCli.memoized(launcher, 'dump', profile, executor, environment, async () => {
+      const directory = DshCli.profileDirectory(profile, environment);
+      if (!DshCli.isFile(path.join(directory, 'package.json'))) {
+        throw new Error(`Профиль DeepSeek Harness «${profile}» не найден в ${directory}. Создайте его командой: `
+          + `npx tsx scripts/setup-dsh-profile.ts ${profile}`);
+      }
+      const dump = await DshCli.probe(launcher, ['--profile', profile, '--dump-config'], executor, environment);
+      const plugins = DshCli.pluginIds(dump);
+      if (!plugins.includes('headless-runner')) {
+        throw new Error(`Профиль DeepSeek Harness «${profile}» собран без headless-бандла. Добавьте `
+          + '"@deepseek-ai/dsh-headless" в dsh.profile.bundles файла ' + path.join(directory, 'package.json') + '.');
+      }
+      return { headless: true, ...DshCli.defaultModel(dump), plugins };
+    });
+  }
+
+  /**
+   * Probes cost one CLI start each, so a long-lived worker reuses them per executor.
+   * The key carries the profile manifest stamps, so a reconfigured profile is re-read.
+   */
+  private static memoized<T>(launcher: DshLauncher, kind: string, profile: string, executor: Pick<ProcessExecutor, 'run'>,
+    environment: NodeJS.ProcessEnv, run: () => Promise<T>): Promise<T> {
+    let entries = DshCli.memo.get(executor);
+    if (!entries) { entries = new Map(); DshCli.memo.set(executor, entries); }
+    let directory = '';
+    try { directory = DshCli.profileDirectory(profile, environment); } catch { /* an invalid name fails inside run(). */ }
+    const key = [kind, launcher.entry, launcher.command, profile,
+      DshCli.stamp(path.join(directory, 'package.json')), DshCli.stamp(path.join(directory, 'cordis.patch.yml'))].join('|');
+    const cached = entries.get(key);
+    if (cached) return cached as Promise<T>;
+    const pending = run();
+    entries.set(key, pending);
+    pending.catch(() => entries.delete(key));
+    return pending;
+  }
+
+  private static stamp(file: string): number {
+    try { return fs.statSync(file, { throwIfNoEntry: false })?.mtimeMs ?? 0; } catch { return 0; }
+  }
+
+  private static async probe(launcher: DshLauncher, args: string[], executor: Pick<ProcessExecutor, 'run'>,
+    environment: NodeJS.ProcessEnv): Promise<string> {
+    const extras: Record<string, string> = {};
+    if (environment.DSH_HOME?.trim()) extras.DSH_HOME = environment.DSH_HOME.trim();
+    return executor.run({
+      command: launcher.command, args: [...launcher.prefixArgs, ...args], cwd: os.homedir(),
+      env: TaskEnvironment.extend(TaskEnvironment.forCli(environment), extras),
+      signal: AbortSignal.timeout(DSH_LIMITS.probeTimeoutMs), maxOutputChars: DSH_LIMITS.maxOutputChars,
+    });
+  }
+
+  /** Plugin ids from the composed dump; `- id: <name>` rows only, so config values never match. */
+  public static pluginIds(dump: string): string[] {
+    return [...dump.matchAll(/^- id: (\S+)\s*$/gm)].map((match) => match[1]);
+  }
+
+  /** `agent-default-model` row of the composed dump: the model the profile really runs. */
+  public static defaultModel(dump: string): { provider?: string; model?: string } {
+    const values: Record<string, string> = {};
+    let target = false; let config = false;
+    for (const line of dump.split(/\r?\n/)) {
+      if (!line.trim() || /^\s*#/.test(line)) continue;
+      const start = /^-\s+id:\s+(\S+)\s*$/.exec(line);
+      if (start) { target = start[1] === 'agent-default-model'; config = false; continue; }
+      if (/^-\s/.test(line)) { target = false; config = false; continue; }
+      if (!target) continue;
+      if (/^\s+config:\s*$/.test(line)) { config = true; continue; }
+      if (!config) continue;
+      const pair = /^\s+([A-Za-z][\w-]*):\s*(.*)$/.exec(line);
+      if (pair && pair[2]) values[pair[1]] = pair[2].replace(/^'(.*)'$/, '$1').replace(/^"(.*)"$/, '$1');
+    }
+    return { ...(values.provider ? { provider: values.provider } : {}), ...(values.model ? { model: values.model } : {}) };
+  }
+
+  private static fromFile(file: string, source: DshSource, label: string): DshLauncher {
+    if (!DshCli.isFile(file)) throw new Error(`${label} должен указывать на существующий файл DeepSeek Harness CLI: ${file}`);
+    return SCRIPT_ENTRY.test(file)
+      ? { command: process.execPath, prefixArgs: [file], entry: file, source }
+      : { command: file, prefixArgs: [], entry: file, source };
+  }
+
+  private static fromPath(environment: NodeJS.ProcessEnv): DshLauncher | undefined {
+    const names = process.platform === 'win32' ? ['dsh.exe', 'dsh.cmd', 'dsh.bat'] : ['dsh'];
+    for (const directory of (environment.PATH ?? environment.Path ?? '').split(path.delimiter)) {
+      if (!directory || !path.isAbsolute(directory)) continue;
+      for (const name of names) {
+        const candidate = path.join(directory, name);
+        if (DshCli.isFile(candidate)) return { command: candidate, prefixArgs: [], entry: candidate, source: DshSource.Path };
+      }
+    }
+    return undefined;
+  }
+
+  private static runtimeRoots(environment: NodeJS.ProcessEnv): string[] {
+    const roots: string[] = [];
+    const local = environment.LOCALAPPDATA?.trim();
+    if (local) {
+      roots.push(path.join(local, 'Programs', 'DeepSeek Harness', 'resources', 'app'));
+      roots.push(path.join(local, 'Programs', 'deepseek-harness', 'resources', 'app'));
+    }
+    for (const base of [environment.PROGRAMFILES?.trim(), environment['PROGRAMFILES(X86)']?.trim()]) {
+      if (base) roots.push(path.join(base, 'DeepSeek Harness', 'resources', 'app'));
+    }
+    return roots;
+  }
+
+  private static isFile(candidate: string): boolean {
+    try { return fs.statSync(candidate, { throwIfNoEntry: false })?.isFile() === true; } catch { return false; }
+  }
+}

@@ -5,6 +5,7 @@ import { WorkflowGraphValidator } from '../../../shared/automation/workflow-vali
 import { validMcp } from '../../../shared/automation/project-mcp.js';
 import { AGENT_PROFILE_NAME_LIMIT } from '../../../shared/automation/team-profiles.js';
 import { stageAuditRunner } from '../../../shared/automation/stage-audit.js';
+import { DshCli } from './runners/dsh-cli.js';
 const PROVIDER_URL_PROTOCOLS = new Set(['http:', 'https:']);
 
 export class AutomationSettingsValidator {
@@ -61,7 +62,9 @@ export class AutomationSettingsValidator {
       const connection = settings.connections.find((entry) => entry.id === agent.connectionId)!;
       if (agent.runner === RunnerId.ModelApi && connection.kind === ProviderKind.Native) return fail('Model API runner requires Ollama or an OpenAI-compatible endpoint.');
       if (agent.runner !== RunnerId.ModelApi && connection.kind !== ProviderKind.Native) return fail('Native runners use their own provider configuration. Use model-api for endpoint connections.');
-      if (agent.runner === RunnerId.DeepSeekHarness && !agent.nativeProfile) return fail('DeepSeek Harness requires a worker-side native profile with the selected model.');
+      if (agent.runner === RunnerId.DeepSeekHarness && !DshCli.isProfileName(agent.nativeProfile)) {
+        return fail('DeepSeek Harness требует имя профиля dsh на worker (латиница, цифры, «.», «_», «-», до 64 символов). Эффективную модель задаёт профиль, поле модели её только описывает.');
+      }
       if (agent.runner === RunnerId.Custom && (!text(agent.command) || !agent.command || !Array.isArray(agent.args))) return fail('Custom runner requires an executable and argv.');
       if (agent.args && !agent.args.every(text)) return fail('Runner args must be strings.');
     }
@@ -164,7 +167,9 @@ export class AutomationSettingsValidator {
     if (audit?.enabled !== undefined && typeof audit.enabled !== 'boolean') return fail('Некорректное состояние аудитора этапов.');
     if (audit?.enabled ?? !!audit?.connectionId) {
       if (!auditConnection || !auditModel) return fail('Чтобы включить аудитора, выберите подключение и модель.');
-      if (auditRunner === RunnerId.DeepSeekHarness && !auditProfile) return fail('Укажите профиль DeepSeek Harness для аудитора.');
+      if (auditRunner === RunnerId.DeepSeekHarness && !DshCli.isProfileName(auditProfile)) {
+        return fail('Укажите имя профиля dsh на worker для аудитора (латиница, цифры, «.», «_», «-»).');
+      }
       if (auditRunner === RunnerId.Custom && (!auditCommand || !auditArgs)) return fail('Укажите исполняемый файл и аргументы CLI аудитора.');
     }
     // Reconstruct persisted objects so unknown fields cannot carry credentials.

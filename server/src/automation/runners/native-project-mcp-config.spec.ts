@@ -62,10 +62,10 @@ test('native MCP configuration is scoped to the invocation and restores existing
     } finally { await openCodeConfig.close(); }
     assert.equal(await fs.readFile(opencode, 'utf8'), jsonc);
 
-    const deepSeekArgs = ['--profile', 'headless', 'prompt'];
+    const deepSeekArgs = ['--profile', 'headless'];
     const deepSeekConfig = await configureNativeProjectMcp('deepseek-harness', job, urls, deepSeekArgs, executor);
     const patch = deepSeekArgs[3];
-    assert.deepEqual(deepSeekArgs, ['--profile', 'headless', '--patch', patch, 'prompt']);
+    assert.deepEqual(deepSeekArgs, ['--profile', 'headless', '--patch', patch]);
     const [layer] = await read(patch);
     assert.equal(layer.insert[0].name, '@deepseek-ai/dsh-mcp-client');
     assert.deepEqual(layer.insert[0].config,

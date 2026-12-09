@@ -1,6 +1,6 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { RunnerId, type AgentJob, type AgentRunner, type RunnerResult } from '../../../../shared/automation/contracts.js';
+import { RunnerId, READ_ONLY_AGENT_ROLES, type AgentJob, type AgentRunner, type RunnerResult } from '../../../../shared/automation/contracts.js';
 import { ProcessExecutor, ProcessExecutionError } from './process-executor.js';
 import { TerminalAgentError } from './terminal-agent-error.js';
 import { NativeUsageStream, UsageParser } from './usage-parser.js';
@@ -9,6 +9,7 @@ import { AGENT_TRACKER_READ_TOOLS, AGENT_TRACKER_SERVER } from '../../../../shar
 import { TaskEnvironment } from './task-environment.js';
 import { AGENT_OUTCOME_SCHEMA } from '../../../../shared/automation/outcome-schema.js';
 import { NativeExecutable } from './native-executable.js';
+import { DshCli } from './dsh-cli.js';
 import { AntigravityResult } from './antigravity-result.js';
 import { WorktreePermissions } from './worktree-permissions.js';
 import { AntigravityStream } from './antigravity-stream.js';
@@ -35,7 +36,7 @@ export class NativeAgentRunner implements AgentRunner {
     const promptFile = path.join(promptDir, 'instructions.md');
     await fs.writeFile(promptFile, job.prompt, 'utf8');
     const brief = 'Read .sat/instructions.md and execute that task. Return only the requested JSON outcome.';
-    let command = ''; let args: string[] = []; let stdin: string | undefined;
+    let command = ''; let args: string[] = []; let stdin: string | undefined; let trailing: string | undefined;
     const model = job.profile.model;
     const schemaPath = path.join(promptDir, 'outcome-schema.json');
     if (this.id === RunnerId.Codex || this.id === RunnerId.Antigravity) await fs.writeFile(schemaPath, JSON.stringify(AGENT_OUTCOME_SCHEMA), 'utf8');
@@ -56,7 +57,15 @@ export class NativeAgentRunner implements AgentRunner {
         args = ['run', '--format', 'json', '--model', model, brief
           + ' Send it as the final assistant message, never in a file. Required fields: verdict (pass, changes_requested, questions or blocked) and summary (string).'];
         break;
-      case RunnerId.DeepSeekHarness: command = 'dsh'; args = ['--profile', job.profile.nativeProfile!, brief]; break;
+      case RunnerId.DeepSeekHarness: {
+        // The CLI may live outside PATH (bundled desktop runtime, explicit path);
+        // the task text stays trailing so MCP launcher flags precede it.
+        const launcher = DshCli.resolve();
+        command = launcher.command;
+        args = [...launcher.prefixArgs, '--profile', job.profile.nativeProfile!];
+        trailing = brief;
+        break;
+      }
       case RunnerId.Antigravity: {
         command = NativeExecutable.antigravity();
         args = ['--add-dir', job.cwd, ...(audit ? [] : ['--dangerously-skip-permissions']), '--output-format', 'stream-json', '--json-schema', schemaPath, '--model', model,
@@ -173,6 +182,21 @@ export class NativeAgentRunner implements AgentRunner {
     let bridge: Awaited<ReturnType<typeof openNativeProjectMcp>> | undefined;
     let mcpConfig: Awaited<ReturnType<typeof configureNativeProjectMcp>> | undefined;
     try {
+      if (this.id === RunnerId.DeepSeekHarness) {
+        // Preflight proves the profile composes with the headless bundle and reports
+        // the model that really runs; the tracker's model field only describes it.
+        const launcher = DshCli.resolve();
+        const profile = await DshCli.inspect(launcher, job.profile.nativeProfile!, this.executor);
+        const capabilities = await DshCli.capabilities(launcher, job.profile.nativeProfile!, this.executor);
+        const mode = READ_ONLY_AGENT_ROLES.includes(job.profile.role) ? 'read-only' : 'workspace-write';
+        if (capabilities.permissionMode) args.push('--permission-mode', mode);
+        if (capabilities.approvalPolicy) args.push('--approval-policy', 'never');
+        if (capabilities.addDir) args.push('--add-dir', job.cwd);
+        onProgress('DeepSeek Harness: ' + launcher.entry + ' (' + launcher.source + '), профиль '
+          + job.profile.nativeProfile + ', модель профиля '
+          + (profile.provider ?? 'не задана') + '/' + (profile.model ?? 'не задана')
+          + (capabilities.permissionMode ? ', режим ' + mode : ', режим доступа задаёт профиль') + '.\n');
+      }
       if (!audit && job.projectMcp?.length && bridgedMcpRunners.has(this.id)) {
         bridge = await openNativeProjectMcp(job);
         mcpConfig = await configureNativeProjectMcp(this.id, job, bridge.urls, args, this.executor);
@@ -186,10 +210,14 @@ export class NativeAgentRunner implements AgentRunner {
           }
         }
       }
+      if (trailing !== undefined) args.push(trailing);
       const cliExtras: Record<string, string> = {};
-      if (job.connection.credentialEnv) {
-        const secret = TaskEnvironment.readCredential(job.connection.credentialEnv);
-        if (secret !== undefined) cliExtras[job.connection.credentialEnv] = secret;
+      const dshHome = process.env.DSH_HOME?.trim();
+      if (this.id === RunnerId.DeepSeekHarness && dshHome) cliExtras.DSH_HOME = dshHome;
+      const credentialEnv = job.connection?.credentialEnv;
+      if (credentialEnv) {
+        const secret = TaskEnvironment.readCredential(credentialEnv);
+        if (secret !== undefined) cliExtras[credentialEnv] = secret;
       }
       if (!audit && this.id === RunnerId.Codex && job.projectMcp?.length) {
         for (const server of job.projectMcp) {

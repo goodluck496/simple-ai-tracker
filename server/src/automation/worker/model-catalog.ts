@@ -29,6 +29,11 @@ export class WorkerModelCatalog {
           signal: AbortSignal.timeout(MODEL_CATALOG_LIMITS.timeoutMs), maxOutputChars: MODEL_CATALOG_LIMITS.maxBytes }); }
         catch { throw new Error('Не удалось получить каталог Antigravity. Проверьте установку agy и вход в аккаунт на компьютере worker.'); }
         rows = this.antigravityRows(output); idField = 'id'; labelField = 'name';
+      } else if (input.runner === RunnerId.DeepSeekHarness) {
+        // The CLI exposes no model catalog; the profile owns the effective model.
+        throw new Error('DeepSeek Harness берёт модель из собственного профиля dsh на worker. '
+          + 'Каталог недоступен: укажите в поле модели описание профиля (например provider/model), '
+          + 'а сам профиль настройте скриптом scripts/setup-dsh-profile.ts.');
       } else {
       if (input.runner !== RunnerId.Codex) throw new Error('Этот CLI пока не предоставляет поддерживаемый каталог. Укажите точный ID вручную или выберите API-подключение.');
       let output: string;

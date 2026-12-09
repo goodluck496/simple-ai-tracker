@@ -91,6 +91,18 @@ test('automation settings allow source-based visual validation and validate prov
   assert.throws(() => validator.validate(config), /credentials/);
 });
 
+test('automation settings require a single validated DeepSeek Harness profile name', () => {
+  const validator = new AutomationSettingsValidator();
+  const config = exampleSettings();
+  config.agents = [config.agents[0]]; config.pipeline = [config.agents[0].id];
+  config.agents[0].runner = 'deepseek-harness';
+  assert.throws(() => validator.validate(config), /профиля dsh/);
+  config.agents[0].nativeProfile = '../web';
+  assert.throws(() => validator.validate(config), /профиля dsh/);
+  config.agents[0].nativeProfile = 'sat-agent';
+  assert.equal(validator.validate(config).agents[0].nativeProfile, 'sat-agent');
+});
+
 test('automation settings validate and preserve postOperations', () => {
   const validator = new AutomationSettingsValidator();
   const config = exampleSettings();

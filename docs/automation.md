@@ -173,13 +173,41 @@ API-инструменты показывают начало/окончание 
 | `claude-code` | `native`, вход Claude Code на worker | ID/alias Claude |
 | `opencode` | `native`, провайдеры OpenCode на worker | `provider/model` |
 | `antigravity` | `native`, установленный `agy` | slug модели Antigravity |
-| `deepseek-harness` | `native`, установленный `dsh` | выбирается в headless-профиле DSH |
+| `deepseek-harness` | `native`, установленный `dsh` (PATH, приложение DeepSeek Harness или `SAT_DSH_PATH`) | выбирается в headless-профиле DSH |
 | `model-api` | `ollama` или `openai-compatible` | ID модели API |
 | `custom` | `native`, собственный CLI/SDK bridge | передаётся через `{model}` |
 
 Для DeepSeek Harness задайте имя собственного профиля с headless bundle и
 нужной моделью. Поле модели в трекере должно описывать модель этого профиля:
 адаптер не переписывает внутреннюю конфигурацию DSH.
+
+### DeepSeek Harness: CLI, профиль и режим доступа
+
+Worker запускает `dsh --profile <имя> "<задание>"` и ищет CLI в таком порядке:
+`SAT_DSH_PATH` (исполняемый файл или `apps/cli/lib/bin.js`) → `dsh` в PATH →
+установленное приложение DeepSeek Harness (`%LOCALAPPDATA%\Programs\DeepSeek Harness\resources\app`) →
+собранный checkout из `SAT_DSH_CHECKOUT`. Файл `*.js` запускается тем же Node, что и worker,
+поэтому PATH трогать не нужно. Каталог `$DSH_HOME` берётся из окружения worker,
+по умолчанию `~/.dsh`.
+
+Профиль создаётся один раз на worker и живёт вне репозитория трекера:
+`npx tsx scripts/setup-dsh-profile.ts sat-agent`. Скрипт пишет только
+`$DSH_HOME/profiles/sat-agent` (бандлы `dsh-base` + `dsh-headless`, слой
+`cordis.patch.yml` с `permission.defaultPreset: workspace-write`), проверяет
+headless-бандл через `--dump-config` и печатает эффективную модель. Профиль `web`
+и живые сессии не меняются.
+
+Перед этапом worker проверяет, что профиль существует и собирается с headless-бандлом,
+и пишет в журнал путь CLI, источник, имя профиля и эффективную модель. Модель берётся
+из профиля (`agent-default-model`); поле модели в трекере её только описывает и не
+переключает. Каталог моделей для DeepSeek Harness недоступен: «Обновить модели» вернёт
+объяснение вместо выдуманного списка.
+
+Режим доступа: если установленный CLI умеет `--permission-mode`, worker передаёт
+`read-only` для читающих ролей и `workspace-write` для пишущих, плюс
+`--approval-policy never` и `--add-dir <worktree>`. В 0.1.x этих флагов нет — режим
+задают профиль и настройки DSH, и журнал пишет это явно. Учёт токенов у 0.1.x
+отсутствует, поэтому usage в отчёте остаётся unknown.
 
 Для Ollama адрес обычно `http://localhost:11434`: HTTP-запрос выполняет worker,
 поэтому адрес относится к его машине. Совместимый API задаётся до
@@ -348,6 +376,8 @@ work order и краткий handoff вместо сырых логов. `maxSta
 
 - `npx tsx scripts/verify-automation.ts` — настройки, очередь/остановка, три размера экрана.
 - `npx tsx scripts/smoke-native.ts codex <model>` — реальный неинтерактивный CLI.
+- `npx tsx scripts/smoke-native.ts deepseek-harness <model> <profile>` — реальный headless DSH.
+- `npx tsx scripts/setup-dsh-profile.ts sat-agent` — профиль DSH для агентов (идемпотентно).
 - `npx tsx scripts/smoke-model.ts <ollama-model>` — реальная модель и чтение файла.
 - `npx tsx scripts/smoke-vision.ts <vision-model>` — реальное распознавание изображения.
 - `npx tsx scripts/smoke-pipeline.ts <model> [runner=model-api]` — полный цикл на временном Git-проекте; например с `codex` или локальным API.

@@ -20,10 +20,23 @@ test('OpenCode selects the last structured verdict among commentary and repeated
 
 test('native adapters preserve model, prompt and native result/error envelopes', async () => {
   const cwd = await mkdtemp(path.join(os.tmpdir(), 'sat-adapters-'));
+  const dshHome = path.join(cwd, 'dsh-home');
+  const dshProfile = path.join(dshHome, 'profiles', 'configured-headless');
+  await mkdir(dshProfile, { recursive: true });
+  await writeFile(path.join(dshProfile, 'package.json'), '{"name":"fixture-profile"}');
+  const dshEntry = path.join(cwd, 'dsh-cli.js');
+  await writeFile(dshEntry, 'process.exit(0);');
+  const savedDsh = { path: process.env.SAT_DSH_PATH, home: process.env.DSH_HOME };
+  process.env.SAT_DSH_PATH = dshEntry; process.env.DSH_HOME = dshHome;
   class FixtureExecutor extends ProcessExecutor {
     public request?: ProcessRequest;
     public output = '';
     public override async run(request: ProcessRequest): Promise<string> {
+      if (request.args.includes('--dump-config')) {
+        return ['- id: agent-default-model', '  config:', '    provider: fixture-provider', '    model: fixture-model',
+          '- id: headless-runner'].join('\n');
+      }
+      if (request.args.includes('--help')) return 'Usage: dsh --profile headless [options] [task...]\n';
       if (request.command === 'codex' && request.args[0] === 'mcp') return JSON.stringify([{ name: 'simple-ai-tracker' },
         { name: 'blender', transport: { type: 'stdio', command: 'fixture-desktop-bridge' } }, { name: 'codegraph' },
         { name: 'http_fixture', transport: { type: 'streamable_http', url: 'https://example.invalid/mcp' } },
@@ -107,7 +120,73 @@ test('native adapters preserve model, prompt and native result/error envelopes',
     assert.ok(!executor.request!.args.includes('--dangerously-skip-permissions'));
     executor.output = '{"is_error":true,"result":"auth failed"}';
     await assert.rejects(new NativeAgentRunner('claude-code', executor).run({ cwd, prompt: 'Test error envelope', profile: { model: 'm' }, signal: AbortSignal.timeout(5000) } as AgentJob, () => undefined), /failed/);
-  } finally { await rm(cwd, { recursive: true, force: true }); }
+  } finally {
+    if (savedDsh.path === undefined) delete process.env.SAT_DSH_PATH; else process.env.SAT_DSH_PATH = savedDsh.path;
+    if (savedDsh.home === undefined) delete process.env.DSH_HOME; else process.env.DSH_HOME = savedDsh.home;
+    await rm(cwd, { recursive: true, force: true });
+  }
+});
+
+test('DeepSeek Harness launches the resolved CLI with launcher flags before the task text', async () => {
+  const cwd = await mkdtemp(path.join(os.tmpdir(), 'sat-dsh-runner-'));
+  const dshHome = path.join(cwd, 'dsh-home');
+  await mkdir(path.join(dshHome, 'profiles', 'sat-agent'), { recursive: true });
+  await writeFile(path.join(dshHome, 'profiles', 'sat-agent', 'package.json'), '{"name":"fixture-profile"}');
+  const entry = path.join(cwd, 'dsh-cli.js');
+  await writeFile(entry, 'process.exit(0);');
+  const saved = { path: process.env.SAT_DSH_PATH, home: process.env.DSH_HOME };
+  process.env.SAT_DSH_PATH = entry; process.env.DSH_HOME = dshHome;
+  const DUMP = ['- id: agent-default-model', '  config:', '    provider: fixture-provider', '    model: fixture-model',
+    '- id: headless-runner'].join('\n');
+  const MODERN_HELP = ['Options:', '  --json', '  --permission-mode <preset>', '  --approval-policy <policy>', '  --add-dir <path>'].join('\n');
+  class Fixture extends ProcessExecutor {
+    public lastRun?: ProcessRequest;
+    public helpText = 'Usage: dsh --profile headless [options] [task...]\n';
+    public override async run(request: ProcessRequest): Promise<string> {
+      if (request.args.includes('--dump-config')) return DUMP;
+      if (request.args.includes('--help')) return this.helpText;
+      this.lastRun = request;
+      return '{"verdict":"pass","summary":"headless-answer"}';
+    }
+  }
+  const job = (role: AgentJob['profile']['role']): AgentJob => ({ runId: 'test', cwd, prompt: 'Task instructions',
+    signal: AbortSignal.timeout(10000), projectMcp: [{ name: 'blender', command: 'never-start', args: [], envVars: [], tools: ['lookup'] }],
+    profile: { id: 'dev', role, runner: 'deepseek-harness', connectionId: 'native', model: 'described-model',
+      nativeProfile: 'sat-agent', instructions: '' },
+    connection: { id: 'native', label: 'Native', kind: 'native', supportsImages: false },
+    settings: structuredClone(DEFAULT_AUTOMATION_SETTINGS) });
+  try {
+    const executor = new Fixture();
+    const progress: string[] = [];
+    const result = await new NativeAgentRunner('deepseek-harness', executor).run(job('developer'), text => progress.push(text));
+    assert.equal(result.text, '{"verdict":"pass","summary":"headless-answer"}');
+    const args = executor.lastRun!.args;
+    assert.equal(executor.lastRun!.command, process.execPath);
+    assert.deepEqual(args.slice(0, 4), [entry, '--profile', 'sat-agent', '--patch']);
+    assert.equal(args.at(-1), 'Read .sat/instructions.md and execute that task. Return only the requested JSON outcome.');
+    assert.equal(executor.lastRun!.env?.DSH_HOME, dshHome);
+    assert.ok(progress.join('').includes('fixture-provider/fixture-model'));
+
+    // A restarted worker re-probes capabilities; the cached ones belong to the old process.
+    const modernExecutor = new Fixture();
+    modernExecutor.helpText = MODERN_HELP;
+    await new NativeAgentRunner('deepseek-harness', modernExecutor).run(job('developer'), () => undefined);
+    const modern = modernExecutor.lastRun!.args;
+    assert.equal(modern[modern.indexOf('--permission-mode') + 1], 'workspace-write');
+    assert.equal(modern[modern.indexOf('--approval-policy') + 1], 'never');
+    assert.ok(modern.includes('--add-dir'));
+    await new NativeAgentRunner('deepseek-harness', modernExecutor).run(job('reviewer'), () => undefined);
+    const review = modernExecutor.lastRun!.args;
+    assert.equal(review[review.indexOf('--permission-mode') + 1], 'read-only');
+
+    process.env.SAT_DSH_PATH = path.join(cwd, 'missing.js');
+    await assert.rejects(new NativeAgentRunner('deepseek-harness', executor).run(job('developer'), () => undefined),
+      /SAT_DSH_PATH/);
+  } finally {
+    if (saved.path === undefined) delete process.env.SAT_DSH_PATH; else process.env.SAT_DSH_PATH = saved.path;
+    if (saved.home === undefined) delete process.env.DSH_HOME; else process.env.DSH_HOME = saved.home;
+    await rm(cwd, { recursive: true, force: true });
+  }
 });
 
 test('native operation threshold warns once without interrupting useful work or external cancellation', async () => {

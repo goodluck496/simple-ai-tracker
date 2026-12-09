@@ -62,7 +62,8 @@ export async function configureNativeProjectMcp(
     config: { serverName, transport: 'streamable-http', url, failOnStartupError: true },
   })) }];
   const restore = await temporaryConfig(file, await readConfig(file), JSON.stringify(patch));
-  args.splice(2, 0, '--patch', file);
+  // Launcher flags stay ahead of the task text, which the runner appends last.
+  args.push('--patch', file);
   return { close: restore };
 }
 
