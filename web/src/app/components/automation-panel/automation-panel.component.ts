@@ -1064,6 +1064,22 @@ export class AutomationPanelComponent implements OnInit {
     this.selectAgent(this.settings.agents[0]?.id ?? '');
     this.notice = 'Добавлена команда с ревью плана и ревью кода. Выберите модели для агентов.';
   }
+  /** Baseline verification route: analyst → developer → reviewer. */
+  public readonly baselineTeamRoles = [AgentRole.Analyst, AgentRole.Developer, AgentRole.Reviewer] as const;
+  public get missingBaselineRoles(): AgentRole[] {
+    return this.baselineTeamRoles.filter(role => !this.settings.agents.some(agent => agent.role === role));
+  }
+  /** Builds the baseline route on the active preset without touching roles that already exist. */
+  public buildBaselineTeam(): void {
+    const added = this.missingBaselineRoles;
+    if (!added.length) { this.notice = 'В команде уже есть аналитик, разработчик и ревьюер.'; return; }
+    for (const role of added) this.addAgent(role);
+    this.selectAgent(this.settings.agents.find(agent => agent.role === AgentRole.Developer)?.id ?? this.settings.agents[0]?.id ?? '');
+    const preset = this.activePreset;
+    this.notice = `Добавлено ролей: ${added.length}. ${preset
+      ? `Связка взята из пресета «${preset.name}».`
+      : 'Задайте провайдера в строке «Провайдер команды» и нажмите «Применить ко всем ролям».'} Сохраните настройки проекта.`;
+  }
   public selectConnection(agent: Pick<AgentProfile, 'connectionId' | 'runner'>): void {
     if (agent.connectionId.startsWith('preset:')) {
       const presetId = agent.connectionId.slice('preset:'.length) as ConnectionPreset;

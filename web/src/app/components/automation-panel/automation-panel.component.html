@@ -359,18 +359,31 @@
           <div class="panel-card team-master-detail-card">
             <div class="panel-card-header">
               <div class="card-title-row team-preset-row">
-                <h4>Агенты команды</h4>
+                <h4>Роли команды</h4>
                 @if (!settings.agents.length) {
                   <p-button label="Добавить стандартную команду" severity="secondary" size="small" (onClick)="addStandardTeam()" />
                   <p-button label="Команда с ревью плана" severity="secondary" size="small" (onClick)="addTeamWithPlanReview()" />
+                } @else if (missingBaselineRoles.length) {
+                  <p-button label="Собрать базовую команду" severity="secondary" size="small" icon="pi pi-plus" (onClick)="buildBaselineTeam()" />
                 }
               </div>
-              <p class="card-hint">Каждый агент имеет роль, подключение, исполнитель и модель. Настройте инструкции и правила проекта.</p>
+              <p class="card-hint">Одна строка — одна роль. Провайдер (подключение + модель) задаётся для всей команды пресетом; навыки, MCP и инструкции принадлежат роли и настраиваются один раз.</p>
             </div>
             <div class="team-master-detail">
               <!-- MASTER: Table of agents -->
               <div class="team-master-panel">
                 @if (settings.agents.length) {
+                  @if (!activePreset) {
+                    <div class="team-onboarding" role="status">
+                      <p><strong>Как заполнить команду — 3 шага</strong></p>
+                      <ol>
+                        <li>Задайте провайдера один раз: в строке «Провайдер команды» выберите пресет или сохраните текущую связку как пресет.</li>
+                        <li>Нажмите «Применить ко всем ролям» — все роли получат это подключение и модель.</li>
+                        <li>Отдельные роли правьте только при необходимости (например, ревьюер у другого вендора). Навыки и MCP уже ролевые — задаются один раз.</li>
+                      </ol>
+                      <p class="card-hint">Уже есть дубли одной роли по разным провайдерам? Удалять вручную не нужно — нажмите «Свернуть дубли ролей», проверьте предпросмотр и примените.</p>
+                    </div>
+                  }
                   <div class="provider-preset-bar">
                     <div class="provider-preset-row">
                       <span class="provider-preset-label">Провайдер команды</span>
@@ -500,6 +513,7 @@
                       <label>
                         <span>Подключение</span>
                         <p-select [options]="connectionOptions" optionLabel="label" optionValue="value" [(ngModel)]="agent.connectionId" [ngModelOptions]="{ standalone: true }" (onChange)="selectConnection(agent)" [filter]="true" filterPlaceholder="Поиск подключения" ariaLabel="Подключение агента" appendTo="body" />
+                        <small class="field-hint">Наследуется от пресета команды. Меняйте только для исключения — роль станет «своя связка».</small>
                       </label>
                       <label class="grow-field">
                         <span>Модель</span>
@@ -509,6 +523,7 @@
                           <p-select [options]="modelOptions(agent)" optionLabel="label" optionValue="id" [formControl]="modelControl(agent)"
                             [filter]="true" filterBy="label,id" filterPlaceholder="Поиск модели" placeholder="Выберите модель" ariaLabel="Модель агента" appendTo="body" />
                         }
+                        <small class="field-hint">Тоже из пресета: обычно менять не нужно.</small>
                       </label>
                     </div>
 

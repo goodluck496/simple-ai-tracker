@@ -1070,6 +1070,32 @@
 }
 
 /* Provider preset bar: provider binding lives on the team, not on every role */
+.team-onboarding {
+  padding: 0.65rem 0.8rem;
+  margin-bottom: 0.6rem;
+  border-radius: 0.45rem;
+  border: 1px dashed rgba(56, 189, 248, 0.45);
+  background: rgba(56, 189, 248, 0.06);
+
+  p {
+    margin: 0 0 0.35rem;
+    font-size: 0.82rem;
+    color: #e2e8f0;
+  }
+
+  ol {
+    margin: 0 0 0.4rem;
+    padding-left: 1.1rem;
+    font-size: 0.8rem;
+    line-height: 1.45;
+    color: #cbd5e1;
+  }
+
+  .card-hint {
+    margin: 0;
+  }
+}
+
 .provider-preset-bar {
   display: flex;
   flex-direction: column;
