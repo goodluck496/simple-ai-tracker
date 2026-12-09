@@ -5,6 +5,7 @@ import { WorkflowGraphValidator } from '../../../shared/automation/workflow-vali
 import { validMcp } from '../../../shared/automation/project-mcp.js';
 import { AGENT_PROFILE_NAME_LIMIT } from '../../../shared/automation/team-profiles.js';
 import { stageAuditRunner } from '../../../shared/automation/stage-audit.js';
+import { WORKFLOW_LIBRARY_LIMITS } from '../../../shared/automation/workflow-graph.js';
 import { DshCli } from './runners/dsh-cli.js';
 const PROVIDER_URL_PROTOCOLS = new Set(['http:', 'https:']);
 
@@ -133,8 +134,25 @@ export class AutomationSettingsValidator {
           };
         })
       : undefined;
-    if (!settings.setup.every((check) => check && text(check.command) && check.command && Array.isArray(check.args) && check.args.every(text))) return fail('Invalid setup command.');
-    const postOperations = Array.isArray(settings.postOperations) ? settings.postOperations : [];
+    // Named graph library: defensive copy, no structural validation here because saved graphs may
+    // reference profiles removed later — the editor reports those references as issues.
+    const workflowGraphs = Array.isArray(settings.workflowGraphs)
+      ? settings.workflowGraphs
+        .filter(entry => entry && typeof entry.id === 'string' && entry.graph && Array.isArray(entry.graph.nodes) && Array.isArray(entry.graph.edges))
+        .slice(0, WORKFLOW_LIBRARY_LIMITS.maxGraphs)
+        .map(entry => {
+          const clean = WorkflowGraphValidator.sanitize(entry.graph);
+          return {
+            id: entry.id.slice(0, WORKFLOW_LIBRARY_LIMITS.maxIdLength),
+            name: (typeof entry.name === 'string' && entry.name.trim() ? entry.name.trim() : clean.name)
+              .slice(0, WORKFLOW_LIBRARY_LIMITS.maxNameLength),
+            savedAt: typeof entry.savedAt === 'string' ? entry.savedAt.slice(0, 64) : new Date(0).toISOString(),
+            graph: clean,
+          };
+        })
+        .filter((entry, index, all) => all.findIndex(other => other.id === entry.id) === index)
+      : undefined;
+    if (!settings.setup.every((check) => check && text(check.command) && check.command && Array.isArray(check.args) && check.args.every(text))) return fail('Invalid setup command.');    const postOperations = Array.isArray(settings.postOperations) ? settings.postOperations : [];
     if (!postOperations.every((op) => op && text(op.command) && op.command && Array.isArray(op.args) && op.args.every(text) && (op.background === undefined || typeof op.background === 'boolean'))) return fail('Invalid post-operation command.');
     if (!settings.artifactPaths.every((entry) => text(entry) && !entry.includes('..') && !/^(?:[a-z]:|[\/\\])/i.test(entry))) return fail('Artifacts must be relative paths inside the worktree.');
     if (!Number.isInteger(settings.timeoutMinutes) || settings.timeoutMinutes < AUTOMATION_LIMITS.timeoutMinutes.min || settings.timeoutMinutes > AUTOMATION_LIMITS.timeoutMinutes.max
@@ -192,6 +210,7 @@ export class AutomationSettingsValidator {
       })) } : {}),
       ...(workflowGraph ? { workflowGraph } : {}),
       ...(workflowGraphHistory?.length ? { workflowGraphHistory } : {}),
+      ...(workflowGraphs?.length ? { workflowGraphs } : {}),
       timeoutMinutes: settings.timeoutMinutes, maxRevisions: settings.maxRevisions, mergePolicy: settings.mergePolicy,
       maxAgentCalls, maxStageToolCalls, maxInputTokens, maxRunMinutes,
       ...(doctorAgent ? { doctorAgent } : {}),

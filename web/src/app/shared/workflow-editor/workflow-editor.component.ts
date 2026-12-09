@@ -5,6 +5,7 @@ import type { MenuItem } from 'primeng/api';
 import { ButtonModule } from 'primeng/button';
 import { ContextMenu, ContextMenuModule } from 'primeng/contextmenu';
 import { DialogModule } from 'primeng/dialog';
+import { InputTextModule } from 'primeng/inputtext';
 import { SelectModule } from 'primeng/select';
 import { TextareaModule } from 'primeng/textarea';
 import {
@@ -13,6 +14,7 @@ import {
   WRITABLE_AGENT_ROLES,
   type AgentRun,
   type AutomationSettings,
+  type RunnerId,
 } from '../../../../../shared/automation/contracts';
 import {
   WorkflowActionKind,
@@ -32,6 +34,16 @@ import { WorkflowEngine } from '../../../../../shared/automation/workflow-engine
 import { compareWorkflowGraphs, type WorkflowDifference } from '../../../../../shared/automation/workflow-diff';
 import { AgentPlaybooks } from '../../../../../shared/automation/agent-playbooks';
 import { WORKFLOW_PRESETS } from '../../../../../shared/automation/workflow-migration';
+import { WorkflowLibrary } from '../../../../../shared/automation/workflow-library';
+import {
+  WorkflowRetarget,
+  WorkflowRetargetMode,
+  type WorkflowRetargetPlan,
+} from '../../../../../shared/automation/workflow-retarget';
+import { RUNNER_OPTIONS } from '../../../../../shared/automation/presets';
+import {
+  type SavedWorkflowGraph,
+} from '../../../../../shared/automation/workflow-graph';
 import { WorkflowGraphValidator, type WorkflowValidationIssue } from '../../../../../shared/automation/workflow-validator';
 import { FoblexWorkflowCanvasComponent } from './foblex-workflow-canvas.component';
 import { WorkflowScenarioComponent } from './workflow-scenario.component';
@@ -63,7 +75,7 @@ import type {
 @Component({
   selector: 'sat-workflow-editor',
   standalone: true,
-  imports: [DatePipe, FormsModule, ButtonModule, ContextMenuModule, DialogModule, SelectModule, TextareaModule, FoblexWorkflowCanvasComponent, WorkflowInspectorComponent, WorkflowScenarioComponent],
+  imports: [DatePipe, FormsModule, ButtonModule, ContextMenuModule, DialogModule, InputTextModule, SelectModule, TextareaModule, FoblexWorkflowCanvasComponent, WorkflowInspectorComponent, WorkflowScenarioComponent],
   templateUrl: './workflow-editor.component.html',
   styleUrl: './workflow-editor.component.scss',
 })
@@ -73,6 +85,8 @@ export class WorkflowEditorComponent implements OnInit, OnChanges, OnDestroy {
   @Input() public editable = false;
 
   @Output() public readonly graphCommitted = new EventEmitter<WorkflowGraph>();
+  /** Settings changed outside the graph commit path (graph library, retargeted profiles). */
+  @Output() public readonly settingsChanged = new EventEmitter<void>();
 
   @ViewChild('canvasContextMenu') public canvasContextMenu?: ContextMenu;
   @ViewChild(WorkflowInspectorComponent) public inspector?: WorkflowInspectorComponent;
@@ -96,6 +110,30 @@ export class WorkflowEditorComponent implements OnInit, OnChanges, OnDestroy {
   public showScenario = false;
   public importJsonText = '';
   public importJsonError = '';
+  public showLibraryDialog = false;
+  public showRetargetDialog = false;
+  public libraryName = '';
+  public libraryError = '';
+  public libraryStatus = '';
+  public libraryRenameId = '';
+  public libraryRenameValue = '';
+  public libraryConfirmDelete = '';
+  public libraryComparison?: { target: string; changes: WorkflowDifference[] };
+  public retargetSource?: { libraryId?: string; graph: WorkflowGraph; name: string };
+  public retargetName = '';
+  public retargetConnectionId = '';
+  public retargetRunner = '';
+  public retargetModel = '';
+  public retargetMode: WorkflowRetargetMode = WorkflowRetargetMode.Clone;
+  public retargetError = '';
+  public readonly retargetModes = [
+    { label: 'Создать копии профилей для нового графа', value: WorkflowRetargetMode.Clone,
+      hint: 'Исходные профили и текущий граф не меняются.' },
+    { label: 'Изменить существующие профили', value: WorkflowRetargetMode.Reuse,
+      hint: 'Быстро, но изменит все графы, которые ссылаются на те же профили.' },
+  ];
+  public readonly retargetRunnerOptions = [{ label: 'Оставить как есть', value: '' },
+    ...RUNNER_OPTIONS.map(option => ({ label: option.label, value: option.value as string }))];
   public readonly blockUsageGuides = BLOCK_USAGE_GUIDE_LIST;
   private draftGraph: WorkflowGraph | null = null;
   private newlyAddedNodeIds = new Set<string>();
@@ -520,6 +558,151 @@ export class WorkflowEditorComponent implements OnInit, OnChanges, OnDestroy {
     } catch (err) {
       this.importJsonError = `Ошибка разбора JSON: ${err instanceof Error ? err.message : String(err)}`;
     }
+  }
+
+  // --- Graph library: named project graphs and provider retargeting -----------------
+
+  public get savedGraphs(): SavedWorkflowGraph[] {
+    return WorkflowLibrary.list(this.settings);
+  }
+
+  /** Team-level graph for library operations; a drilled-in micro-graph is never saved as a team graph. */
+  public get macroGraph(): WorkflowGraph {
+    return this.draftGraph ?? WorkflowEngine.resolveGraph(this.settings);
+  }
+
+  public get retargetConnectionOptions(): { label: string; value: string }[] {
+    return (this.settings?.connections ?? []).map(connection => ({ label: connection.label, value: connection.id }));
+  }
+
+  public openLibrary(): void {
+    this.libraryError = '';
+    this.libraryStatus = '';
+    this.libraryComparison = undefined;
+    this.libraryRenameId = '';
+    this.libraryConfirmDelete = '';
+    this.libraryName = this.macroGraph.name ?? '';
+    this.showLibraryDialog = true;
+  }
+
+  /** Saves the current draft (or the committed graph) under a name; the live graph keeps running. */
+  public saveCurrentGraphToLibrary(): void {
+    if (!this.editable) return;
+    const graph = this.macroGraph;
+    const name = this.libraryName.trim() || graph.name;
+    try {
+      this.settings.workflowGraphs = WorkflowLibrary.save(this.settings, name, graph).workflowGraphs;
+      this.libraryError = '';
+      this.libraryName = '';
+      this.libraryStatus = `Граф «${name}» сохранён в библиотеке проекта.`;
+      this.settingsChanged.emit();
+    } catch (error) { this.libraryError = (error as Error).message; }
+  }
+
+  public applySavedGraph(entry: SavedWorkflowGraph): void {
+    if (!this.editable) return;
+    let graph: WorkflowGraph;
+    try { graph = WorkflowLibrary.graphOf(this.settings, entry.id); }
+    catch (error) { this.libraryError = (error as Error).message; return; }
+    this.drillStack = [];
+    this.planProgressSummary = '';
+    this.newlyAddedNodeIds.clear();
+    this.draftGraph = structuredClone(graph);
+    this.isDirty = true;
+    this.selectedNodeId = this.draftGraph.entryNodeId ?? null;
+    this.selectedEdgeId = null;
+    this.showLibraryDialog = false;
+    this.layoutRevision++;
+    this.rebuildView();
+  }
+
+  public compareSavedGraph(entry: SavedWorkflowGraph): void {
+    this.libraryComparison = { target: entry.name, changes: compareWorkflowGraphs(entry.graph, this.macroGraph) };
+  }
+
+  public startRenameSavedGraph(entry: SavedWorkflowGraph): void {
+    this.libraryRenameId = entry.id;
+    this.libraryRenameValue = entry.name;
+    this.libraryError = '';
+    this.libraryConfirmDelete = '';
+  }
+
+  public confirmRenameSavedGraph(entry: SavedWorkflowGraph): void {
+    try {
+      this.settings.workflowGraphs = WorkflowLibrary.rename(this.settings, entry.id, this.libraryRenameValue).workflowGraphs;
+      this.libraryError = '';
+      this.libraryStatus = 'Название графа обновлено.';
+      this.libraryRenameId = '';
+      this.settingsChanged.emit();
+    } catch (error) { this.libraryError = (error as Error).message; }
+  }
+
+  /** Two-step delete: the first press asks for confirmation instead of a modal. */
+  public deleteSavedGraph(entry: SavedWorkflowGraph): void {
+    if (!this.editable) return;
+    if (this.libraryConfirmDelete !== entry.id) {
+      this.libraryConfirmDelete = entry.id;
+      this.libraryStatus = `Нажмите «Удалить» ещё раз, чтобы убрать «${entry.name}» из библиотеки.`;
+      return;
+    }
+    try {
+      this.settings.workflowGraphs = WorkflowLibrary.remove(this.settings, entry.id).workflowGraphs;
+      this.libraryError = '';
+      this.libraryStatus = `Граф «${entry.name}» удалён из библиотеки проекта.`;
+      this.libraryConfirmDelete = '';
+      this.settingsChanged.emit();
+    } catch (error) { this.libraryError = (error as Error).message; }
+  }
+
+  /** Opens the duplicate dialog: copy the graph and point its agents at one provider. */
+  public openRetarget(entry?: SavedWorkflowGraph): void {
+    if (!this.editable) return;
+    const source = entry ? structuredClone(entry.graph) : this.macroGraph;
+    this.retargetSource = { ...(entry ? { libraryId: entry.id } : {}), graph: source, name: entry?.name ?? source.name };
+    this.retargetName = `${source.name || 'Граф'} — копия`;
+    this.retargetConnectionId = this.settings.connections[0]?.id ?? '';
+    this.retargetRunner = '';
+    this.retargetModel = '';
+    this.retargetMode = WorkflowRetargetMode.Clone;
+    this.retargetError = '';
+    this.showLibraryDialog = false;
+    this.showRetargetDialog = true;
+  }
+
+  public get retargetPlan(): WorkflowRetargetPlan | undefined {
+    if (!this.retargetSource) return undefined;
+    const model = this.retargetModel.trim();
+    return WorkflowRetarget.plan(this.settings, this.retargetSource.graph, {
+      connectionId: this.retargetConnectionId,
+      ...(this.retargetRunner ? { runner: this.retargetRunner as RunnerId } : {}),
+      ...(model ? { model } : {}),
+      mode: this.retargetMode,
+    }, { graphName: this.retargetName.trim() || this.retargetSource.name });
+  }
+
+  public confirmRetarget(): void {
+    const plan = this.retargetPlan;
+    if (!plan) return;
+    if (plan.issues.length) { this.retargetError = plan.issues[0]; return; }
+    try {
+      this.settings.agents = WorkflowRetarget.apply(this.settings, plan).agents;
+      const name = this.retargetName.trim() || this.retargetSource!.name;
+      this.settings.workflowGraphs = WorkflowLibrary.save(this.settings, name, plan.graph).workflowGraphs;
+      this.libraryError = '';
+      this.libraryStatus = plan.mode === WorkflowRetargetMode.Clone
+        ? `Создан граф «${name}»: у копии свои профили под выбранное подключение, исходные не изменены.`
+        : `Создан граф «${name}»: профили графа переведены на выбранное подключение.`;
+      this.showRetargetDialog = false;
+      this.retargetSource = undefined;
+      this.showLibraryDialog = true;
+      this.settingsChanged.emit();
+    } catch (error) { this.retargetError = (error as Error).message; }
+  }
+
+  public closeRetarget(): void {
+    this.showRetargetDialog = false;
+    this.retargetSource = undefined;
+    this.retargetError = '';
   }
 
   public discardDraft(): void {

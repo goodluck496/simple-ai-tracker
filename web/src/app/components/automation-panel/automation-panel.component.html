@@ -553,7 +553,7 @@
             </div>
             <div class="card-body">
               <sat-pipeline-flow [settings]="settings" [editable]="!busy" [browserEditable]="settingsScope === 'project'" (reorder)="moveStage($event.from, $event.to)"
-                (includeAgent)="toggleStage($event, true)" (createAgent)="addAgent($event)" (excludeAgent)="toggleStage($event, false)" (graphCommitted)="save()" />
+                (includeAgent)="toggleStage($event, true)" (createAgent)="addAgent($event)" (excludeAgent)="toggleStage($event, false)" (graphCommitted)="save()" (settingsChanged)="save()" />
             </div>
           </div>
 

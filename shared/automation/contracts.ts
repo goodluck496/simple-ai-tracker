@@ -87,6 +87,8 @@ export interface AutomationSettings {
   pipelineRoutes?: PipelineRoute[];
   workflowGraph?: import('./workflow-graph.js').WorkflowGraph;
   workflowGraphHistory?: import('./workflow-graph.js').WorkflowGraphSnapshot[];
+  /** User-owned named graphs; applying one replaces the live workflowGraph and records history. */
+  workflowGraphs?: import('./workflow-graph.js').SavedWorkflowGraph[];
   checks: CheckCommand[];
   /** Optional targeted typecheck command for Saboteur tests (uses `{files}` placeholder). */
   saboteurTypecheck?: CheckCommand;

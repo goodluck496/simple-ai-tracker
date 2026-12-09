@@ -80,6 +80,9 @@
             label="Сценарий" [disabled]="visibleBannerIssues.length > 0" (click)="showScenario = true"></button>
         }
         <button pButton type="button" size="small" severity="secondary" [outlined]="true"
+          icon="pi pi-clone" [label]="savedGraphs.length ? 'Графы (' + savedGraphs.length + ')' : 'Графы'"
+          (click)="openLibrary()"></button>
+        <button pButton type="button" size="small" severity="secondary" [outlined]="true"
           icon="pi pi-history" [label]="graphHistory.length ? 'История (' + graphHistory.length + ')' : 'История'"
           (click)="showHistoryDialog = true"></button>
         <button pButton type="button" size="small" severity="secondary" [outlined]="true"
@@ -253,6 +256,149 @@
       </details>
     }
   </div>
+</p-dialog>
+
+<p-dialog [(visible)]="showLibraryDialog" [modal]="true" [dismissableMask]="true" [draggable]="false"
+  header="Библиотека графов проекта" [style]="{ width: 'min(880px, 94vw)' }"
+  (onHide)="libraryError = ''; libraryComparison = undefined; libraryRenameId = ''; libraryConfirmDelete = ''" appendTo="body">
+  <div class="graph-library">
+    @if (editable) {
+      <div class="library-save-row">
+        <input pInputText [(ngModel)]="libraryName" placeholder="Название нового графа" maxlength="60" />
+        <button pButton type="button" size="small" icon="pi pi-bookmark" label="Сохранить текущий граф как…"
+          (click)="saveCurrentGraphToLibrary()"></button>
+        <button pButton type="button" size="small" severity="info" [outlined]="true" icon="pi pi-sitemap"
+          label="Дублировать с перенацеливанием" (click)="openRetarget()"></button>
+      </div>
+      <p class="library-hint">Библиотека живёт в настройках проекта: сохранение и переключение не меняют текущий граф, пока вы не примените сохранённый.</p>
+    }
+    @if (libraryError) {
+      <p class="library-error" role="alert">{{ libraryError }}</p>
+    }
+    @if (libraryStatus) {
+      <p class="library-status" role="status">{{ libraryStatus }}</p>
+    }
+
+    @if (savedGraphs.length) {
+      <div class="library-list">
+        @for (entry of savedGraphs; track entry.id) {
+          <div class="library-row">
+            <div class="library-meta">
+              @if (libraryRenameId === entry.id) {
+                <div class="library-rename">
+                  <input pInputText [(ngModel)]="libraryRenameValue" maxlength="60" />
+                  <button pButton type="button" size="small" icon="pi pi-check" label="ОК" (click)="confirmRenameSavedGraph(entry)"></button>
+                  <button pButton type="button" size="small" severity="secondary" [text]="true" label="Отмена" (click)="libraryRenameId = ''"></button>
+                </div>
+              } @else {
+                <div class="library-title"><strong>{{ entry.name }}</strong><span class="library-badge">{{ entry.graph.nodes.length }} узлов · {{ entry.graph.edges.length }} связей</span></div>
+                <div class="library-sub">{{ entry.savedAt | date:'dd.MM.yyyy HH:mm' }}</div>
+              }
+            </div>
+            @if (editable) {
+              <div class="library-actions">
+                <button pButton type="button" size="small" severity="info" [outlined]="true" icon="pi pi-replay"
+                  label="Загрузить в черновик" (click)="applySavedGraph(entry)"></button>
+                <button pButton type="button" size="small" severity="secondary" [outlined]="true" icon="pi pi-copy"
+                  label="Дублировать на провайдера" (click)="openRetarget(entry)"></button>
+                <button pButton type="button" size="small" severity="secondary" [text]="true" label="Сравнить"
+                  (click)="compareSavedGraph(entry)"></button>
+                <button pButton type="button" size="small" severity="secondary" [text]="true" label="Переименовать"
+                  (click)="startRenameSavedGraph(entry)"></button>
+                <button pButton type="button" size="small" [severity]="libraryConfirmDelete === entry.id ? 'danger' : 'secondary'"
+                  [text]="true" label="Удалить" (click)="deleteSavedGraph(entry)"></button>
+              </div>
+            }
+          </div>
+        }
+      </div>
+    } @else {
+      <p class="library-empty">Библиотека пуста — сохраните текущий граф под названием, чтобы держать несколько вариантов одновременно.</p>
+    }
+
+    @if (libraryComparison; as comparison) {
+      <section aria-live="polite" class="library-comparison">
+        <h3>«{{ comparison.target }}» → текущий граф</h3>
+        @if (comparison.changes.length) {
+          <ul>
+            @for (change of comparison.changes; track change.key) {
+              <li>{{ changeNames[change.change] }} · {{ change.name }}</li>
+            }
+          </ul>
+        } @else {
+          <p>Различий нет — графы совпадают.</p>
+        }
+      </section>
+    }
+  </div>
+</p-dialog>
+
+<p-dialog [(visible)]="showRetargetDialog" [modal]="true" [draggable]="false"
+  header="Копия графа на одном провайдере" [style]="{ width: 'min(860px, 94vw)' }"
+  (onHide)="retargetError = ''" appendTo="body">
+  @if (retargetSource; as source) {
+    <div class="retarget-dialog">
+      <div class="retarget-fields">
+        <label><span>Название новой копии</span>
+          <input pInputText [(ngModel)]="retargetName" maxlength="60" /></label>
+        <label><span>Подключение</span>
+          <p-select [options]="retargetConnectionOptions" optionLabel="label" optionValue="value"
+            [(ngModel)]="retargetConnectionId" appendTo="body"></p-select></label>
+        <label><span>Исполнитель (необязательно)</span>
+          <p-select [options]="retargetRunnerOptions" optionLabel="label" optionValue="value"
+            [(ngModel)]="retargetRunner" appendTo="body"></p-select></label>
+        <label><span>Модель (необязательно)</span>
+          <input pInputText [(ngModel)]="retargetModel" placeholder="оставить как в профиле" maxlength="200" /></label>
+      </div>
+
+      <div class="retarget-modes" role="radiogroup" aria-label="Режим перенацеливания">
+        @for (mode of retargetModes; track mode.value) {
+          <label class="retarget-mode">
+            <input type="radio" name="retargetMode" [value]="mode.value" [(ngModel)]="retargetMode" />
+            <span><strong>{{ mode.label }}</strong><small>{{ mode.hint }}</small></span>
+          </label>
+        }
+      </div>
+
+      @if (retargetPlan; as plan) {
+        @if (plan.issues.length) {
+          <ul class="retarget-issues" role="alert">
+            @for (issue of plan.issues; track issue) { <li>{{ issue }}</li> }
+          </ul>
+        }
+        @if (plan.changes.length) {
+          <table class="retarget-preview">
+            <thead><tr><th>Профиль</th><th>Было</th><th>Станет</th></tr></thead>
+            <tbody>
+              @for (change of plan.changes; track change.profileId) {
+                <tr>
+                  <td>{{ change.label }}{{ change.clonedProfileId ? ' (копия)' : '' }}</td>
+                  <td>{{ change.before.connectionId }} · {{ change.before.runner }} · {{ change.before.model }}</td>
+                  <td>{{ change.after.connectionId }} · {{ change.after.runner }} · {{ change.after.model }}</td>
+                </tr>
+              }
+            </tbody>
+          </table>
+        }
+        @if (plan.sharedWith.length) {
+          <p class="retarget-warning" role="alert">Эти профили уже используют: {{ plan.sharedWith.join(', ') }}. Режим «изменить существующие профили» затронет и их — выберите копии профилей, чтобы графы остались независимыми.</p>
+        }
+      }
+
+      @if (retargetError) {
+        <p class="library-error" role="alert">{{ retargetError }}</p>
+      }
+
+      <div class="retarget-actions">
+        <button pButton type="button" size="small" severity="success" icon="pi pi-check"
+          label="Создать копию графа" [disabled]="!retargetPlan || retargetPlan.issues.length > 0"
+          (click)="confirmRetarget()"></button>
+        <button pButton type="button" size="small" severity="secondary" [outlined]="true" label="Отмена"
+          (click)="closeRetarget()"></button>
+        <small class="library-hint">Исходный граф «{{ source.name }}» не меняется: копия сохраняется в библиотеку.</small>
+      </div>
+    </div>
+  }
 </p-dialog>
 
 <p-dialog [(visible)]="showBlockGuide" [modal]="true" [dismissableMask]="true" [draggable]="false"

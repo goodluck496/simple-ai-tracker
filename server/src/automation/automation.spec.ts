@@ -7,6 +7,7 @@ import { createContainer } from '../bootstrap/container.js';
 import { SilentLogger } from '../core/logger.js';
 import { AutomationSettingsValidator } from './settings.js';
 import { DEFAULT_AUTOMATION_SETTINGS, type AutomationSettings } from '../../../shared/automation/contracts.js';
+import { WORKFLOW_LIBRARY_LIMITS, type WorkflowGraph } from '../../../shared/automation/workflow-graph.js';
 import { checkFingerprint } from './check-evidence.js';
 import { randomUUID } from 'node:crypto';
 
@@ -101,6 +102,28 @@ test('automation settings require a single validated DeepSeek Harness profile na
   assert.throws(() => validator.validate(config), /профиля dsh/);
   config.agents[0].nativeProfile = 'sat-agent';
   assert.equal(validator.validate(config).agents[0].nativeProfile, 'sat-agent');
+});
+
+test('automation settings sanitize the saved graph library and cap its size', () => {
+  const validator = new AutomationSettingsValidator();
+  const graph: WorkflowGraph = {
+    version: 1, id: 'graph-1', name: '  Граф  ', entryNodeId: 'check-1',
+    nodes: [{ id: 'check-1', kind: 'check', label: 'Проверки', position: { x: 0, y: 0 } }], edges: [],
+  };
+  const config = exampleSettings();
+  config.workflowGraphs = [
+    { id: 'graph-1', name: '  Граф  ', savedAt: '2026-01-01T00:00:00.000Z', graph },
+    { id: 'graph-1', name: 'Тот же id', savedAt: '2026-01-01T00:00:00.000Z', graph },
+    { id: 'graph-bad' } as never,
+    null as never,
+  ];
+  const validated = validator.validate(config);
+  assert.equal(validated.workflowGraphs?.length, 1, 'only the first entry with a real graph survives');
+  assert.equal(validated.workflowGraphs?.[0].name, 'Граф');
+  assert.equal(validated.workflowGraphs?.[0].graph.nodes.length, 1);
+  config.workflowGraphs = Array.from({ length: WORKFLOW_LIBRARY_LIMITS.maxGraphs + 5 },
+    (_, index) => ({ id: `graph-${index}`, name: `Граф ${index}`, savedAt: '2026-01-01T00:00:00.000Z', graph }));
+  assert.equal(validator.validate(config).workflowGraphs?.length, WORKFLOW_LIBRARY_LIMITS.maxGraphs);
 });
 
 test('automation settings validate and preserve postOperations', () => {

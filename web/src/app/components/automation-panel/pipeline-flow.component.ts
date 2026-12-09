@@ -34,6 +34,7 @@ export class PipelineFlowComponent {
   @Output() public readonly createAgent = new EventEmitter<AgentRole>();
   @Output() public readonly excludeAgent = new EventEmitter<string>();
   @Output() public readonly graphCommitted = new EventEmitter<WorkflowGraph>();
+  @Output() public readonly settingsChanged = new EventEmitter<void>();
 
   public selected = -1;
   public viewMode: 'graph' | 'list' = 'graph';

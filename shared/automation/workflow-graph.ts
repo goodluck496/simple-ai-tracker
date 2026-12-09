@@ -251,6 +251,20 @@ export interface WorkflowGraphSnapshot {
   graph: WorkflowGraph;
 }
 
+/** Named, user-owned graph kept in project settings next to the live workflow graph. */
+export interface SavedWorkflowGraph {
+  id: string;
+  name: string;
+  savedAt: string;
+  graph: WorkflowGraph;
+}
+
+export const WORKFLOW_LIBRARY_LIMITS = {
+  maxGraphs: 20,
+  maxNameLength: 60,
+  maxIdLength: 64,
+} as const;
+
 export const WorkflowNodeStatus = {
   Idle: 'idle',
   Pulsing: 'pulsing',
