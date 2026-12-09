@@ -1141,12 +1141,16 @@
   padding: 0;
 }
 
-.provider-preset-hint {
-  margin: 0;
+.team-agents-table .role-provider-select {
+  min-width: 12rem;
+  max-width: 18rem;
+  font-size: 0.78rem;
 }
 
-.provider-override-badge {
-  display: inline-block;
+.provider-preset-hint {
+  margin: 0;}
+
+.provider-override-badge {  display: inline-block;
   margin-top: 0.15rem;
   padding: 0.05rem 0.3rem;
   border-radius: 0.25rem;

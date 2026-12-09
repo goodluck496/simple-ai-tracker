@@ -1166,6 +1166,21 @@ export class AutomationPanelComponent implements OnInit {
     const active = this.activePreset;
     return !!active && !ProviderPresets.matches(agent, active);
   }
+  /** Preset bound to one role; empty when the role runs on a binding no preset describes. */
+  public rolePresetValue(agent: AgentProfile): string { return this.presetOf(agent)?.id ?? ''; }
+  /** Mixing providers inside one team: retarget only this role onto the chosen preset. */
+  public setRolePreset(agent: AgentProfile, presetId: string): void {
+    const preset = this.providerPresets.find(entry => entry.id === presetId);
+    if (!preset) return;
+    const applied = ProviderPresets.apply([agent], preset)[0];
+    agent.connectionId = applied.connectionId;
+    agent.runner = applied.runner;
+    agent.model = applied.model;
+    if (applied.nativeProfile) agent.nativeProfile = applied.nativeProfile;
+    else delete agent.nativeProfile;
+    this.manualModels.delete(agent.id);
+    this.notice = `Роль «${this.profileName(agent)}» переведена на «${preset.name}». Остальные роли не изменены.`;
+  }
   public roleName(role: AgentRole): string { return this.roleLabel(role).split(' — ')[0]; }
   public applyProviderPreset(): void {
     const id = this.presetSelection || this.settings.activePresetId;

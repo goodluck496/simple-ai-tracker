@@ -448,13 +448,19 @@
                             <span class="team-cell-text" [title]="runnerLabel(row.runner)">{{ runnerLabel(row.runner) }}</span>
                           </td>
                           <td class="col-connection">
-                            @if (providerLabel(row)) {
+                            @if (providerPresets.length) {
+                              <p-select size="small" styleClass="role-provider-select" [options]="providerPresetOptions" optionLabel="label" optionValue="value"
+                                [ngModel]="rolePresetValue(row)" [ngModelOptions]="{ standalone: true }"
+                                (ngModelChange)="setRolePreset(row, $event)"
+                                [placeholder]="providerLabel(row) || 'Провайдер не выбран'"
+                                [ariaLabel]="'Провайдер роли ' + profileName(row)" appendTo="body" scrollHeight="12rem" />
+                            } @else if (providerLabel(row)) {
                               <span class="team-cell-model" [title]="providerLabel(row) + ' · ' + runnerLabel(row.runner)">{{ providerLabel(row) }}</span>
-                              @if (isProviderOverride(row)) {
-                                <span class="provider-override-badge" title="Связка отличается от пресета команды">своя связка</span>
-                              }
                             } @else {
                               <span class="team-cell-empty">Не выбрано</span>
+                            }
+                            @if (isProviderOverride(row)) {
+                              <span class="provider-override-badge" title="Связка отличается от пресета команды">своя связка</span>
                             }
                           </td>
                           <td class="col-resources">
