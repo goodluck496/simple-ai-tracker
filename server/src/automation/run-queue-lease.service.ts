@@ -13,6 +13,7 @@ import { BATCH_TASK_LIMIT } from '../../../shared/automation/batch.js';
 import { RunBudget } from '../../../shared/automation/budget.js';
 import type { TaskDagNode } from '../../../shared/automation/decomposition.js';
 import { PipelinePolicy } from '../../../shared/automation/pipeline-policy.js';
+import { TaskSize } from '../../../shared/automation/task-size.js';
 import { RUN_PHASES, RunPhase, RunProgressText } from '../../../shared/automation/queue.js';
 import { WorkflowEngine } from '../../../shared/automation/workflow-engine.js';
 import { isExecutableWorkflowNode } from '../../../shared/automation/workflow-execution.js';
@@ -159,7 +160,8 @@ export class RunQueueLeaseService {
         workerId: null, leaseToken: null, leaseUntil: null, settings: runSettings, createdAt: now, updatedAt: now,
         workflowVersion: WorkflowEngine.version(graph), workflowState: initialWfState,
         trustedExecution,
-        decompositionAllowed: PipelinePolicy.decompositionMode({ settings: runSettings, taskType: task.type, isChildRun: false }).allowed,
+        decompositionAllowed: PipelinePolicy.decompositionMode({ settings: runSettings, taskType: task.type, isChildRun: false,
+          size: TaskSize.estimate({ title: task.title, description: task.description, plan: task.plan }) }).allowed,
         ...(settings.skillBindings?.length ? { skillVersions: this.deps.skillLibrary.versions(settings.skillBindings) } : {}),
         branch: null, commitSha: null, summary: '', restartedFromId: previous?.id, usageAttempts: [],
       };

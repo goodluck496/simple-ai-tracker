@@ -1,14 +1,17 @@
 import path from 'node:path';
 import {
   AgentVerdict,
+  WRITABLE_AGENT_ROLES,
   type AgentOutcome,
   type AgentRun,
 } from '../../../../shared/automation/contracts.js';
 import { RunBudget } from '../../../../shared/automation/budget.js';
+import { Milestones, type Milestone } from '../../../../shared/automation/milestones.js';
 import { AutomationTool } from '../../../../shared/automation/protocol.js';
 import { RunPhase } from '../../../../shared/automation/queue.js';
 import type { LibrarySkill } from '../../../../shared/automation/skills.js';
 import type { StageMemory } from '../../../../shared/automation/stage-note.js';
+import type { WorkStep } from '../../../../shared/automation/work-order.js';
 import { TaskRouting } from '../../../../shared/automation/task-routing.js';
 import { TokenMeter, type TokenUsage } from '../../../../shared/automation/token-usage.js';
 import type { AgentRunnerRegistry } from '../runners/registry.js';
@@ -18,7 +21,21 @@ import type { TrackerChannel } from './mcp-client.js';
 import { RunWorkspace } from './run-workspace.js';
 import type { StageCheckpoint, StageResult } from './stage-checkpoint.js';
 import { StageJournal } from './stage-journal.js';
+import { StageMilestones } from './stage-milestones.js';
 import { parseAgentOutcome } from './stage-prompt.js';
+
+/** The checklist list is bounded, so the returned verdict text is bounded too. */
+const MILESTONE_SUMMARY_LIMIT = 4000;
+
+/** Work-order steps travel inside the handoff packet, so the worker reads them without re-reading the card. */
+function workOrderMilestones(packet: string): Milestone[] {
+  try {
+    const value = JSON.parse(packet) as { workOrder?: { steps?: WorkStep[] } };
+    return Milestones.fromSteps(value.workOrder?.steps ?? []);
+  } catch {
+    return [];
+  }
+}
 
 export interface GuardedAgentAttemptInput {
   readonly channel: TrackerChannel;
@@ -226,11 +243,23 @@ export async function executeGuardedAgentAttempt(input: GuardedAgentAttemptInput
         ...c, title: redact(c.title), description: redact(c.description), plan: redact(c.plan),
       }));
     }
+    if (outcome.verdict === AgentVerdict.Pass && WRITABLE_AGENT_ROLES.includes(profile.role)) {
+      const milestones = Milestones.verify(workOrderMilestones(packet), await StageMilestones.read(cwd));
+      if (milestones.milestones.length && !milestones.ok) {
+        const feedback = Milestones.feedback(milestones);
+        if (!hasRecovery) {
+          progress('Светофоры плана не закрыты, этап возвращается на починку:\n' + feedback + '\n');
+          return { recovered: true, recoveryError: feedback };
+        }
+        progress('Светофоры плана не закрыты после повтора: этап не принимается.\n');
+        outcome.verdict = AgentVerdict.ChangesRequested;
+        outcome.summary = `${feedback}\n${outcome.summary}`.slice(0, MILESTONE_SUMMARY_LIMIT);
+      }
+    }
     if (outcome.verdict === AgentVerdict.Pass) {
       await checkpoint.save({ key, head: priorSha, fingerprint: '', priorHead: priorSha, priorStatus, priorFingerprint, outcome });
     }
-  } catch (error) {
-    if (error instanceof GitIntegrityError) throw error;
+  } catch (error) {    if (error instanceof GitIntegrityError) throw error;
     const message = `${profile.role}/${profile.runner}: ${error instanceof Error ? error.message : String(error)}`;
     if (recoveringAgentCall && !(error instanceof TerminalAgentError) && !hasDoctorRepair && !hasRecovery && !controller.signal.aborted && !hasChannelError()) {
       const recoveryError = redact(message).slice(0, 2000);

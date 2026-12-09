@@ -11,6 +11,7 @@ import {
   type SaboteurRunState,
 } from '../../../shared/automation/contracts.js';
 import { AgentPlaybooks } from '../../../shared/automation/agent-playbooks.js';
+import { Milestones } from '../../../shared/automation/milestones.js';
 import { RunBudget } from '../../../shared/automation/budget.js';
 import { Decomposition, type TaskDagNode } from '../../../shared/automation/decomposition.js';
 import { PipelinePolicy } from '../../../shared/automation/pipeline-policy.js';
@@ -89,7 +90,14 @@ export class WorkflowStageExecutionService {
       const activeNodeObj = activeNodeId ? graph.nodes.find(n => n.id === activeNodeId) : undefined;
       const baseSubGraph = activeNodeObj?.kind === WorkflowNodeKind.Agent && activeNodeObj.subGraph
         ? activeNodeObj.subGraph : AgentPlaybooks.defaultForRole(agent.role, agent.id);
-      const initialSubExpanded = AgentPlaybooks.expandPlanSteps(baseSubGraph, task.plan?.content, run.stageMemory?.note?.completedSteps ?? [], true);
+      const planMilestones = Milestones.fromPlan(task.plan?.content);
+      const reportedSteps = run.stageMemory?.note?.completedSteps ?? [];
+      // Only step ids that exist in the approved plan are painted: the checklist shows the work order,
+      // not whatever ids the agent decided to report.
+      const completedSteps = planMilestones.length
+        ? reportedSteps.filter(id => planMilestones.some(milestone => milestone.id === id))
+        : reportedSteps;
+      const initialSubExpanded = AgentPlaybooks.expandPlanSteps(baseSubGraph, task.plan?.content, completedSteps, true);
       const workflowState = {
         ...prevWf, activeNodeId, nodeStatus: WorkflowNodeStatus.Pulsing, nodeProgressPercent: 45,
         activeSubNodeId: initialSubExpanded.state?.activeNodeId ?? baseSubGraph.entryNodeId,

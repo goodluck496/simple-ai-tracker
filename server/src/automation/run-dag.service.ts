@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { AgentRole, RunStatus, type AgentRun, type AutomationSettings } from '../../../shared/automation/contracts.js';
+import { AgentRole, ACTIVE_RUN_STATUSES, RunStatus, type AgentRun, type AutomationSettings } from '../../../shared/automation/contracts.js';
 import { Decomposition, type TaskDagNode, type TaskDagState } from '../../../shared/automation/decomposition.js';
 import { PipelinePolicy } from '../../../shared/automation/pipeline-policy.js';
 import { RunPhase } from '../../../shared/automation/queue.js';
@@ -134,6 +134,10 @@ export class RunDagService {
       if (!dag) continue;
       const parentCard = this.deps.tasks.getTaskCard(parent.taskId);
       if (parentCard.status === TaskStatus.Done || parentCard.openQuestionsCount) continue;
+      // Subtasks of one parent run strictly one at a time: a second worker claim must not start
+      // a parallel child while the previous node is still executing in the shared parent worktree.
+      const children = this.deps.runs.dagChildren(parent.id);
+      if (children.some(child => ACTIVE_RUN_STATUSES.includes(child.status))) continue;
       const byKey = new Map(dag.nodes.map(n => [n.key, n]));
       const readyNode = dag.nodes.find(node => {
         if (node.status !== 'backlog' || !node.taskId) return false;

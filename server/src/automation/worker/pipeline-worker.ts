@@ -14,6 +14,7 @@ import {
 import { Decomposition } from '../../../../shared/automation/decomposition.js';
 import type { CheckExecution } from '../../../../shared/automation/improvement-metrics.js';
 import { PipelinePolicy } from '../../../../shared/automation/pipeline-policy.js';
+import { TaskSize } from '../../../../shared/automation/task-size.js';
 import { ProgressBuffer } from '../../../../shared/automation/progress-buffer.js';
 import { projectCommand } from '../../../../shared/automation/project.js';
 import { AutomationTool } from '../../../../shared/automation/protocol.js';
@@ -313,7 +314,8 @@ export class PipelineWorker {
             ? Math.max(wfNode?.maxToolCalls ?? 0, run.settings.maxStageToolCalls ?? 60)
             : (wfNode?.maxToolCalls ?? run.settings.maxStageToolCalls ?? 60);
           const decompPolicy = profile.role === AgentRole.Analyst
-            ? PipelinePolicy.decompositionMode({ settings: run.settings, taskType: ((pack as { type?: string }).type ?? 'task') as 'feature' | 'task' | 'bug', routing: run.routing, isChildRun: Boolean(run.dagParentRunId) })
+            ? PipelinePolicy.decompositionMode({ settings: run.settings, taskType: ((pack as { type?: string }).type ?? 'task') as 'feature' | 'task' | 'bug', routing: run.routing, isChildRun: Boolean(run.dagParentRunId),
+              size: TaskSize.estimate({ title: (pack as { title?: string }).title, description: (pack as { description?: string }).description, plan: (pack as { plan?: unknown }).plan }) })
             : undefined;
           const prompt = buildStagePrompt({
             workspace, role: profile.role, instructions: profile.instructions, context, feedback, diff: '',

@@ -28,6 +28,8 @@ export interface MilestoneVerdict {
 export const MILESTONE_LIMITS = {
   /** One prompt checklist stays readable and cheap; longer plans become phases or subtasks. */
   maxMilestones: 12,
+  /** A checklist of one step is not a sequence: fewer numbered steps means no checklist at all. */
+  minMilestones: 2,
   titleChars: 72,
   hintChars: 450,
   evidenceChars: 300,
@@ -48,8 +50,16 @@ export class Milestones {
     } catch {
       return [];
     }
-    return steps
-      .filter(step => step.kind === 'step')
+    return Milestones.fromSteps(steps);
+  }
+
+  /** Same checklist built from already parsed work-order steps (the worker has them in the packet). */
+  public static fromSteps(steps: readonly WorkStep[]): Milestone[] {
+    const numbered = steps.filter(step => step.kind === 'step');
+    // A plan without a real sequence gets no checklist: one step is not a process and would turn
+    // every trivial task into a formality the agent must satisfy.
+    if (numbered.length < MILESTONE_LIMITS.minMilestones) return [];
+    return numbered
       .slice(0, MILESTONE_LIMITS.maxMilestones)
       .map(step => {
         const headline = step.text.replace(/^\s*\d+[.)]\s+/, '').split('\n')[0].trim();

@@ -14,6 +14,7 @@ import {
 import { RunBudget } from '../../../shared/automation/budget.js';
 import { Decomposition, type TaskDagNode } from '../../../shared/automation/decomposition.js';
 import { PipelinePolicy } from '../../../shared/automation/pipeline-policy.js';
+import { TaskSize } from '../../../shared/automation/task-size.js';
 import { TaskRouting, type AcceptanceResult } from '../../../shared/automation/task-routing.js';
 import { WorkflowEdgeTrigger, WorkflowNodeKind } from '../../../shared/automation/workflow-graph.js';
 import { TaskStatus } from '../../../shared/tasks/status.js';
@@ -116,16 +117,18 @@ export function processStageOutcome(deps: StageOutcomeDeps, input: StageOutcomeI
     let decision;
     try { decision = TaskRouting.parse(outcome.plan ?? '', run.settings, run.stage); }
     catch (error) { throw new TrackerError('VALIDATION_FAILED', String(error)); }
+    const card = deps.tasks.getTaskCard(taskId);
     if (decision.uncertainty === 'high' && !PipelinePolicy.roles(run.settings).includes(AgentRole.Analyst)) {
       throw new TrackerError('VALIDATION_FAILED', 'High uncertainty requires an analyst or user answers.');
     }
     decision.assignments = decision.assignments.filter(a => !run.profileOverrides?.includes(a.stage));
-    updated.routing = { decision, sourceDescription: deps.tasks.getTaskCard(taskId).description ?? '', createdAt: now };
+    updated.routing = { decision, sourceDescription: card.description ?? '', createdAt: now };
     updated.decompositionAllowed = PipelinePolicy.decompositionMode({
       settings: updated.settings,
-      taskType: deps.tasks.getTaskCard(taskId).type,
+      taskType: card.type,
       routing: updated.routing,
       isChildRun: Boolean(updated.dagParentRunId),
+      size: TaskSize.estimate({ title: card.title, description: card.description, plan: card.plan, criteriaCount: decision.brief.criteria.length }),
     }).allowed;
     deps.runs.event(id, 'routing', JSON.stringify({
       complexity: decision.complexity, risk: decision.risk, uncertainty: decision.uncertainty,
@@ -267,10 +270,11 @@ export function processStageOutcome(deps: StageOutcomeDeps, input: StageOutcomeI
       const parentCard = deps.tasks.getTaskCard(run.taskId);
       const decompPolicy = PipelinePolicy.decompositionMode({
         settings: run.settings, taskType: parentCard.type, routing: updated.routing ?? run.routing, isChildRun: Boolean(run.dagParentRunId),
+        size: TaskSize.estimate({ title: parentCard.title, description: parentCard.description, plan: parentCard.plan }),
       });
       updated.decompositionAllowed = decompPolicy.allowed;
       if (decompPolicy.allowed && decompPolicy.required && !analysis.decomposition?.length) {
-        throw new TrackerError('VALIDATION_FAILED', 'Сложная задача требует декомпозиции на 2–6 подзадач с dependsOn и touchedFiles.');
+        throw new TrackerError('VALIDATION_FAILED', `Задача требует декомпозиции на 2–6 подзадач с dependsOn и touchedFiles. ${decompPolicy.reason ?? ''}`.trim());
       }
       const parts = decompPolicy.allowed ? analysis.decomposition : undefined;
       if (submitsProposal) {

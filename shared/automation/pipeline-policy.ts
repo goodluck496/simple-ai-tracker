@@ -9,6 +9,8 @@ export interface DecompositionPolicyInput {
   taskType: DecompositionTaskType;
   routing?: RoutingSnapshot;
   isChildRun?: boolean;
+  /** Deterministic size estimate of the card itself; makes decomposition independent of the Router. */
+  size?: { large: boolean; reasons?: string[] };
 }
 export interface DecompositionPolicyResult {
   allowed: boolean;
@@ -223,11 +225,14 @@ export class PipelinePolicy {
     const decision = input.routing?.decision;
     const isComplex = decision?.complexity === 'complex'
       || (decision?.estimatedFileCount !== undefined && decision.estimatedFileCount > 5);
+    const sizeReasons = input.size?.large ? (input.size.reasons?.length ? ` (${input.size.reasons.join('; ')})` : '') : '';
     if (input.taskType === 'task') {
-      return isComplex
-        ? { allowed: true, required: true }
-        : { allowed: false, required: false, reason: 'Для обычной задачи декомпозиция включается при complexity="complex" или estimatedFileCount > 5.' };
+      if (isComplex) return { allowed: true, required: true };
+      return input.size?.large
+        ? { allowed: true, required: true, reason: `Задача признана большой по размеру${sizeReasons}, декомпозиция обязательна.` }
+        : { allowed: false, required: false, reason: 'Для обычной задачи декомпозиция включается при complexity="complex", estimatedFileCount > 5 или оценке размера задачи как большой.' };
     }
+    if (input.size?.large) return { allowed: true, required: true, reason: `Задача признана большой по размеру${sizeReasons}, декомпозиция обязательна.` };
     return { allowed: true, required: false };
   }
   public static needsPlan(settings: AutomationSettings, hasPlan: boolean): boolean {
