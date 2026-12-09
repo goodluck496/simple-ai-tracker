@@ -80,6 +80,10 @@ export interface AutomationSettings {
   baseBranch: string;
   connections: ModelConnection[];
   agents: AgentProfile[];
+  /** Saved provider bindings (connection + runner + model) applied to the whole team in one action. */
+  providerPresets?: import('./provider-presets.js').ProviderPreset[];
+  /** Preset the team is expected to run on; roles with another binding are reported as overrides. */
+  activePresetId?: string;
   /** Explicit allowlist for model-selected replacements; empty preserves configured profiles. */
   routingProfileIds?: string[];
   browser?: CheckCommand & { readyPath: string };

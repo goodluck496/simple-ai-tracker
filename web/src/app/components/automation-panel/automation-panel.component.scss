@@ -1069,6 +1069,90 @@
   margin-top: 0.5rem;
 }
 
+/* Provider preset bar: provider binding lives on the team, not on every role */
+.provider-preset-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  padding: 0.6rem 0.7rem;
+  margin-bottom: 0.6rem;
+  border-radius: 0.45rem;
+  border: 1px solid var(--p-content-border-color, #334155);
+  background: rgba(0, 0, 0, 0.2);
+}
+
+.provider-preset-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+
+  .provider-preset-label {
+    font-size: 0.78rem;
+    font-weight: 600;
+    color: #cbd5e1;
+    white-space: nowrap;
+  }
+
+  p-select {
+    min-width: 16rem;
+  }
+}
+
+.provider-preset-chips {
+  gap: 0.4rem;
+}
+
+.presets-chips .preset-chip.preset-chip-active {
+  border-color: var(--p-primary-color, #38bdf8);
+  background: rgba(56, 189, 248, 0.14);
+  color: #e2e8f0;
+}
+
+.presets-chips .preset-chip button {
+  width: 1.1rem;
+  height: 1.1rem;
+  padding: 0;
+}
+
+.provider-preset-hint {
+  margin: 0;
+}
+
+.provider-override-badge {
+  display: inline-block;
+  margin-top: 0.15rem;
+  padding: 0.05rem 0.3rem;
+  border-radius: 0.25rem;
+  background: rgba(234, 179, 8, 0.16);
+  border: 1px solid rgba(234, 179, 8, 0.45);
+  color: #fcd34d;
+  font-size: 0.66rem;
+  white-space: nowrap;
+}
+
+.consolidate-preview {
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+  font-size: 0.85rem;
+
+  p {
+    margin: 0;
+  }
+}
+
+.consolidate-issue {
+  color: #fca5a5;
+}
+
+.consolidate-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 0.5rem;
+  margin-top: 0.75rem;
+}
+
 /* Presets & Connections */
 .presets-chips {
   display: flex;

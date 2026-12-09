@@ -48,6 +48,8 @@ import { TrackerApiService } from '../../services/tracker-api.service';
 import { WorkspaceService } from '../../services/workspace.service';
 import { WorkerLaunchCommand, DEFAULT_TRACKER_CONTAINER } from '../../../../../shared/automation/launch-command';
 import { AGENT_PROFILE_NAME_LIMIT, agentProfileName, AgentTeamProfiles, DEFAULT_ROLE_INSTRUCTIONS } from '../../../../../shared/automation/team-profiles';
+import { PROVIDER_PRESET_LIMITS, ProviderPresets, TeamConsolidation,
+  type ProviderPreset, type TeamConsolidationPlan } from '../../../../../shared/automation/provider-presets';
 import { nativeConnectionRunner, stageAuditRunner } from '../../../../../shared/automation/stage-audit';
 import { applyTeam, type BaseTeamState } from '../../../../../shared/automation/base-team';
 import { TaskAutomationReadiness, TASK_STATUS_TITLES, TASK_SELECTION_LIMIT, type TaskReadiness, type TaskLaunchCandidate } from '../../../../../shared/automation/task-readiness';
@@ -214,13 +216,14 @@ export class AutomationPanelComponent implements OnInit {
       else this.taskDrafts.set(this.loadedTask, { settings: structuredClone(this.settings), overridden: this.taskOverridden });
     }
   }
-  private teamSignature(settings: AutomationSettings): string { return JSON.stringify([settings.agents, settings.routingProfileIds, settings.browser, settings.pipeline, settings.pipelineRoutes, settings.maxStageToolCalls, settings.maxAgentCalls, settings.maxInputTokens, settings.maxRunMinutes, settings.timeoutMinutes, settings.maxRevisions]); }
+  private teamSignature(settings: AutomationSettings): string { return JSON.stringify([settings.agents, settings.providerPresets, settings.activePresetId, settings.routingProfileIds, settings.browser, settings.pipeline, settings.pipelineRoutes, settings.maxStageToolCalls, settings.maxAgentCalls, settings.maxInputTokens, settings.maxRunMinutes, settings.timeoutMinutes, settings.maxRevisions]); }
   private async loadTaskTeam(id: string): Promise<void> {
     const value = await firstValueFrom(this.http.get<{ settings: AutomationSettings; overridden: boolean }>(`/api/automation/tasks/${encodeURIComponent(id)}/team`));
     if (this.settingsScope !== 'task' || id !== this.selectedTask) return;
     this.loadedTeamSignature = this.teamSignature(value.settings);
     const draft = this.taskDrafts.get(id)?.settings;
-    this.settings = structuredClone(draft ? { ...value.settings, agents: draft.agents, routingProfileIds: draft.routingProfileIds, browser: draft.browser, pipeline: draft.pipeline, pipelineRoutes: draft.pipelineRoutes, maxStageToolCalls: draft.maxStageToolCalls, maxAgentCalls: draft.maxAgentCalls, maxInputTokens: draft.maxInputTokens, maxRunMinutes: draft.maxRunMinutes, timeoutMinutes: draft.timeoutMinutes, maxRevisions: draft.maxRevisions } : value.settings);
+    this.settings = structuredClone(draft ? { ...value.settings, agents: draft.agents, providerPresets: draft.providerPresets, activePresetId: draft.activePresetId, routingProfileIds: draft.routingProfileIds, browser: draft.browser, pipeline: draft.pipeline, pipelineRoutes: draft.pipelineRoutes, maxStageToolCalls: draft.maxStageToolCalls, maxAgentCalls: draft.maxAgentCalls, maxInputTokens: draft.maxInputTokens, maxRunMinutes: draft.maxRunMinutes, timeoutMinutes: draft.timeoutMinutes, maxRevisions: draft.maxRevisions } : value.settings);
+    if (!this.presetSelection) this.presetSelection = this.settings.activePresetId ?? '';
     this.taskOverridden = value.overridden; this.loadedTask = id;
   }
   public changeScope(scope: 'project' | 'task'): void {
@@ -251,7 +254,7 @@ export class AutomationPanelComponent implements OnInit {
     this.confirmPublish = false;
     void this.act(async () => {
       if (scope === 'task' && id) await this.loadTaskTeam(id);
-      else if (scope === 'project') this.settings = structuredClone(this.projectDraft ?? await firstValueFrom(this.http.get<AutomationSettings>('/api/automation/settings')));
+      else if (scope === 'project') { this.settings = structuredClone(this.projectDraft ?? await firstValueFrom(this.http.get<AutomationSettings>('/api/automation/settings'))); this.presetSelection = this.settings.activePresetId ?? ''; }
     });
   }
   public inheritTeam(): void {
@@ -1039,8 +1042,14 @@ export class AutomationPanelComponent implements OnInit {
   }
   public addAgent(role: AgentRole = AgentRole.Developer): void {
     const agent = this.teamProfiles.create(role, this.settings.connections[0]?.id ?? '');
+    const preset = this.activePreset;
+    if (preset) {
+      agent.connectionId = preset.connectionId;
+      agent.runner = preset.runner;
+      agent.model = preset.model;
+      if (preset.nativeProfile) agent.nativeProfile = preset.nativeProfile;
+    } else this.selectConnection(agent);
     this.settings.agents.push(agent); this.toggleStage(agent.id, true);
-    this.selectConnection(agent);
     this.selectAgent(agent.id);
   }
   public addStandardTeam(): void {
@@ -1110,6 +1119,101 @@ export class AutomationPanelComponent implements OnInit {
     agent.instructions = original?.instructions ?? DEFAULT_ROLE_INSTRUCTIONS[agent.role];
   }
   public agentLabel(id: string): string { const agent = this.settings.agents.find((entry) => entry.id === id); return agent ? `${this.profileName(agent)} · ${agent.runner} · ${agent.model || 'выберите модель'}` : id; }
+
+  // --- Пресеты провайдера: связка (подключение + раннер + модель) живёт отдельно от роли ---
+  public presetSelection = '';
+  public consolidateOpen = false;
+  public consolidatePlan?: TeamConsolidationPlan;
+  public consolidationRows: { role: string; removed: string; kept: string }[] = [];
+  public readonly presetLimit = PROVIDER_PRESET_LIMITS.maxPresets;
+
+  public get providerPresets(): ProviderPreset[] { return ProviderPresets.list(this.settings); }
+  public get providerPresetOptions(): { label: string; value: string }[] {
+    return this.providerPresets.map(preset => ({ label: preset.name, value: preset.id }));
+  }
+  public get activePreset(): ProviderPreset | undefined {
+    const presets = this.providerPresets;
+    return presets.find(preset => preset.id === this.settings.activePresetId) ?? ProviderPresets.active(this.settings);
+  }
+  public get overriddenAgents(): AgentProfile[] { return ProviderPresets.drift(this.settings.agents, this.activePreset); }
+  public presetOf(agent: AgentProfile): ProviderPreset | undefined {
+    return this.providerPresets.find(preset => ProviderPresets.matches(agent, preset));
+  }
+  public providerLabel(agent: AgentProfile): string {
+    const preset = this.presetOf(agent);
+    if (preset) return preset.name;
+    const connection = this.connectionLabel(agent.connectionId);
+    if (!connection && !agent.model.trim()) return '';
+    return agent.model.trim() ? `${connection || 'подключение'} · ${agent.model.trim()}` : connection;
+  }
+  public isProviderOverride(agent: AgentProfile): boolean {
+    const active = this.activePreset;
+    return !!active && !ProviderPresets.matches(agent, active);
+  }
+  public roleName(role: AgentRole): string { return this.roleLabel(role).split(' — ')[0]; }
+  public applyProviderPreset(): void {
+    const id = this.presetSelection || this.settings.activePresetId;
+    const preset = this.providerPresets.find(entry => entry.id === id);
+    if (!preset) { this.error = 'Выберите пресет провайдера.'; return; }
+    this.settings.agents = ProviderPresets.apply(this.settings.agents, preset);
+    this.settings.providerPresets = this.providerPresets;
+    this.settings.activePresetId = preset.id;
+    this.presetSelection = preset.id;
+    this.manualModels.clear();
+    this.notice = `Все роли переведены на «${preset.name}». Сохраните настройки проекта.`;
+  }
+  public saveProviderPreset(): void {
+    const agent = this.selectedAgent;
+    if (!agent) { this.error = 'Выберите роль, связку которой нужно сохранить.'; return; }
+    if (!agent.connectionId || !agent.model.trim()) { this.error = 'У выбранной роли не заданы подключение и модель.'; return; }
+    const presets = [...this.providerPresets];
+    const existing = presets.find(preset => ProviderPresets.matches(agent, preset));
+    if (existing) { this.notice = `Такая связка уже сохранена как «${existing.name}».`; return; }
+    if (presets.length >= PROVIDER_PRESET_LIMITS.maxPresets) {
+      this.error = `Можно сохранить не больше ${PROVIDER_PRESET_LIMITS.maxPresets} пресетов.`; return;
+    }
+    const binding = ProviderPresets.binding(agent);
+    const preset: ProviderPreset = { ...binding, id: this.nextPresetId(presets), name: ProviderPresets.suggestName(binding, this.settings.connections) };
+    this.settings.providerPresets = [...presets, preset];
+    this.settings.activePresetId = preset.id;
+    this.presetSelection = preset.id;
+    this.notice = `Пресет «${preset.name}» сохранён.`;
+  }
+  private nextPresetId(presets: readonly ProviderPreset[]): string {
+    let index = presets.length + 1;
+    while (presets.some(preset => preset.id === `preset-${index}`)) index += 1;
+    return `preset-${index}`;
+  }
+  public removeProviderPreset(id: string): void {
+    this.settings.providerPresets = this.providerPresets.filter(preset => preset.id !== id);
+    if (this.settings.activePresetId === id) delete this.settings.activePresetId;
+    if (this.presetSelection === id) this.presetSelection = '';
+  }
+  public previewConsolidation(): void {
+    const plan = TeamConsolidation.plan(this.settings);
+    this.consolidatePlan = plan;
+    this.consolidationRows = plan.removed.map(entry => {
+      const kept = plan.agents.find(agent => agent.id === entry.replacementId);
+      return {
+        role: this.roleName(entry.role),
+        removed: `${entry.name} · ${entry.model || 'модель не выбрана'}`,
+        kept: kept ? `${agentProfileName(kept, plan.agents)} · ${kept.model || 'модель не выбрана'}` : entry.replacementId,
+      };
+    });
+    this.consolidateOpen = true;
+  }
+  public applyConsolidation(): void {
+    const plan = this.consolidatePlan;
+    if (!plan) return;
+    const selectedId = this.selectedAgent?.id ?? null;
+    this.settings = TeamConsolidation.apply(this.settings, plan);
+    this.selectedAgentId = selectedId && this.settings.agents.some(agent => agent.id === selectedId)
+      ? selectedId : this.settings.agents[0]?.id ?? null;
+    this.consolidateOpen = false;
+    this.consolidatePlan = undefined;
+    this.consolidationRows = [];
+    this.notice = `Команда свёрнута: ${plan.removed.length} дублей убрано, ролей осталось ${this.settings.agents.length}. Сохраните настройки проекта.`;
+  }
   public save(): void { void this.act(async () => {
     if (!this.taskTeamReady) throw new Error('Сначала дождитесь загрузки команды выбранной задачи.');
     if (this.settingsScope === 'task') {

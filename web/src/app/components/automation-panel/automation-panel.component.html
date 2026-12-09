@@ -371,6 +371,33 @@
               <!-- MASTER: Table of agents -->
               <div class="team-master-panel">
                 @if (settings.agents.length) {
+                  <div class="provider-preset-bar">
+                    <div class="provider-preset-row">
+                      <span class="provider-preset-label">Провайдер команды</span>
+                      <p-select [options]="providerPresetOptions" [(ngModel)]="presetSelection" [ngModelOptions]="{ standalone: true }"
+                        placeholder="Пресет не выбран" ariaLabel="Пресет провайдера команды" appendTo="body" scrollHeight="12rem" />
+                      <p-button label="Применить ко всем ролям" size="small" [disabled]="busy || !presetSelection" (onClick)="applyProviderPreset()" />
+                      <p-button label="Сохранить связку как пресет" severity="secondary" size="small" [text]="true" [disabled]="!selectedAgent" (onClick)="saveProviderPreset()" />
+                      <p-button label="Свернуть дубли ролей" severity="secondary" size="small" [text]="true" [disabled]="busy || settings.agents.length < 2" (onClick)="previewConsolidation()" />
+                    </div>
+                    @if (providerPresets.length) {
+                      <div class="presets-chips provider-preset-chips">
+                        @for (preset of providerPresets; track preset.id) {
+                          <span class="preset-chip" [class.preset-chip-active]="activePreset?.id === preset.id">
+                            <i class="pi" [class.pi-check]="activePreset?.id === preset.id" [class.pi-server]="activePreset?.id !== preset.id" aria-hidden="true"></i>
+                            {{ preset.name }}
+                            <button pButton type="button" severity="secondary" [text]="true" size="small" icon="pi pi-times"
+                              (click)="removeProviderPreset(preset.id)" [attr.aria-label]="'Удалить пресет ' + preset.name"
+                              [title]="'Удалить пресет ' + preset.name"></button>
+                          </span>
+                        }
+                      </div>
+                      <p class="card-hint provider-preset-hint">
+                        Провайдер задаётся для всей команды одной связкой. Роль, у которой подключение или модель отличаются от пресета, помечается как переопределённая.
+                        @if (overriddenAgents.length) { <span> Переопределено ролей: {{ overriddenAgents.length }}.</span> }
+                      </p>
+                    }
+                  </div>
                   <div class="team-table-scroll" tabindex="0" role="region" aria-label="Таблица профилей агентов">
                     <p-table
                       [value]="settings.agents"
@@ -388,8 +415,7 @@
                           <th scope="col" class="col-profile">Название профиля</th>
                           <th scope="col" class="col-role">Роль</th>
                           <th scope="col" class="col-runner">Исполнитель</th>
-                          <th scope="col" class="col-connection">Подключение</th>
-                          <th scope="col" class="col-model">Модель</th>
+                          <th scope="col" class="col-connection">Провайдер</th>
                           <th scope="col" class="col-resources">Навыки/MCP</th>
                           <th scope="col" class="col-actions"><span class="sr-only">Действия</span></th>
                         </tr>
@@ -409,17 +435,13 @@
                             <span class="team-cell-text" [title]="runnerLabel(row.runner)">{{ runnerLabel(row.runner) }}</span>
                           </td>
                           <td class="col-connection">
-                            @if (row.connectionId) {
-                              <span class="team-cell-text" [title]="connectionLabel(row.connectionId)">{{ connectionLabel(row.connectionId) }}</span>
+                            @if (providerLabel(row)) {
+                              <span class="team-cell-model" [title]="providerLabel(row) + ' · ' + runnerLabel(row.runner)">{{ providerLabel(row) }}</span>
+                              @if (isProviderOverride(row)) {
+                                <span class="provider-override-badge" title="Связка отличается от пресета команды">своя связка</span>
+                              }
                             } @else {
                               <span class="team-cell-empty">Не выбрано</span>
-                            }
-                          </td>
-                          <td class="col-model">
-                            @if (row.model) {
-                              <span class="team-cell-model" [title]="row.model">{{ row.model }}</span>
-                            } @else {
-                              <span class="team-cell-empty">Не выбрана</span>
                             }
                           </td>
                           <td class="col-resources">
@@ -543,6 +565,51 @@
               }
             </div>
           </div>
+
+          <p-dialog header="Свернуть дубли ролей" [(visible)]="consolidateOpen" [modal]="true" [dismissableMask]="true" [style]="{ width: '48rem' }" [breakpoints]="{ '700px': '94vw' }">
+            @if (consolidatePlan) {
+              <div class="consolidate-preview">
+                <p>
+                  Дубли ролей по провайдерам: останется <strong>{{ consolidatePlan.agents.length }}</strong>
+                  {{ consolidatePlan.agents.length === 1 ? 'роль' : 'ролей' }}, убираем <strong>{{ consolidatePlan.removed.length }}</strong> профилей.
+                  Маршрут и графы будут перепривязаны на оставшиеся роли, связки сохранятся как пресеты.
+                </p>
+                @if (consolidationRows.length) {
+                  <p-table [value]="consolidationRows" size="small" styleClass="p-datatable-sm">
+                    <ng-template #header>
+                      <tr>
+                        <th scope="col">Роль</th>
+                        <th scope="col">Удаляется</th>
+                        <th scope="col">Заменяется на</th>
+                      </tr>
+                    </ng-template>
+                    <ng-template #body let-row>
+                      <tr>
+                        <td>{{ row.role }}</td>
+                        <td>{{ row.removed }}</td>
+                        <td>{{ row.kept }}</td>
+                      </tr>
+                    </ng-template>
+                  </p-table>
+                } @else {
+                  <p class="card-hint">Дублей нет: у каждой роли уже одна связка.</p>
+                }
+                @if (consolidatePlan.providerPresets.length) {
+                  <p class="card-hint">Пресеты после свёртки: {{ consolidatePlan.providerPresets.length }} — связки ролей сохраняются, переключение провайдера остаётся одной операцией.</p>
+                }
+                @if (consolidatePlan.affectedGraphs.length) {
+                  <p class="card-hint">Перепривязываются графы: {{ consolidatePlan.affectedGraphs.join(', ') }}.</p>
+                }
+                @for (issue of consolidatePlan.issues; track issue) {
+                  <p class="consolidate-issue">{{ issue }}</p>
+                }
+              </div>
+            }
+            <div class="consolidate-actions">
+              <p-button label="Применить" size="small" [disabled]="!consolidatePlan?.removed?.length" (onClick)="applyConsolidation()" />
+              <p-button label="Отмена" severity="secondary" size="small" (onClick)="consolidateOpen=false" />
+            </div>
+          </p-dialog>
         </div>
       }
       @else if (activeTab === tab.Pipeline) {

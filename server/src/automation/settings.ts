@@ -4,6 +4,7 @@ import { PipelinePolicy } from '../../../shared/automation/pipeline-policy.js';
 import { WorkflowGraphValidator } from '../../../shared/automation/workflow-validator.js';
 import { validMcp } from '../../../shared/automation/project-mcp.js';
 import { AGENT_PROFILE_NAME_LIMIT } from '../../../shared/automation/team-profiles.js';
+import { PROVIDER_PRESET_LIMITS, ProviderPresets, type ProviderPreset } from '../../../shared/automation/provider-presets.js';
 import { stageAuditRunner } from '../../../shared/automation/stage-audit.js';
 import { WORKFLOW_LIBRARY_LIMITS } from '../../../shared/automation/workflow-graph.js';
 import { DshCli } from './runners/dsh-cli.js';
@@ -50,6 +51,34 @@ export class AutomationSettingsValidator {
       }
     }
     const profiles = new Map<string, typeof settings.agents[number]>();
+    let providerPresets: ProviderPreset[] | undefined;
+    if (settings.providerPresets !== undefined) {
+      if (!Array.isArray(settings.providerPresets) || settings.providerPresets.length > PROVIDER_PRESET_LIMITS.maxPresets) {
+        return fail(`Пресетов провайдеров может быть не больше ${PROVIDER_PRESET_LIMITS.maxPresets}.`);
+      }
+      providerPresets = [];
+      for (const entry of settings.providerPresets) {
+        const preset = ProviderPresets.normalize(entry);
+        if (!preset) return fail('Проверьте пресеты: нужны имя, подключение и модель, ID — латиница, цифры, «-» или «_».');
+        if (providerPresets.some(known => known.id === preset.id)) return fail('ID пресетов провайдеров должны быть уникальны.');
+        const connection = settings.connections.find(candidate => candidate.id === preset.connectionId);
+        if (!connection) return fail('Пресет ссылается на неизвестное подключение.');
+        if (preset.runner === RunnerId.ModelApi && connection.kind === ProviderKind.Native) {
+          return fail('Пресет: API-раннер требует Ollama или совместимый endpoint.');
+        }
+        if (preset.runner !== RunnerId.ModelApi && connection.kind !== ProviderKind.Native) {
+          return fail('Пресет: нативный раннер работает только с нативным подключением.');
+        }
+        if (preset.runner === RunnerId.DeepSeekHarness && !DshCli.isProfileName(preset.nativeProfile)) {
+          return fail('Пресет: укажите имя профиля dsh на worker (латиница, цифры, «.», «_», «-»).');
+        }
+        if (preset.runner === RunnerId.Custom) return fail('Пресет не поддерживает свой CLI: команду задаёт профиль роли.');
+        providerPresets.push(preset);
+      }
+      if (settings.activePresetId !== undefined && !providerPresets.some(preset => preset.id === settings.activePresetId)) {
+        return fail('Активный пресет провайдера не найден среди сохранённых.');
+      }
+    }
     for (const connection of settings.connections) if (connection.nativeRunner !== undefined
       && (!RUNNER_IDS.includes(connection.nativeRunner) || connection.nativeRunner === RunnerId.ModelApi)) return fail('Invalid native runner.');
     for (const agent of settings.agents) {
@@ -199,6 +228,9 @@ export class AutomationSettingsValidator {
       agents: settings.agents.map(({ id, name, role, runner, connectionId, model, instructions, nativeProfile, command, args }) => ({
         id, ...(name?.trim() ? { name: name.trim() } : {}), role, runner, connectionId, model, instructions, nativeProfile, command, args,
       })),
+      ...(providerPresets?.length ? { providerPresets } : {}),
+      ...(settings.activePresetId && providerPresets?.some(preset => preset.id === settings.activePresetId)
+        ? { activePresetId: settings.activePresetId } : {}),
       ...(settings.browser ? { browser: { command: settings.browser.command, args: [...settings.browser.args], readyPath: settings.browser.readyPath } } : {}),
       ...(settings.routingProfileIds !== undefined ? {routingProfileIds: [...settings.routingProfileIds]} : {}),
       pipeline: settings.pipeline, checks: settings.checks.map(({ command, args }) => ({ command, args })),

@@ -63,6 +63,8 @@ export class AutomationConfigurationService {
           ...(value.pipeline ? { pipeline: value.pipeline } : {}),
           pipelineRoutes: value.pipelineRoutes ?? [],
           ...(value.routingProfileIds !== undefined ? { routingProfileIds: value.routingProfileIds } : {}),
+          ...(value.providerPresets !== undefined ? { providerPresets: value.providerPresets } : {}),
+          ...(value.activePresetId !== undefined ? { activePresetId: value.activePresetId } : {}),
           ...(value.maxStageToolCalls !== undefined ? { maxStageToolCalls: value.maxStageToolCalls } : {}),
           ...(value.maxAgentCalls !== undefined ? { maxAgentCalls: value.maxAgentCalls } : {}),
           ...(value.maxInputTokens !== undefined ? { maxInputTokens: value.maxInputTokens } : {}),
@@ -73,6 +75,8 @@ export class AutomationConfigurationService {
         const teamPayload: Partial<AutomationSettings> = {
           agents: checked.agents,
           routingProfileIds: checked.routingProfileIds,
+          ...(checked.providerPresets ? { providerPresets: checked.providerPresets } : {}),
+          ...(checked.activePresetId ? { activePresetId: checked.activePresetId } : {}),
           pipeline: checked.pipeline,
           pipelineRoutes: checked.pipelineRoutes ?? [],
           ...(value.maxStageToolCalls !== undefined ? { maxStageToolCalls: checked.maxStageToolCalls } : {}),
