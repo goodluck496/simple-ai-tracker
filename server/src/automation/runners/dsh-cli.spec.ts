@@ -4,6 +4,7 @@ import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { DshCli, DshSource, type DshLauncher } from './dsh-cli.js';
+import { DshCatalog } from '../../../../shared/automation/dsh-catalog.js';
 
 const DUMP = `# == @deepseek-ai/dsh-base, patched by C:\\Users\\fixture\\.dsh\\cordis.patch.yml
 - id: agent-default-model
@@ -103,7 +104,7 @@ test('DeepSeek profile inspection reads the composed dump and reports the effect
     await writeFile(path.join(home, 'profiles', 'sat-agent', 'package.json'), '{"name":"x"}');
     const full = await DshCli.inspect(launcher, 'sat-agent', executorFor({ '--dump-config': DUMP }), environment);
     assert.deepEqual(full, { headless: true, provider: 'deepseek-official', model: 'deepseek-v4-flash',
-      plugins: ['agent-default-model', 'permission', 'headless-runner'] });
+      providers: [], plugins: ['agent-default-model', 'permission', 'headless-runner'] });
   } finally { await rm(home, { recursive: true, force: true }); }
 });
 
@@ -174,4 +175,75 @@ test('model matching compares the declared binding with the composed profile', (
   assert.match(mismatch!, /deepseek-official\/deepseek-v4-flash/);
   assert.match(mismatch!, /cordis\.patch\.yml/);
   assert.equal(DshCli.modelMismatch({ model: 'auto' }, profile), undefined);
+});
+
+const CATALOG_DUMP = [
+  '    providers:',
+  '      freellmapi:',
+  '        displayName: FreeLLMAPI',
+  '        apiKeyEnv: FREELLMAPI_API_KEY',
+  '        api: openai-completions',
+  '        baseURL: http://127.0.0.1:31415/v1',
+  '        models:',
+  '          - id: auto',
+  '            name: Auto (router picks the best available model)',
+  '            contextWindow: 102400',
+  '          - id: gpt-oss-20b',
+  '            name: >-',
+  '              GPT Oss 20B (free tier)',
+  '          - id: nameless',
+  '      paid-lab:',
+  '        displayName: Paid Lab',
+  '        api: openai-completions',
+  '        baseURL: https://api.example.com/v1',
+  '        apiKeyEnv: PAID_LAB_KEY',
+  '        models:',
+  '          - id: big-model',
+  '            name: Big Model',
+  '    other-section:',
+  '      ignored: true',
+].join('\n');
+
+test('catalog parses providers, models, endpoints and key envs from a composed profile', () => {
+  const catalog = DshCli.catalog(CATALOG_DUMP);
+  assert.deepEqual(catalog.map(entry => entry.provider), ['freellmapi', 'paid-lab'], 'stops at the next top-level section');
+  const [free, paid] = catalog;
+  assert.equal(free.displayName, 'FreeLLMAPI');
+  assert.equal(free.api, 'openai-completions');
+  assert.equal(free.baseURL, 'http://127.0.0.1:31415/v1');
+  assert.equal(free.apiKeyEnv, 'FREELLMAPI_API_KEY');
+  assert.deepEqual(free.models.map(model => model.id), ['auto', 'gpt-oss-20b', 'nameless']);
+  assert.equal(free.models[1].name, undefined, 'a folded marker alone yields no name');
+  assert.equal(free.models[2].name, undefined);
+  assert.equal(paid.models[0].name, 'Big Model');
+  assert.deepEqual(DshCli.catalog(''), []);
+  assert.deepEqual(DshCli.catalog('- id: agent\n  providers: wrong-indent\n'), []);
+});
+
+test('free providers are recognised and summarised for messages', () => {
+  const catalog = DshCli.catalog(CATALOG_DUMP);
+  assert.equal(DshCatalog.isFree(catalog[0]), true, 'a localhost endpoint is free');
+  assert.equal(DshCatalog.isFree(catalog[1]), false);
+  assert.equal(DshCatalog.isFree({ provider: 'ollama-local' }), true);
+  assert.equal(DshCatalog.isFree({ provider: 'deepseek-official' }), false);
+  assert.equal(DshCatalog.find(catalog, 'FREeLLMAPI')?.provider, 'freellmapi');
+  assert.match(DshCatalog.summarize(catalog), /freellmapi \(3 моделей, бесплатный\/локальный\)/);
+  assert.equal(DshCatalog.summarize([]), 'каталог провайдеров профиля пуст');
+});
+
+test('catalog problem explains an unknown provider or model with what the profile offers', () => {
+  const catalog = DshCli.catalog(CATALOG_DUMP);
+  assert.equal(DshCli.catalogProblem({ nativeProvider: 'freellmapi', model: 'AUTO' }, catalog), undefined, 'model ids match case-insensitively');
+  assert.equal(DshCli.catalogProblem({ nativeProvider: 'deepseek-official', model: 'deepseek-v4-flash' }, catalog), undefined,
+    'the built-in paid provider composes without appearing in the profile list');
+  assert.equal(DshCli.catalogProblem({}, catalog), undefined, 'a role without a provider is not validated');
+  assert.equal(DshCli.catalogProblem({ nativeProvider: 'freellmapi' }, catalog), undefined, 'a provider alone is enough');
+
+  const modelProblem = DshCli.catalogProblem({ nativeProvider: 'freellmapi', model: 'missing-model' }, catalog);
+  assert.match(modelProblem!, /не объявлена у провайдера «freellmapi»/);
+  assert.match(modelProblem!, /auto, gpt-oss-20b, nameless/);
+
+  const providerProblem = DshCli.catalogProblem({ nativeProvider: 'ollama-local', model: 'qwen3:8b' }, catalog);
+  assert.match(providerProblem!, /отсутствует в профиле/);
+  assert.match(providerProblem!, /Доступно: freellmapi/);
 });

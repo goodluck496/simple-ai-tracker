@@ -199,6 +199,8 @@ export class NativeAgentRunner implements AgentRunner {
         }
         const mismatch = DshCli.modelMismatch({ ...job.profile, nativeProfile }, profile);
         if (mismatch) throw new TerminalAgentError(mismatch);
+        const catalogProblem = DshCli.catalogProblem(job.profile, profile.providers ?? []);
+        if (catalogProblem) throw new TerminalAgentError(catalogProblem);
         const capabilities = await DshCli.capabilities(launcher, nativeProfile, this.executor);
         const mode = READ_ONLY_AGENT_ROLES.includes(job.profile.role) ? 'read-only' : 'workspace-write';
         if (capabilities.permissionMode) args.push('--permission-mode', mode);
