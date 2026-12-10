@@ -77,13 +77,17 @@ export function processStageOutcome(deps: StageOutcomeDeps, input: StageOutcomeI
   const passEdge = explicitGraph?.edges.find(edge => edge.from === run.workflowState?.activeNodeId
     && edge.on === WorkflowEdgeTrigger.Pass && !edge.conditionExpr);
   const successor = passEdge && explicitGraph?.nodes.find(node => node.id === passEdge.to);
-  const submitsProposal = profile.role === AgentRole.Analyst && (explicitGraph
+  // Any planning role may submit a plan for review: the analyst when it leads the route, otherwise
+  // the developer that expands the requirements into an executable work order.
+  const planningRole = profile.role === AgentRole.Analyst
+    || (profile.role === AgentRole.Developer && !roles.slice(0, run.stage).includes(AgentRole.Analyst));
+  const submitsProposal = planningRole && (explicitGraph
     ? successor?.kind === WorkflowNodeKind.Agent && successor.role === AgentRole.PlanReviewer
     : roles[run.stage + 1] === AgentRole.PlanReviewer);
   const reviewingPlan = profile.role === AgentRole.PlanReviewer;
   const proposal = reviewingPlan ? run.planProposal : undefined;
 
-  if (reviewingPlan && !proposal) throw new TrackerError('CONFLICT', 'No analyst proposal is available for plan review.');
+  if (reviewingPlan && !proposal) throw new TrackerError('CONFLICT', 'Нет предложения плана для ревью: сначала должен отработать планировщик (аналитик или разработчик).');
   if (outcome.questions?.some(q => typeof q === 'string' && q.trim())) outcome = { ...outcome, verdict: AgentVerdict.Questions };
   if (proposal && outcome.verdict === AgentVerdict.Pass && proposal.taskKey !== planReviewKey(deps.tasks.getTaskCard(taskId))) {
     outcome = { ...outcome, verdict: AgentVerdict.ChangesRequested, summary: 'Требования или план в карточке изменились после анализа. Подготовь новую версию по актуальной карточке.' };
@@ -225,7 +229,9 @@ export function processStageOutcome(deps: StageOutcomeDeps, input: StageOutcomeI
     deps.tasks.askQuestions({ id: taskId, questions: outcome.questions, actor: 'agent' });
     updated = { ...updated, status: RunStatus.Waiting, leaseToken: null };
     if (proposal) {
-      updated.stage = run.stage - 1;
+      // Back to the role that wrote the plan, not merely one stage back: a plan may be reviewed
+      // by several critics in a row, and the revision belongs to the planner.
+      updated.stage = proposal.stage ?? run.stage - 1;
       updated.planProposal = { ...proposal, feedback: outcome.summary };
     }
   } else if (outcome.verdict === AgentVerdict.ChangesRequested) {
@@ -234,7 +240,8 @@ export function processStageOutcome(deps: StageOutcomeDeps, input: StageOutcomeI
     const developer = PipelinePolicy.revisionStage(run.settings, run.stage, retryWriterCheck, run.feature);
     if (proposal) {
       const used = run.routeRetries?.[run.stage] ?? 0;
-      updated.stage = run.stage - 1;
+      // Several critics may review one plan: return to the planner that wrote it.
+      updated.stage = proposal.stage ?? run.stage - 1;
       updated.routeRetries = { ...run.routeRetries, [run.stage]: used + 1 };
       updated.planProposal = { ...proposal, feedback: outcome.summary };
       if (!run.trustedExecution && used >= run.settings.maxRevisions) {
@@ -288,7 +295,7 @@ export function processStageOutcome(deps: StageOutcomeDeps, input: StageOutcomeI
           try { validatedParts = Decomposition.validate(parts, { mode: 'dag' }); }
           catch (error) { throw new TrackerError('VALIDATION_FAILED', String(error)); }
         }
-        updated.planProposal = { plan: (analysis.plan ?? '').trim(), decomposition: validatedParts, taskKey: planReviewKey(parentCard) };
+        updated.planProposal = { plan: (analysis.plan ?? '').trim(), decomposition: validatedParts, taskKey: planReviewKey(parentCard), stage: run.stage };
       } else {
         // A developer-planner may split the task without returning a separate requirements plan;
         // its executable plan already lives in the stage note and becomes the card plan.

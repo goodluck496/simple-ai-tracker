@@ -3,6 +3,22 @@ import type { AgentOutcome, AgentRun } from '../../../shared/automation/contract
 import { Decomposition, type DecomposedTask, type FeatureExecution, type FeatureCallBudget, type TaskDagState } from '../../../shared/automation/decomposition.js';
 import { createHash } from 'node:crypto';
 
+/** Shared parent material is capped: every child packet must stay inside the handoff limit. */
+export const CHILD_CONTEXT_LIMITS = { parentPlanChars: 2000, parentDescriptionChars: 1500 } as const;
+
+function childDescription(
+  part: Pick<DecomposedTask, 'key' | 'description'>,
+  parent: { id: string; description?: string | null; plan?: { content?: string } | null },
+): string {
+  const clip = (value: string, limit: number) => (value.length > limit ? `${value.slice(0, limit)}\n…[сокращено, полный текст — в плане родителя]` : value);
+  const constraints = clip(parent.description?.trim() ?? '', CHILD_CONTEXT_LIMITS.parentDescriptionChars);
+  const plan = clip(parent.plan?.content?.trim() ?? '', CHILD_CONTEXT_LIMITS.parentPlanChars);
+  return [part.description.trim(), '',
+    `Parent: ${parent.id}. Execute only this child's plan. Siblings own the other deliverables.`,
+    'The parent material below defines shared constraints and contracts, not additional steps.',
+    '', constraints, '', plan].join('\n').trim();
+}
+
 export class FeaturePlanning {
   public static requirementsKey(parent: { description?: string | null; plan?: { content?: string } | null }): string {
     return createHash('sha256')
@@ -14,8 +30,7 @@ export class FeaturePlanning {
     return createHash('sha256').update(planContent).digest('hex');
   }
 
-  public static createChildCards(
-    parent: { id: string; description?: string | null; plan?: { content?: string } | null },
+  public static createChildCards(    parent: { id: string; description?: string | null; plan?: { content?: string } | null },
     parts: Pick<DecomposedTask, 'key' | 'title' | 'description' | 'plan' | 'dependsOn'>[],
     tasks: TaskService,
   ): Map<string, string> {
@@ -23,7 +38,9 @@ export class FeaturePlanning {
     for (const part of parts) {
       const child = tasks.createTask({
         title: part.title,
-        description: `${part.description}\n\nParent: ${parent.id}. Execute only this child's plan. Siblings own the other deliverables. The following parent material defines shared constraints/contracts, not additional implementation steps.\n\n${parent.description ?? ''}\n\n${parent.plan?.content ?? ''}`,
+        // Only the constraints are inherited: the full parent plan in every child packet overflows
+        // the handoff limit and repeats sibling work.
+        description: childDescription(part, parent),
         parentId: parent.id,
         type: 'task',
         actor: 'agent',

@@ -43,6 +43,8 @@ export interface GuardedAgentAttemptInput {
   readonly run: AgentRun;
   readonly token: string;
   readonly profile: AgentRun['settings']['agents'][number];
+  /** Read-only stages never write, so a milestone checklist does not apply to them. */
+  readonly isReadOnlyStage?: boolean;
   readonly connection: AgentRun['settings']['connections'][number];
   readonly stageSettings: AgentRun['settings'];
   readonly stageTaskId: string;
@@ -91,7 +93,7 @@ export type GuardedAgentAttemptResult =
 
 export async function executeGuardedAgentAttempt(input: GuardedAgentAttemptInput): Promise<GuardedAgentAttemptResult> {
   const {
-    channel, registry, token, profile, connection, stageSettings, stageTaskId, worktree, cwd, prompt, packet,
+    channel, registry, token, profile, connection, stageSettings, stageTaskId, worktree, cwd, prompt, packet, isReadOnlyStage = false,
     requirementsKey, baseline, key, sessionKey, memory, priorSha, priorFingerprint, checkpoint,
     needsPreparation, overlapPreparation, writerReportsAcceptance, effectiveMaxToolCalls,
     reviewImageData, visualArtifactData, hasDoctorRepair, hasRecovery, hasChannelError, controller,
@@ -243,8 +245,14 @@ export async function executeGuardedAgentAttempt(input: GuardedAgentAttemptInput
         ...c, title: redact(c.title), description: redact(c.description), plan: redact(c.plan),
       }));
     }
-    if (outcome.verdict === AgentVerdict.Pass && WRITABLE_AGENT_ROLES.includes(profile.role)) {
-      const milestones = Milestones.verify(workOrderMilestones(packet), await StageMilestones.read(cwd));
+    // A read-only stage cannot change sources, so it has no checklist to close: the gate belongs
+    // to stages that write, not to roles (a planner may be a read-only developer).
+    if (outcome.verdict === AgentVerdict.Pass && !isReadOnlyStage && WRITABLE_AGENT_ROLES.includes(profile.role)) {
+      const fromPacket = workOrderMilestones(packet);
+      // A planner working without an approved card plan writes its own plan into the stage note;
+      // the checklist must come from there, otherwise the gate silently has nothing to verify.
+      const checklist = fromPacket.length >= 2 ? fromPacket : await StageMilestones.checklist(cwd, undefined);
+      const milestones = await StageMilestones.verifyMarks(cwd, checklist, stageSettings.checks ?? []);
       if (milestones.milestones.length && !milestones.ok) {
         const feedback = Milestones.feedback(milestones);
         if (!hasRecovery) {

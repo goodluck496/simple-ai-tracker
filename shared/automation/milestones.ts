@@ -122,7 +122,7 @@ export class Milestones {
     return `\nPLAN TRAFFIC LIGHTS (выполняй по порядку и закрывай каждый шаг):\n${lines.join('\n')}\n`
       + `After each step, append a mark to ${MILESTONE_LIMITS.file} — JSON {"milestones":[{"stepId":"S1","status":"done","evidence":"<команда, файл или проверка, доказывающая шаг>"}]}. `
       + `Keep every previous mark, write the file atomically (temp file + rename), never mark a step done without real evidence: the worker verifies the marks and returns the stage when steps are missing or unproven. `
-      + `If a step turned out to be unnecessary, still mark it with the evidence explaining why it was skipped.\n`;
+      + `Evidence must name a file you changed, an existing path, or a configured check command (for example "npm test: exit 0"). "ok" or "done" alone is not evidence and the worker will return the stage.`;
   }
 
   /** Feedback for a returned stage: names the exact traffic lights that are not closed. */

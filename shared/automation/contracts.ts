@@ -207,7 +207,7 @@ export interface AgentRun {
   workflowVersion?: string;
   workflowState?: import('./workflow-graph.js').WorkflowRunState;
   skillVersions?: import('./skills.js').SkillReference[];
-  planProposal?: { plan: string; decomposition?: AgentOutcome['decomposition']; taskKey: string; feedback?: string };
+  planProposal?: { plan: string; decomposition?: AgentOutcome['decomposition']; taskKey: string; feedback?: string; /** Stage of the planning role that produced this proposal. */ stage?: number };
   decompositionAllowed?: boolean;
   stageChecks?: { stage: number; revision: number; sha: string; ids: string[] }[];
   userCancelledAt?: string;

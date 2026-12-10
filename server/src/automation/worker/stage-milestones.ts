@@ -1,7 +1,13 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import type { CheckCommand } from '../../../../shared/automation/contracts.js';
 import { MILESTONE_LIMITS, Milestones, type Milestone, type MilestoneMark, type MilestoneVerdict } from '../../../../shared/automation/milestones.js';
 import { STAGE_NOTE_LIMITS, StageNotes } from '../../../../shared/automation/stage-note.js';
+
+/** A word that only asserts success without naming any artifact. */
+const PLACEHOLDER = /^(?:ok|okay|done|yes|ready|passed|all good|готово|выполнено|сделано|норм)[.!]?$/i;
+/** Repository paths an evidence line may reference. */
+const EVIDENCE_PATH = /[\w./@-]+\.(?:ts|tsx|js|mjs|cjs|json|md|scss|css|html|sql|yml|yaml|png)\b/g;
 
 /**
  * Reads the agent's traffic-light marks from the worktree. The file is a mailbox like stage-note.json:
@@ -51,8 +57,45 @@ export class StageMilestones {
     return Milestones.fromPlan(await StageMilestones.readNotePlan(cwd));
   }
 
+  /**
+   * An evidence line counts only when it names something the worker can see: a file that exists in
+   * the worktree or a configured check command. "ok" and "done" are claims, not proof.
+   */
+  public static async proven(cwd: string, evidence: string, checks: readonly CheckCommand[] = []): Promise<boolean> {
+    const text = evidence.trim();
+    if (!text || PLACEHOLDER.test(text)) return false;
+    const lower = text.toLowerCase();
+    for (const check of checks) {
+      const command = `${check.command} ${check.args.join(' ')}`.trim().toLowerCase();
+      if (command && lower.includes(command)) return true;
+      const args = check.args.join(' ').trim().toLowerCase();
+      if (args.length >= 4 && lower.includes(args)) return true;
+    }
+    const referenced = [...new Set(text.match(EVIDENCE_PATH) ?? [])].filter(entry => !/[#*?]/.test(entry));
+    for (const entry of referenced) {
+      try {
+        await fs.access(path.join(cwd, entry.replace(/^\.?\//, '')));
+        return true;
+      } catch { /* try the next referenced path */ }
+    }
+    return false;
+  }
+
+  /** Verification with evidence checked against the worktree and the configured checks. */
+  public static async verifyMarks(cwd: string, checklist: readonly Milestone[], checks: readonly CheckCommand[] = []): Promise<MilestoneVerdict> {
+    const marks = await StageMilestones.read(cwd);
+    const accepted: MilestoneMark[] = [];
+    for (const mark of marks) {
+      // A claim that names nothing keeps its step open, but stays a claim: it is reported as
+      // "unproven" rather than "missing", which is what the planner has to fix.
+      const proven = await StageMilestones.proven(cwd, mark.evidence, checks);
+      accepted.push(proven ? mark : { ...mark, evidence: '' });
+    }
+    return Milestones.verify(checklist, accepted);
+  }
+
   /** Verifies the plan checklist against the marks found in the worktree. */
-  public static async verify(cwd: string, plan: unknown): Promise<MilestoneVerdict> {
-    return Milestones.verify(await StageMilestones.checklist(cwd, plan), await StageMilestones.read(cwd));
+  public static async verify(cwd: string, plan: unknown, checks: readonly CheckCommand[] = []): Promise<MilestoneVerdict> {
+    return StageMilestones.verifyMarks(cwd, await StageMilestones.checklist(cwd, plan), checks);
   }
 }

@@ -373,7 +373,7 @@ export class PipelineWorker {
               channel: this.channel, registry: this.registry, run, token, profile, connection, stageSettings, stageTaskId,
               worktree, cwd, prompt, packet, requirementsKey, baseline, key, sessionKey, memory, priorSha, priorStatus,
               priorFingerprint, checkpoint, needsPreparation, overlapPreparation, writerReportsAcceptance, effectiveMaxToolCalls,
-              reviewImageData, visualArtifactData: visualArtifacts?.map(image => image.url),
+              reviewImageData, visualArtifactData: visualArtifacts?.map(image => image.url), isReadOnlyStage,
               hasDoctorRepair: Boolean(doctorRepair), hasRecovery: Boolean(recovery), hasChannelError: () => Boolean(channelError),
               controller, phase, progress, redact, armBudget, clearBudget, setBudgetError: msg => { budgetError = msg; },
               setPreparationError: err => { preparationError = err; }, setRun: next => { run = next; },

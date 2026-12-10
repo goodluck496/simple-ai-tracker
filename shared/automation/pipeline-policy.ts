@@ -207,7 +207,9 @@ export class PipelinePolicy {
     if (settings.workflowGraph) {
       const roles = new Set(settings.workflowGraph.nodes
         .flatMap(node => node.kind === WorkflowNodeKind.Agent && node.role ? [node.role] : []));
-      return (roles.has(AgentRole.Analyst) || roles.has(AgentRole.Developer))
+      // A graph gives no order here, so require the full reviewed shape: a planner, a writer
+      // and a reviewer. The relaxed planner rule applies to explicit pipelines below.
+      return (roles.has(AgentRole.Analyst) || roles.has(AgentRole.PlanReviewer))
         && roles.has(AgentRole.Developer) && roles.has(AgentRole.Reviewer);
     }
     if (settings.pipelineRoutes?.length) return false;
