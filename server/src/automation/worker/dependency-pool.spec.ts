@@ -67,3 +67,16 @@ test('managed packages share one immutable install, mutable caches stay local an
     pool.close(); await fs.rm(root, { recursive: true, force: true });
   }
 });
+
+test('only installation setups may be skipped when the manifest is unchanged', () => {
+  assert.equal(RunPreparation.installationOnly([{ command: 'npm', args: ['install'] }]), true);
+  assert.equal(RunPreparation.installationOnly([{ command: 'npm', args: ['ci'] }]), true);
+  assert.equal(RunPreparation.installationOnly([{ command: 'C:\\node\\npm.cmd', args: ['install'] }]), true);
+  assert.equal(RunPreparation.installationOnly([{ command: 'pnpm', args: ['install', '--frozen-lockfile'] }]), true);
+  assert.equal(RunPreparation.installationOnly([{ command: 'npm', args: ['install'] }, { command: 'yarn', args: ['ci'] }]), true);
+  assert.equal(RunPreparation.installationOnly([]), true, 'no setup commands means nothing to skip');
+  assert.equal(RunPreparation.installationOnly([{ command: 'npx', args: ['prisma', 'generate'] }]), false);
+  assert.equal(RunPreparation.installationOnly([{ command: 'npm', args: ['run', 'build'] }]), false);
+  assert.equal(RunPreparation.installationOnly([{ command: 'npm', args: ['install'] }, { command: 'npm', args: ['run', 'postinstall:gen'] }]), false,
+    'a setup list with a generating step keeps running even when dependencies are ready');
+});
