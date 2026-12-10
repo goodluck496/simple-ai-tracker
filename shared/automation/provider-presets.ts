@@ -10,6 +10,8 @@ export interface ProviderPreset {
   model: string;
   /** DeepSeek Harness profile name on the worker; part of the binding, not of the role. */
   nativeProfile?: string;
+  /** Provider id inside that native profile: with `model` it pins what the agent really runs. */
+  nativeProvider?: string;
 }
 
 export interface PresetBinding {
@@ -17,6 +19,7 @@ export interface PresetBinding {
   runner: RunnerId;
   model: string;
   nativeProfile?: string;
+  nativeProvider?: string;
 }
 
 export const PROVIDER_PRESET_LIMITS = { maxPresets: 16, maxNameLength: 60, maxIdLength: 64, maxModelLength: 200 } as const;
@@ -26,21 +29,22 @@ export const PROVIDER_PRESET_LIMITS = { maxPresets: 16, maxNameLength: 60, maxId
  * role semantics (instructions, skills, MCP) stay on the role itself.
  */
 export class ProviderPresets {
-  public static binding(agent: Pick<AgentProfile, 'connectionId' | 'runner' | 'model' | 'nativeProfile'>): PresetBinding {
+  public static binding(agent: Pick<AgentProfile, 'connectionId' | 'runner' | 'model' | 'nativeProfile' | 'nativeProvider'>): PresetBinding {
     return {
       connectionId: agent.connectionId,
       runner: agent.runner,
       model: agent.model.trim(),
       ...(agent.nativeProfile ? { nativeProfile: agent.nativeProfile } : {}),
+      ...(agent.nativeProvider ? { nativeProvider: agent.nativeProvider.trim() } : {}),
     };
   }
 
   public static key(binding: PresetBinding): string {
-    return [binding.connectionId, binding.runner, binding.model, binding.nativeProfile ?? ''].join('|');
+    return [binding.connectionId, binding.runner, binding.model, binding.nativeProfile ?? '', binding.nativeProvider ?? ''].join('|');
   }
 
   /** True when the agent already runs exactly on this preset binding. */
-  public static matches(agent: Pick<AgentProfile, 'connectionId' | 'runner' | 'model' | 'nativeProfile'>, preset: ProviderPreset): boolean {
+  public static matches(agent: Pick<AgentProfile, 'connectionId' | 'runner' | 'model' | 'nativeProfile' | 'nativeProvider'>, preset: ProviderPreset): boolean {
     return ProviderPresets.key(ProviderPresets.binding(agent)) === ProviderPresets.key(preset);
   }
 
@@ -51,7 +55,8 @@ export class ProviderPresets {
       connectionId: preset.connectionId,
       runner: preset.runner,
       model: preset.model,
-      ...(preset.nativeProfile ? { nativeProfile: preset.nativeProfile } : { nativeProfile: undefined }),
+      nativeProfile: preset.nativeProfile,
+      nativeProvider: preset.nativeProvider,
     }));
   }
 
@@ -96,12 +101,14 @@ export class ProviderPresets {
     const model = typeof value.model === 'string' ? value.model.trim() : '';
     const name = typeof value.name === 'string' ? value.name.trim() : '';
     const nativeProfile = typeof value.nativeProfile === 'string' ? value.nativeProfile.trim() : '';
+    const nativeProvider = typeof value.nativeProvider === 'string' ? value.nativeProvider.trim() : '';
     if (!id || !/^[\w-]+$/.test(id) || id.length > PROVIDER_PRESET_LIMITS.maxIdLength) return null;
     if (!connectionId || !name || !model || model.length > PROVIDER_PRESET_LIMITS.maxModelLength) return null;
     if (!Object.values(RunnerId).includes(value.runner as RunnerId)) return null;
     return {
       id, name: name.slice(0, PROVIDER_PRESET_LIMITS.maxNameLength), connectionId,
       runner: value.runner as RunnerId, model, ...(nativeProfile ? { nativeProfile } : {}),
+      ...(nativeProvider ? { nativeProvider } : {}),
     };
   }
 

@@ -568,7 +568,12 @@
                       <label class="extra-field">
                         <span>Профиль DeepSeek Harness на worker</span>
                         <input pInputText [(ngModel)]="agent.nativeProfile" [ngModelOptions]="{ standalone: true }" />
-                        <small class="field-hint">Модель берётся из профиля dsh: поле модели выше только описывает её. Создать профиль: npx tsx scripts/setup-dsh-profile.ts sat-agent</small>
+                        <small class="field-hint">Профиль dsh — это окружение. Создать профиль: npx tsx scripts/setup-dsh-profile.ts sat-agent</small>
+                      </label>
+                      <label class="extra-field">
+                        <span>Провайдер dsh (закрепляет модель)</span>
+                        <input pInputText [(ngModel)]="agent.nativeProvider" [ngModelOptions]="{ standalone: true }" placeholder="deepseek-official" />
+                        <small class="field-hint">Вместе с «Модель» задаёт модель, которая реально запустится: воркер пишет оверлей <code>--patch</code> и проверяет фактическую модель профиля. Без провайдера действует модель из профиля.</small>
                       </label>
                     }
                     @if (agent.runner === runnerId.Custom) {

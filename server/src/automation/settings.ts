@@ -93,7 +93,11 @@ export class AutomationSettingsValidator {
       if (agent.runner === RunnerId.ModelApi && connection.kind === ProviderKind.Native) return fail('Model API runner requires Ollama or an OpenAI-compatible endpoint.');
       if (agent.runner !== RunnerId.ModelApi && connection.kind !== ProviderKind.Native) return fail('Native runners use their own provider configuration. Use model-api for endpoint connections.');
       if (agent.runner === RunnerId.DeepSeekHarness && !DshCli.isProfileName(agent.nativeProfile)) {
-        return fail('DeepSeek Harness требует имя профиля dsh на worker (латиница, цифры, «.», «_», «-», до 64 символов). Эффективную модель задаёт профиль, поле модели её только описывает.');
+        return fail('DeepSeek Harness требует имя профиля dsh на worker (латиница, цифры, «.», «_», «-», до 64 символов). Укажите провайдера dsh и модель, чтобы закрепить модель оверлеем профиля.');
+      }
+      if (agent.nativeProvider !== undefined && (typeof agent.nativeProvider !== 'string'
+        || (agent.nativeProvider.trim().length > 0 && !/^[A-Za-z0-9][\w.-]{0,63}$/.test(agent.nativeProvider.trim())))) {
+        return fail('Провайдер dsh: латиница, цифры, «.», «_», «-», до 64 символов.');
       }
       if (agent.runner === RunnerId.Custom && (!text(agent.command) || !agent.command || !Array.isArray(agent.args))) return fail('Custom runner requires an executable and argv.');
       if (agent.args && !agent.args.every(text)) return fail('Runner args must be strings.');
@@ -225,8 +229,9 @@ export class AutomationSettingsValidator {
       ...(settings.mcpServers?.length ? { mcpServers: structuredClone(settings.mcpServers) } : {}),
       ...(settings.skillBindings?.length ? { skillBindings: settings.skillBindings.map(({ skillId, roles }) => ({skillId, roles: [...roles]})) } : {}),
       connections: settings.connections.map(({ id, label, kind, baseUrl, credentialEnv, supportsImages, reasoningEffort, nativeRunner, isLocal }) => ({ id, label, kind, baseUrl, credentialEnv, supportsImages, reasoningEffort, ...(isLocal !== undefined ? { isLocal } : (kind === ProviderKind.Ollama ? { isLocal: true } : {})), ...(kind === ProviderKind.Native && nativeRunner ? { nativeRunner } : {}) })),
-      agents: settings.agents.map(({ id, name, role, runner, connectionId, model, instructions, nativeProfile, command, args }) => ({
-        id, ...(name?.trim() ? { name: name.trim() } : {}), role, runner, connectionId, model, instructions, nativeProfile, command, args,
+      agents: settings.agents.map(({ id, name, role, runner, connectionId, model, instructions, nativeProfile, nativeProvider, command, args }) => ({
+        id, ...(name?.trim() ? { name: name.trim() } : {}), role, runner, connectionId, model, instructions, nativeProfile,
+        ...(nativeProvider?.trim() ? { nativeProvider: nativeProvider.trim() } : {}), command, args,
       })),
       ...(providerPresets?.length ? { providerPresets } : {}),
       ...(settings.activePresetId && providerPresets?.some(preset => preset.id === settings.activePresetId)

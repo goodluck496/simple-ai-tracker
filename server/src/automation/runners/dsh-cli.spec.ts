@@ -150,3 +150,28 @@ test('plugin ids ignore nested insert rows and default model parsing tolerates q
     { provider: 'freellmapi', model: 'auto' });
   assert.deepEqual(DshCli.defaultModel('- id: agent\n'), {});
 });
+
+test('model overlay pins the declared provider and model for the profile', () => {
+  const overlay = DshCli.modelOverlay({ model: 'deepseek-v4-flash', nativeProvider: 'deepseek-official' });
+  assert.match(overlay!, /- id: agent-default-model/);
+  assert.match(overlay!, /provider: deepseek-official/);
+  assert.match(overlay!, /model: deepseek-v4-flash/);
+  assert.equal(DshCli.modelOverlay({ model: 'deepseek-v4-flash' }), undefined, 'a provider is required to pin the model');
+  assert.equal(DshCli.modelOverlay({ nativeProvider: 'deepseek-official' }), undefined, 'a model is required');
+  assert.equal(DshCli.modelOverlay({ model: '  ', nativeProvider: 'deepseek-official' }), undefined);
+});
+
+test('model matching compares the declared binding with the composed profile', () => {
+  const profile = { provider: 'freellmapi', model: 'auto' };
+  assert.equal(DshCli.modelMatches({ model: 'deepseek-v4-flash', nativeProvider: 'deepseek-official' }, profile), false);
+  assert.equal(DshCli.modelMatches({ model: 'deepseek-v4-flash' }, profile), false);
+  assert.equal(DshCli.modelMatches({ model: 'AUTO' }, profile), true, 'model ids compare case-insensitively');
+  assert.equal(DshCli.modelMatches({ model: 'auto', nativeProvider: 'FreeLLMAPI' }, profile), true);
+  assert.equal(DshCli.modelMatches({}, profile), true, 'a role without a model never blocks');
+
+  const mismatch = DshCli.modelMismatch({ model: 'deepseek-v4-flash', nativeProvider: 'deepseek-official', nativeProfile: 'sat-agent' }, profile);
+  assert.match(mismatch!, /freellmapi\/auto/);
+  assert.match(mismatch!, /deepseek-official\/deepseek-v4-flash/);
+  assert.match(mismatch!, /cordis\.patch\.yml/);
+  assert.equal(DshCli.modelMismatch({ model: 'auto' }, profile), undefined);
+});

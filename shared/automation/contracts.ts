@@ -58,6 +58,8 @@ export interface AgentProfile {
   instructions: string;
   /** Native profile configured on the worker (e.g. DeepSeek Harness). */
   nativeProfile?: string;
+  /** Provider id inside that native profile; together with `model` it pins what the agent really runs. */
+  nativeProvider?: string;
   /** Custom bridge executable and argv; placeholders are individual argv values. */
   command?: string;
   args?: string[];

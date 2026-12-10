@@ -183,18 +183,30 @@ export class NativeAgentRunner implements AgentRunner {
     let mcpConfig: Awaited<ReturnType<typeof configureNativeProjectMcp>> | undefined;
     try {
       if (this.id === RunnerId.DeepSeekHarness) {
-        // Preflight proves the profile composes with the headless bundle and reports
-        // the model that really runs; the tracker's model field only describes it.
+        // Preflight proves the profile composes with the headless bundle and reports the model
+        // that really runs. When the role declares provider+model, an overlay pins it, so the
+        // declared model wins over the profile and over the global $DSH_HOME patch.
         const launcher = DshCli.resolve();
-        const profile = await DshCli.inspect(launcher, job.profile.nativeProfile!, this.executor);
-        const capabilities = await DshCli.capabilities(launcher, job.profile.nativeProfile!, this.executor);
+        const nativeProfile = job.profile.nativeProfile!;
+        let profile = await DshCli.inspect(launcher, nativeProfile, this.executor);
+        const overlay = DshCli.modelMatches(job.profile, profile) ? undefined : DshCli.modelOverlay(job.profile);
+        if (overlay) {
+          const overlayPath = path.join(job.cwd, '.sat', 'dsh-model.patch.yml');
+          await fs.mkdir(path.dirname(overlayPath), { recursive: true });
+          await fs.writeFile(overlayPath, overlay, 'utf8');
+          args.push('--patch', overlayPath);
+          profile = await DshCli.inspect(launcher, nativeProfile, this.executor, process.env, { patch: overlayPath });
+        }
+        const mismatch = DshCli.modelMismatch({ ...job.profile, nativeProfile }, profile);
+        if (mismatch) throw new TerminalAgentError(mismatch);
+        const capabilities = await DshCli.capabilities(launcher, nativeProfile, this.executor);
         const mode = READ_ONLY_AGENT_ROLES.includes(job.profile.role) ? 'read-only' : 'workspace-write';
         if (capabilities.permissionMode) args.push('--permission-mode', mode);
         if (capabilities.approvalPolicy) args.push('--approval-policy', 'never');
         if (capabilities.addDir) args.push('--add-dir', job.cwd);
         onProgress('DeepSeek Harness: ' + launcher.entry + ' (' + launcher.source + '), профиль '
-          + job.profile.nativeProfile + ', модель профиля '
-          + (profile.provider ?? 'не задана') + '/' + (profile.model ?? 'не задана')
+          + nativeProfile + ', модель профиля ' + (profile.provider ?? 'не задана') + '/' + (profile.model ?? 'не задана')
+          + (overlay ? ' (закреплена оверлеем роли)' : '')
           + (capabilities.permissionMode ? ', режим ' + mode : ', режим доступа задаёт профиль') + '.\n');
       }
       if (!audit && job.projectMcp?.length && bridgedMcpRunners.has(this.id)) {
