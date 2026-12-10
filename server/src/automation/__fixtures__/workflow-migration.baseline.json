@@ -11,7 +11,8 @@
     "smart-ui-split",
     "migration-api-plan",
     "saboteur-adversarial",
-    "complexity-route"
+    "complexity-route",
+    "requirements-plan-gate"
   ],
   "presets": {
     "clarify-task": {
@@ -1660,6 +1661,201 @@
         }
       },
       "version": "wf-58a9ac741c2daaa8"
+    },
+    "requirements-plan-gate": {
+      "graph": {
+        "version": 1,
+        "id": "preset-requirements-plan-gate",
+        "name": "Требования → план → ревью → исполнение",
+        "entryNodeId": "rp-analyst",
+        "nodes": [
+          {
+            "id": "rp-dev-plan",
+            "kind": "agent",
+            "label": "Разработчик-планировщик",
+            "profileId": "developer",
+            "role": "developer",
+            "accessMode": "read-only",
+            "position": {
+              "x": 700,
+              "y": 90
+            }
+          },
+          {
+            "id": "rp-dev-exec",
+            "kind": "agent",
+            "label": "Разработчик-исполнитель",
+            "profileId": "developer",
+            "role": "developer",
+            "accessMode": "write",
+            "position": {
+              "x": 1380,
+              "y": 90
+            },
+            "contextMode": "continue"
+          },
+          {
+            "id": "rp-check",
+            "kind": "check",
+            "label": "Проверки проекта",
+            "requireCleanTree": true,
+            "position": {
+              "x": 1720,
+              "y": 90
+            }
+          },
+          {
+            "id": "rp-review",
+            "kind": "human",
+            "label": "Ручная приёмка",
+            "humanKind": "review",
+            "position": {
+              "x": 2400,
+              "y": 90
+            }
+          },
+          {
+            "id": "rp-plan-review",
+            "kind": "agent",
+            "label": "Ревьюер плана",
+            "profileId": "plan-reviewer",
+            "role": "plan-reviewer",
+            "accessMode": "read-only",
+            "position": {
+              "x": 1040,
+              "y": 90
+            }
+          },
+          {
+            "id": "rp-analyst",
+            "kind": "agent",
+            "label": "Аналитик",
+            "profileId": "analyst",
+            "role": "analyst",
+            "accessMode": "read-only",
+            "position": {
+              "x": 60,
+              "y": 90
+            }
+          },
+          {
+            "id": "rp-req-review",
+            "kind": "agent",
+            "label": "Ревьюер требований",
+            "profileId": "plan-reviewer",
+            "role": "plan-reviewer",
+            "accessMode": "read-only",
+            "position": {
+              "x": 380,
+              "y": 90
+            }
+          },
+          {
+            "id": "rp-reviewer",
+            "kind": "agent",
+            "label": "Ревьюер",
+            "profileId": "reviewer",
+            "role": "reviewer",
+            "accessMode": "read-only",
+            "position": {
+              "x": 2060,
+              "y": 90
+            }
+          }
+        ],
+        "edges": [
+          {
+            "id": "rp-e-exec-check",
+            "from": "rp-dev-exec",
+            "to": "rp-check",
+            "on": "pass",
+            "label": "Проверить"
+          },
+          {
+            "id": "rp-e-check-retry",
+            "from": "rp-check",
+            "to": "rp-dev-exec",
+            "on": "check_failed",
+            "label": "Исправить",
+            "maxTraversals": 1,
+            "onExhausted": "stop"
+          },
+          {
+            "id": "rp-e-plan-gate",
+            "from": "rp-dev-plan",
+            "to": "rp-plan-review",
+            "on": "pass",
+            "label": "Проверить план"
+          },
+          {
+            "id": "rp-e-plan-rework",
+            "from": "rp-plan-review",
+            "to": "rp-dev-plan",
+            "on": "changes_requested",
+            "label": "Переписать план",
+            "maxTraversals": 2,
+            "onExhausted": "ask"
+          },
+          {
+            "id": "rp-e-plan-approved",
+            "from": "rp-plan-review",
+            "to": "rp-dev-exec",
+            "on": "pass",
+            "label": "План принят"
+          },
+          {
+            "id": "rp-e-req-gate",
+            "from": "rp-analyst",
+            "to": "rp-req-review",
+            "on": "pass",
+            "label": "Проверить требования"
+          },
+          {
+            "id": "rp-e-req-rework",
+            "from": "rp-req-review",
+            "to": "rp-analyst",
+            "on": "changes_requested",
+            "label": "Дополнить требования",
+            "maxTraversals": 2,
+            "onExhausted": "ask"
+          },
+          {
+            "id": "rp-e-req-approved",
+            "from": "rp-req-review",
+            "to": "rp-dev-plan",
+            "on": "pass",
+            "label": "Требования приняты"
+          },
+          {
+            "id": "rp-e-check-review",
+            "from": "rp-check",
+            "to": "rp-reviewer",
+            "on": "pass",
+            "label": "Проверки пройдены"
+          },
+          {
+            "id": "rp-e-review-exec",
+            "from": "rp-reviewer",
+            "to": "rp-dev-exec",
+            "on": "changes_requested",
+            "label": "На доработку",
+            "maxTraversals": 1,
+            "onExhausted": "ask"
+          },
+          {
+            "id": "rp-e-review-done",
+            "from": "rp-reviewer",
+            "to": "rp-review",
+            "on": "pass",
+            "label": "Одобрено"
+          }
+        ],
+        "policies": {
+          "requireCheckAfterWrite": true,
+          "requireCycleLimits": true
+        }
+      },
+      "version": "wf-299f33a532b939e9"
     }
   },
   "legacyCases": {
