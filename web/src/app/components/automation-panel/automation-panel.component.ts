@@ -488,8 +488,9 @@ export class AutomationPanelComponent implements OnInit {
   public nativeRunner(connection: ModelConnection): RunnerId {
     return nativeConnectionRunner(connection);
   }
-  public setNativeRunner(connection: ModelConnection, runner: RunnerId): void {
-    connection.nativeRunner = runner; this.providerChanged(connection);
+  /** Dialog drafts stay side-effect free: switching the kind only clears the draft CLI choice. */
+  public draftKindChanged(connection: ModelConnection): void {
+    if (connection.kind !== ProviderKind.Native) delete connection.nativeRunner;
   }
   public providerChanged(connection: ModelConnection): void {
     if (connection.kind !== ProviderKind.Native) delete connection.nativeRunner;
@@ -993,29 +994,91 @@ export class AutomationPanelComponent implements OnInit {
     }
   }
   public stageNumber(run: AgentRun): number { return Math.min(run.stage + 1, run.settings.pipeline.length); }
-  public addConnection(): void {
-    this.insertConnection({ id: `connection-${crypto.randomUUID()}`, label: 'Подключение', kind: ProviderKind.Native, supportsImages: false });
-  }
-  public get displayedConnections(): readonly ModelConnection[] {
+  public get displayedConnections(): ModelConnection[] {
     const connections = this.settings.connections;
     const newest = connections.find(connection => connection.id === this.newestConnectionId);
-    return newest ? [newest, ...connections.filter(connection => connection !== newest)] : connections;
+    return newest ? [newest, ...connections.filter(connection => connection !== newest)] : [...connections];
   }
   public removeConnection(id: string): void {
     this.settings.connections = this.settings.connections.filter(connection => connection.id !== id);
     const audit = this.settings.auditAgent;
     if (audit?.connectionId === id) this.changeSystemConnection(audit, '');
+    if (this.connectionDraft?.id === id) this.closeConnectionDialog();
   }
   private insertConnection(connection: ModelConnection): void {
     this.settings.connections.push(connection);
-    if (this.activeTab !== AutomationTab.Models) return;
     this.newestConnectionId = connection.id;
+  }
+
+  // --- Одна форма-диалог для создания и правки подключения ---
+  public connectionDialogOpen = false;
+  public connectionDialogError = '';
+  public connectionIsNew = false;
+  /** Edited copy: settings change only after the form is saved. */
+  public connectionDraft: ModelConnection | null = null;
+  private readonly connectionKindLabels: Record<ProviderKind, string> = {
+    [ProviderKind.Native]: 'CLI',
+    [ProviderKind.Ollama]: 'Ollama',
+    [ProviderKind.OpenAICompatible]: 'API',
+  };
+  public connectionKindLabel(kind: ProviderKind): string { return this.connectionKindLabels[kind] ?? kind; }
+  public connectionKindHint(kind: ProviderKind): string { return this.providerOptions.find(option => option.value === kind)?.label ?? this.connectionKindLabel(kind); }
+  public connectionEndpoint(connection: ModelConnection): string {
+    if (connection.kind === ProviderKind.Native) return `${this.runnerLabel(this.nativeRunner(connection))} CLI`;
+    return connection.baseUrl?.trim() || 'Адрес не задан';
+  }
+  public openConnectionDialog(connection?: ModelConnection): void {
+    this.connectionIsNew = !connection;
+    this.connectionDraft = connection
+      ? structuredClone(connection)
+      : { id: `connection-${crypto.randomUUID()}`, label: '', kind: ProviderKind.Native, supportsImages: false };
+    this.connectionDialogError = '';
+    this.connectionDialogOpen = true;
     afterNextRender(() => {
       const field = this.firstConnectionName?.nativeElement;
-      field?.scrollIntoView({ block: 'nearest' });
       field?.focus({ preventScroll: true });
       field?.select();
     }, { injector: this.injector });
+  }
+  public closeConnectionDialog(): void {
+    this.connectionDialogOpen = false;
+    this.connectionDraft = null;
+    this.connectionDialogError = '';
+  }
+  public saveConnectionDialog(): void {
+    const draft = this.connectionDraft;
+    if (!draft) return;
+    const label = draft.label.trim();
+    if (!label) { this.connectionDialogError = 'Укажите имя подключения.'; return; }
+    if (draft.kind !== ProviderKind.Native) {
+      const baseUrl = draft.baseUrl?.trim() ?? '';
+      try {
+        const url = new URL(baseUrl);
+        if (url.protocol !== 'http:' && url.protocol !== 'https:') throw new Error('protocol');
+      } catch {
+        this.connectionDialogError = 'Укажите адрес API вида https://api.deepseek.com.';
+        return;
+      }
+      draft.baseUrl = baseUrl;
+    }
+    const credentialEnv = draft.credentialEnv?.trim();
+    if (credentialEnv && !/^[A-Z_][A-Z0-9_]*$/.test(credentialEnv)) {
+      this.connectionDialogError = 'Переменная API-ключа: латинские буквы, цифры и «_», например DEEPSEEK_API_KEY.';
+      return;
+    }
+    if (credentialEnv) draft.credentialEnv = credentialEnv;
+    else delete draft.credentialEnv;
+    draft.label = label;
+    const index = this.settings.connections.findIndex(connection => connection.id === draft.id);
+    const previous = index >= 0 ? this.settings.connections[index] : null;
+    if (previous) this.settings.connections[index] = draft;
+    else this.settings.connections.push(draft);
+    const bindingChanged = !previous || previous.kind !== draft.kind || previous.nativeRunner !== draft.nativeRunner;
+    if (bindingChanged) this.providerChanged(draft);
+    if (draft.kind !== ProviderKind.Native) delete draft.nativeRunner;
+    this.newestConnectionId = draft.id;
+    this.notice = this.connectionIsNew ? `Подключение «${draft.label}» добавлено.` : `Подключение «${draft.label}» сохранено.`;
+    this.closeConnectionDialog();
   }
   public selectedAgentId: string | null = null;
   public instructionsAccordionValue: string | number | string[] | number[] = '';

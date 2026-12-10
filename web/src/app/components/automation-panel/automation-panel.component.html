@@ -425,11 +425,11 @@
                       styleClass="p-datatable-sm team-agents-table">
                       <ng-template #header>
                         <tr>
-                          <th scope="col" class="col-profile">Название профиля</th>
-                          <th scope="col" class="col-role">Роль</th>
-                          <th scope="col" class="col-runner">Исполнитель</th>
-                          <th scope="col" class="col-connection">Провайдер</th>
-                          <th scope="col" class="col-resources">Навыки/MCP</th>
+                          <th scope="col" class="col-profile" title="Название профиля"><span class="th-wide">Название профиля</span><span class="th-narrow">Профиль</span></th>
+                          <th scope="col" class="col-role" title="Роль">Роль</th>
+                          <th scope="col" class="col-runner" title="Исполнитель"><span class="th-wide">Исполнитель</span><span class="th-narrow">CLI</span></th>
+                          <th scope="col" class="col-connection" title="Провайдер">Провайдер</th>
+                          <th scope="col" class="col-resources" title="Навыки и MCP"><span class="th-wide">Навыки/MCP</span><span class="th-narrow">Ресурсы</span></th>
                           <th scope="col" class="col-actions"><span class="sr-only">Действия</span></th>
                         </tr>
                       </ng-template>
@@ -453,6 +453,7 @@
                                 [ngModel]="rolePresetValue(row)" [ngModelOptions]="{ standalone: true }"
                                 (ngModelChange)="setRolePreset(row, $event)"
                                 [placeholder]="providerLabel(row) || 'Провайдер не выбран'"
+                                [title]="providerLabel(row) || 'Провайдер не выбран'"
                                 [ariaLabel]="'Провайдер роли ' + profileName(row)" appendTo="body" scrollHeight="12rem" />
                             } @else if (providerLabel(row)) {
                               <span class="team-cell-model" [title]="providerLabel(row) + ' · ' + runnerLabel(row.runner)">{{ providerLabel(row) }}</span>
@@ -923,47 +924,89 @@
             <div class="panel-card-header">
               <div class="card-title-row">
                 <h4>Настроенные подключения</h4>
-                <p-button label="Добавить подключение" severity="secondary" size="small" icon="pi pi-plus" (onClick)="addConnection()" />
+                <p-button label="Добавить подключение" severity="secondary" size="small" icon="pi pi-plus" (onClick)="openConnectionDialog()" />
               </div>
+              <p class="card-hint">Одна строка — одно подключение. Нажмите строку, чтобы открыть его в форме.</p>
             </div>
             <div class="card-body">
-              <div class="connections-stack">
-                @for (connection of displayedConnections; track connection.id) {
-                  <div class="connection-card">
-                    <button pButton type="button" severity="danger" [text]="true" size="small" icon="pi pi-trash"
-                      class="connection-delete" (click)="removeConnection(connection.id)"
-                      aria-label="Удалить подключение" title="Удалить подключение"></button>
-                    <div class="connection-row">
-                      <label><span>Имя</span><input #firstConnectionName pInputText [(ngModel)]="connection.label" /></label>
-                      <label><span>Тип провайдера</span><p-select [options]="providerOptions" optionLabel="label" optionValue="value" [(ngModel)]="connection.kind" (onChange)="providerChanged(connection)" appendTo="body" /></label>
-                      <label class="checkbox-inline">
-                        <p-checkbox [binary]="true" [(ngModel)]="connection.supportsImages" [ariaLabel]="'Поддержка изображений: ' + connection.label" />
-                        <span>Поддержка изображений</span>
-                      </label>
-                      <label class="checkbox-inline">
-                        <p-checkbox [binary]="true" [(ngModel)]="connection.isLocal" [ariaLabel]="'Локальная модель (без лимитов): ' + connection.label" />
-                        <span>Локальная модель (без лимитов)</span>
-                      </label>
-                    </div>
-
-                    @if (connection.kind !== providerKind.Native) {
-                      <div class="connection-details-row">
-                        <label class="grow-field"><span>Адрес API</span><input pInputText [(ngModel)]="connection.baseUrl" placeholder="http://localhost:11434" /></label>
-                        <label><span>Reasoning effort</span><p-select [options]="reasoningEfforts" [(ngModel)]="connection.reasoningEffort" [showClear]="true" placeholder="По умолчанию" appendTo="body" /></label>
-                        <label><span>Переменная API-ключа на worker</span><input pInputText [(ngModel)]="connection.credentialEnv" placeholder="DEEPSEEK_API_KEY" /></label>
-                      </div>
-                      <p class="hint">Укажите имя переменной окружения на worker (например DEEPSEEK_API_KEY), а не сам секрет.</p>
-                    } @else {
-                      <div class="connection-details-row">
-                        <label class="grow-field"><span>CLI подключения</span><p-select [options]="nativeRunnerOptions" optionLabel="label" optionValue="value" [ngModel]="nativeRunner(connection)" (ngModelChange)="setNativeRunner(connection, $event)" appendTo="body" /></label>
-                      </div>
-                      <p class="hint">Используется установленный CLI на компьютере worker (Codex, Claude Code, Antigravity, OpenCode).</p>
-                    }
-                  </div>
-                }
-              </div>
+              @if (displayedConnections.length) {
+                <div class="connections-table-scroll" tabindex="0" role="region" aria-label="Таблица подключений моделей">
+                  <p-table [value]="displayedConnections" dataKey="id" size="small" [rowHover]="true" styleClass="p-datatable-sm connections-table">
+                    <ng-template #header>
+                      <tr>
+                        <th scope="col" class="col-name">Имя</th>
+                        <th scope="col" class="col-kind">Тип провайдера</th>
+                        <th scope="col" class="col-endpoint">CLI или Endpoint</th>
+                        <th scope="col" class="col-flag">Локальная</th>
+                        <th scope="col" class="col-flag">Изображения</th>
+                        <th scope="col" class="col-actions"><span class="sr-only">Действия</span></th>
+                      </tr>
+                    </ng-template>
+                    <ng-template #body let-connection>
+                      <tr tabindex="0" [class.connection-row-active]="connectionDialogOpen && connectionDraft?.id === connection.id"
+                        [attr.aria-label]="'Подключение: ' + connection.label"
+                        (click)="openConnectionDialog(connection)" (keydown.enter)="openConnectionDialog(connection)">
+                        <td class="col-name"><span class="connection-cell-strong" [title]="connection.label">{{ connection.label }}</span></td>
+                        <td class="col-kind"><span class="connection-cell-text" [title]="connectionKindHint(connection.kind)">{{ connectionKindLabel(connection.kind) }}</span></td>
+                        <td class="col-endpoint"><span class="connection-cell-text connection-cell-mono" [title]="connectionEndpoint(connection)">{{ connectionEndpoint(connection) }}</span></td>
+                        <td class="col-flag">{{ connection.isLocal ? 'Да' : 'Нет' }}</td>
+                        <td class="col-flag">{{ connection.supportsImages ? 'Да' : 'Нет' }}</td>
+                        <td class="col-actions">
+                          <button pButton severity="secondary" [text]="true" size="small" type="button" icon="pi pi-trash"
+                            (click)="$event.stopPropagation(); removeConnection(connection.id)"
+                            [attr.aria-label]="'Удалить подключение ' + connection.label"
+                            [title]="'Удалить подключение ' + connection.label"></button>
+                        </td>
+                      </tr>
+                    </ng-template>
+                  </p-table>
+                </div>
+              } @else {
+                <p class="card-hint">Подключений пока нет: добавьте готовое из пресетов выше или создайте своё.</p>
+              }
             </div>
           </div>
+
+          <p-dialog [header]="connectionIsNew ? 'Новое подключение' : 'Подключение: ' + (connectionDraft?.label || '')"
+            [visible]="connectionDialogOpen" (visibleChange)="!$event && closeConnectionDialog()" [modal]="true" [dismissableMask]="true"
+            [style]="{ width: '44rem' }" [breakpoints]="{ '700px': '94vw' }">
+            @if (connectionDraft; as connection) {
+              <div class="connection-form">
+                <div class="connection-form-row">
+                  <label><span>Имя</span><input #firstConnectionName pInputText [(ngModel)]="connection.label" placeholder="Например: Ollama дома" /></label>
+                  <label><span>Тип провайдера</span><p-select [options]="providerOptions" optionLabel="label" optionValue="value" [(ngModel)]="connection.kind" (onChange)="draftKindChanged(connection)" ariaLabel="Тип провайдера подключения" appendTo="body" /></label>
+                </div>
+                @if (connection.kind !== providerKind.Native) {
+                  <div class="connection-form-row">
+                    <label class="grow-field"><span>Адрес API</span><input pInputText [(ngModel)]="connection.baseUrl" placeholder="http://localhost:11434" /></label>
+                    <label><span>Reasoning effort</span><p-select [options]="reasoningEfforts" [(ngModel)]="connection.reasoningEffort" [showClear]="true" placeholder="По умолчанию" ariaLabel="Reasoning effort подключения" appendTo="body" /></label>
+                    <label><span>Переменная API-ключа на worker</span><input pInputText [(ngModel)]="connection.credentialEnv" placeholder="DEEPSEEK_API_KEY" /></label>
+                  </div>
+                  <p class="hint">Укажите имя переменной окружения на worker (например DEEPSEEK_API_KEY), а не сам секрет.</p>
+                } @else {
+                  <div class="connection-form-row">
+                    <label class="grow-field"><span>CLI подключения</span><p-select [options]="nativeRunnerOptions" optionLabel="label" optionValue="value" [ngModel]="nativeRunner(connection)" (ngModelChange)="connection.nativeRunner = $event" ariaLabel="CLI подключения" appendTo="body" /></label>
+                  </div>
+                  <p class="hint">Используется установленный CLI на компьютере worker (Codex, Claude Code, Antigravity, OpenCode).</p>
+                }
+                <div class="connection-form-flags">
+                  <label class="checkbox-inline">
+                    <p-checkbox [binary]="true" [(ngModel)]="connection.supportsImages" [ariaLabel]="'Поддержка изображений: ' + connection.label" />
+                    <span>Поддержка изображений</span>
+                  </label>
+                  <label class="checkbox-inline">
+                    <p-checkbox [binary]="true" [(ngModel)]="connection.isLocal" [ariaLabel]="'Локальная модель (без лимитов): ' + connection.label" />
+                    <span>Локальная модель (без лимитов)</span>
+                  </label>
+                </div>
+                @if (connectionDialogError) { <p class="error-line" role="alert">{{ connectionDialogError }}</p> }
+              </div>
+            }
+            <div class="connection-form-actions">
+              <p-button label="Отмена" severity="secondary" size="small" (onClick)="closeConnectionDialog()" />
+              <p-button [label]="connectionIsNew ? 'Добавить подключение' : 'Сохранить подключение'" size="small" (onClick)="saveConnectionDialog()" />
+            </div>
+          </p-dialog>
           <section aria-label="Ресурсы Ollama">
             <h4>Ресурсы Ollama</h4>
             @if (ollamaConnections.length) {
