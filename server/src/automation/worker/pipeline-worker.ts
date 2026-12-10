@@ -79,7 +79,7 @@ export class PipelineWorker {
     const claimed = await this.channel.call<AgentRun | null>(AutomationTool.Claim, { workerId: this.workerId });
     if (!claimed) return false;
     if (this.stopping) {
-      await this.channel.call(AutomationTool.Fail, { id: claimed.id, leaseToken: claimed.leaseToken, text: 'Worker Р В РЎвЂўР РЋР С“Р РЋРІР‚С™Р В Р’В°Р В Р вЂ¦Р В РЎвЂўР В Р вЂ Р В Р’В»Р В Р’ВµР В Р вЂ¦ Р В РўвЂР В РЎвЂў Р В Р вЂ¦Р В Р’В°Р РЋРІР‚РЋР В Р’В°Р В Р’В»Р В Р’В° Р В Р вЂ Р РЋРІР‚в„–Р В РЎвЂ”Р В РЎвЂўР В Р’В»Р В Р вЂ¦Р В Р’ВµР В Р вЂ¦Р В РЎвЂР РЋР РЏ; Р РЋРІР‚С›Р В Р’В°Р В РІвЂћвЂ“Р В Р’В»Р РЋРІР‚в„– Р В Р вЂ¦Р В Р’Вµ Р РЋРЎвЂњР В РўвЂР В Р’В°Р В Р’В»Р РЋР РЏР В Р’В»Р В РЎвЂР РЋР С“Р РЋР Р‰.' });
+      await this.channel.call(AutomationTool.Fail, { id: claimed.id, leaseToken: claimed.leaseToken, text: 'Worker остановлен до начала выполнения; файлы не удалялись.' });
       return true;
     }
 
@@ -154,7 +154,7 @@ export class PipelineWorker {
       })().catch((error: unknown) => {
         const message = error instanceof Error ? error.message : String(error);
         if (/timed out after \d+ ms$/.test(message)) {
-          progress('Heartbeat Р В Р вЂ¦Р В Р’Вµ Р В РЎвЂўР РЋРІР‚С™Р В Р вЂ Р В Р’ВµР РЋРІР‚С™Р В РЎвЂР В Р’В» Р В Р вЂ Р В РЎвЂўР В Р вЂ Р РЋР вЂљР В Р’ВµР В РЎВР РЋР РЏ; Р В РЎвЂ”Р В РЎвЂўР В Р вЂ Р РЋРІР‚С™Р В РЎвЂўР РЋР вЂљ Р В Р вЂ¦Р В Р’В° Р РЋР С“Р В Р’В»Р В Р’ВµР В РўвЂР РЋРЎвЂњР РЋР вЂ№Р РЋРІР‚В°Р В Р’ВµР В РЎВ Р РЋРІР‚С™Р В Р’В°Р В РЎвЂќР РЋРІР‚С™Р В Р’Вµ.\n');
+          progress('Heartbeat не ответил вовремя; повтор на следующем такте.\n');
           return;
         }
         if (!finished) {
@@ -171,16 +171,16 @@ export class PipelineWorker {
     };
 
     try {
-      await phase(RunPhase.Preparing, 'Р В Р Р‹Р В РЎвЂўР В Р’В·Р В РўвЂР В Р’В°Р В Р вЂ¦Р В РЎвЂР В Р’Вµ Р В РЎвЂР В Р’В»Р В РЎвЂ Р В РЎвЂ”Р РЋР вЂљР В РЎвЂўР В Р вЂ Р В Р’ВµР РЋР вЂљР В РЎвЂќР В Р’В° Р В РЎвЂўР РЋРІР‚С™Р В РўвЂР В Р’ВµР В Р’В»Р РЋР Р‰Р В Р вЂ¦Р В РЎвЂўР В РІвЂћвЂ“ Р РЋР вЂљР В Р’В°Р В Р’В±Р В РЎвЂўР РЋРІР‚РЋР В Р’ВµР В РІвЂћвЂ“ Р В Р вЂ Р В Р’ВµР РЋРІР‚С™Р В РЎвЂќР В РЎвЂ.');
+      await phase(RunPhase.Preparing, 'Создание или проверка отдельной рабочей ветки.');
       if (!path.isAbsolute(run.settings.repositoryPath)) throw new Error('Repository path must be absolute on the worker host.');
       const location = await RunWorkspace.describe(run.settings.repositoryPath, run.id, workspace, this.executor, controller.signal);
       const { root: repository, relative, directory: featureWorktree, common, branch, git } = location;
       const projectDirectory = (worktree: string) => projectInCheckout(worktree, relative);
       coordinator = new RuntimeCoordinator(path.join(common, 'sat-runtime', 'coordination.sqlite'));
       leases.push(await coordinator.acquire(`run:${run.id}`, controller.signal));
-      await phase(RunPhase.WaitingSlot, 'Р В РЎвЂєР В Р’В¶Р В РЎвЂР В РўвЂР В Р’В°Р В Р вЂ¦Р В РЎвЂР В Р’Вµ Р РЋР С“Р В Р вЂ Р В РЎвЂўР В Р’В±Р В РЎвЂўР В РўвЂР В Р вЂ¦Р В РЎвЂўР В РЎвЂ“Р В РЎвЂў Р РЋР С“Р В Р’В»Р В РЎвЂўР РЋРІР‚С™Р В Р’В° Р В РЎвЂ”Р РЋР вЂљР В РЎвЂўР В Р’ВµР В РЎвЂќР РЋРІР‚С™Р В Р’В°.');
+      await phase(RunPhase.WaitingSlot, 'Ожидание свободного слота проекта.');
       if (!recoveryOnly) leases.push(await coordinator.acquire(`slot:${run.id}`, controller.signal, run.settings.maxParallelRuns ?? 2));
-      await phase(RunPhase.Preparing, 'Р В Р Р‹Р В Р’В»Р В РЎвЂўР РЋРІР‚С™ Р В РЎвЂ”Р В РЎвЂўР В Р’В»Р РЋРЎвЂњР РЋРІР‚РЋР В Р’ВµР В Р вЂ¦; Р В РЎвЂ”Р В РЎвЂўР В РўвЂР В РЎвЂ“Р В РЎвЂўР РЋРІР‚С™Р В РЎвЂўР В Р вЂ Р В РЎвЂќР В Р’В° Р РЋР вЂљР В Р’В°Р В Р’В±Р В РЎвЂўР РЋРІР‚РЋР В Р’ВµР В РІвЂћвЂ“ Р В Р вЂ Р В Р’ВµР РЋРІР‚С™Р В РЎвЂќР В РЎвЂ.');
+      await phase(RunPhase.Preparing, 'Слот получен; подготовка рабочей ветки.');
       if (!recoveryOnly) run = await this.channel.call<AgentRun>(AutomationTool.Heartbeat, { id: run.id, leaseToken: token });
 
       const execution = {
@@ -265,7 +265,7 @@ export class PipelineWorker {
           if (isSaboteurStage) {
             const saboteurProblems = PipelinePolicy.saboteurConfigurationProblems(run.settings);
             if (saboteurProblems.length) {
-              throw new TerminalAgentError(`Р В РЎСџР РЋР вЂљР В Р’ВµР В РўвЂР В РЎвЂ”Р В РЎвЂўР В Р’В»Р РЋРІР‚ВР РЋРІР‚С™Р В Р вЂ¦Р В Р’В°Р РЋР РЏ Р В РЎвЂ”Р РЋР вЂљР В РЎвЂўР В Р вЂ Р В Р’ВµР РЋР вЂљР В РЎвЂќР В Р’В° Р В РІР‚СњР В РЎвЂР В Р вЂ Р В Р’ВµР РЋР вЂљР РЋР С“Р В Р’В°Р В Р вЂ¦Р РЋРІР‚С™Р В Р’В° Р В Р вЂ¦Р В Р’Вµ Р В РЎвЂ”Р РЋР вЂљР В РЎвЂўР В РІвЂћвЂ“Р В РўвЂР В Р’ВµР В Р вЂ¦Р В Р’В°: ${saboteurProblems.join(' ')}`);
+              throw new TerminalAgentError(`Предполётная проверка Диверсанта не пройдена: ${saboteurProblems.join(' ')}`);
             }
           }
           const runsChecks = PipelinePolicy.checkAt(run.settings, run.stage, run.feature, Boolean(run.dag));
@@ -274,9 +274,9 @@ export class PipelineWorker {
             && (profile.role === AgentRole.Tester || (profile.role === AgentRole.Reviewer && run.settings.checks.length > 0)));
           const overlapPreparation = writes && profile.runner === 'model-api';
           if (!needsPreparation) {
-            progress(`Р В Р’В Р В РЎвЂўР В Р’В»Р РЋР Р‰ ${profile.role}: Р РЋРІР‚РЋР РЋРІР‚С™Р В Р’ВµР В Р вЂ¦Р В РЎвЂР В Р’Вµ Р В РЎвЂ Р В Р’В°Р В Р вЂ¦Р В Р’В°Р В Р’В»Р В РЎвЂР В Р’В· Р В РЎвЂР РЋР С“Р РЋРІР‚В¦Р В РЎвЂўР В РўвЂР В Р вЂ¦Р В РЎвЂР В РЎвЂќР В РЎвЂўР В Р вЂ  Р В Р’В±Р В Р’ВµР В Р’В· Р В Р’В±Р В Р’В»Р В РЎвЂўР В РЎвЂќР В РЎвЂР РЋР вЂљР В РЎвЂўР В Р вЂ Р В РЎвЂќР В РЎвЂ Р В РЎвЂќР В РЎвЂўР В Р вЂ¦Р В Р вЂ Р В Р’ВµР В РІвЂћвЂ“Р В Р’ВµР РЋР вЂљР В Р’В° Р РЋРЎвЂњР РЋР С“Р РЋРІР‚С™Р В Р’В°Р В Р вЂ¦Р В РЎвЂўР В Р вЂ Р В РЎвЂќР В РЎвЂўР В РІвЂћвЂ“ Р В Р’В·Р В Р’В°Р В Р вЂ Р В РЎвЂР РЋР С“Р В РЎвЂР В РЎВР В РЎвЂўР РЋР С“Р РЋРІР‚С™Р В Р’ВµР В РІвЂћвЂ“.\n`);
+            progress(`Роль ${profile.role}: чтение и анализ исходников без блокировки конвейера установкой зависимостей.\n`);
           } else if (!overlapPreparation) {
-            await phase(RunPhase.Setup, 'Р В РЎСџР РЋР вЂљР В РЎвЂўР В Р вЂ Р В Р’ВµР РЋР вЂљР В РЎвЂќР В Р’В° Р В РЎвЂ Р В РЎвЂ”Р В РЎвЂўР В РўвЂР В РЎвЂ“Р В РЎвЂўР РЋРІР‚С™Р В РЎвЂўР В Р вЂ Р В РЎвЂќР В Р’В° Р В Р’В·Р В Р’В°Р В Р вЂ Р В РЎвЂР РЋР С“Р В РЎвЂР В РЎВР В РЎвЂўР РЋР С“Р РЋРІР‚С™Р В Р’ВµР В РІвЂћвЂ“ worktree.');
+            await phase(RunPhase.Setup, 'Проверка и подготовка зависимостей worktree.');
             await prepareStage();
           }
           await this.navigation?.prepare(cwd, controller.signal, progress, path.join(repository, relative));
@@ -305,7 +305,7 @@ export class PipelineWorker {
           } = assembled;
           let saved = await checkpoint.load([key, legacyKey], run);
           if (run.commitSha && priorSha !== run.commitSha && !saved) {
-            progress(`Р В Р’В Р В Р’В°Р В Р’В±Р В РЎвЂўР РЋРІР‚РЋР В Р’В°Р РЋР РЏ Р В Р вЂ Р В Р’ВµР РЋРІР‚С™Р В РЎвЂќР В Р’В° Р РЋР С“Р В РЎвЂўР В РўвЂР В Р’ВµР РЋР вЂљР В Р’В¶Р В РЎвЂР РЋРІР‚С™ Р В РЎвЂўР В Р’В±Р В Р вЂ¦Р В РЎвЂўР В Р вЂ Р В Р’В»Р РЋРІР‚ВР В Р вЂ¦Р В Р вЂ¦Р РЋРІР‚в„–Р В РІвЂћвЂ“ HEAD (${priorSha.slice(0, 7)}); Р В РЎвЂ”Р РЋР вЂљР В РЎвЂўР В РўвЂР В РЎвЂўР В Р’В»Р В Р’В¶Р В Р’ВµР В Р вЂ¦Р В РЎвЂР В Р’Вµ Р РЋР С“ Р РЋРІР‚С™Р В Р’ВµР В РЎвЂќР РЋРЎвЂњР РЋРІР‚В°Р В Р’ВµР В РЎвЂ“Р В РЎвЂў Р РЋР С“Р В РЎвЂўР РЋР С“Р РЋРІР‚С™Р В РЎвЂўР РЋР РЏР В Р вЂ¦Р В РЎвЂР РЋР РЏ.\n`);
+            progress(`Рабочая ветка содержит обновлённый HEAD (${priorSha.slice(0, 7)}); продолжение с текущего состояния.\n`);
             run.commitSha = priorSha;
           }
           const doctorRepair = run.doctorRepair?.revision === run.revision ? run.doctorRepair : undefined;
@@ -329,7 +329,11 @@ export class PipelineWorker {
             : (wfNode?.maxToolCalls ?? run.settings.maxStageToolCalls ?? 60);
           const activeGraphNode = run.settings.workflowGraph?.nodes.find(node => node.id === run.workflowState?.activeNodeId);
           const contextMode = activeGraphNode && activeGraphNode.kind === 'agent' ? activeGraphNode.contextMode : undefined;
-          const decompPolicy = profile.role === AgentRole.Analyst
+          // The planning role gets the decomposition hint: the analyst when it leads the route,
+          // otherwise the developer that writes the executable plan itself.
+          const developerPlans = profile.role === AgentRole.Developer
+            && !PipelinePolicy.roles(run.settings).slice(0, run.stage).includes(AgentRole.Analyst);
+          const decompPolicy = profile.role === AgentRole.Analyst || developerPlans
             ? PipelinePolicy.decompositionMode({ settings: run.settings, taskType: ((pack as { type?: string }).type ?? 'task') as 'feature' | 'task' | 'bug', routing: run.routing, isChildRun: Boolean(run.dagParentRunId),
               size: TaskSize.estimate({ title: (pack as { title?: string }).title, description: (pack as { description?: string }).description, plan: (pack as { plan?: unknown }).plan }) })
             : undefined;
@@ -350,11 +354,11 @@ export class PipelineWorker {
 
           if (saved) {
             if (needsPreparation && overlapPreparation) {
-              await phase(RunPhase.Setup, 'Р В РЎСџР В РЎвЂўР В РўвЂР В РЎвЂ“Р В РЎвЂўР РЋРІР‚С™Р В РЎвЂўР В Р вЂ Р В РЎвЂќР В Р’В° Р В Р’В·Р В Р’В°Р В Р вЂ Р В РЎвЂР РЋР С“Р В РЎвЂР В РЎВР В РЎвЂўР РЋР С“Р РЋРІР‚С™Р В Р’ВµР В РІвЂћвЂ“ Р В РЎвЂ”Р В Р’ВµР РЋР вЂљР В Р’ВµР В РўвЂ Р В Р вЂ Р В РЎвЂўР РЋР С“Р РЋР С“Р РЋРІР‚С™Р В Р’В°Р В Р вЂ¦Р В РЎвЂўР В Р вЂ Р В Р’В»Р В Р’ВµР В Р вЂ¦Р В РЎвЂР В Р’ВµР В РЎВ checkpoint.');
+              await phase(RunPhase.Setup, 'Подготовка зависимостей перед восстановлением checkpoint.');
               await prepareStage();
             }
             outcome = this.parseOutcome(JSON.stringify(saved.outcome));
-            await phase(RunPhase.Preparing, 'Р В Р’В Р В Р’ВµР В Р’В·Р РЋРЎвЂњР В Р’В»Р РЋР Р‰Р РЋРІР‚С™Р В Р’В°Р РЋРІР‚С™ Р В Р’В°Р В РЎвЂ“Р В Р’ВµР В Р вЂ¦Р РЋРІР‚С™Р В Р’В° Р В Р вЂ Р В РЎвЂўР РЋР С“Р РЋР С“Р РЋРІР‚С™Р В Р’В°Р В Р вЂ¦Р В РЎвЂўР В Р вЂ Р В Р’В»Р В Р’ВµР В Р вЂ¦ Р В РЎвЂР В Р’В· checkpoint; Р В РЎвЂ”Р В РЎвЂўР В Р вЂ Р РЋРІР‚С™Р В РЎвЂўР РЋР вЂљР В Р вЂ¦Р РЋРІР‚в„–Р В РІвЂћвЂ“ Р В Р вЂ Р РЋРІР‚в„–Р В Р’В·Р В РЎвЂўР В Р вЂ  Р В РЎВР В РЎвЂўР В РўвЂР В Р’ВµР В Р’В»Р В РЎвЂ Р В Р вЂ¦Р В Р’Вµ Р В Р вЂ¦Р РЋРЎвЂњР В Р’В¶Р В Р’ВµР В Р вЂ¦.');
+            await phase(RunPhase.Preparing, 'Результат агента восстановлен из checkpoint; повторный вызов модели не нужен.');
           } else if (isSaboteurStage) {
             const saboteurResult = await executeSaboteurStage({
               channel: this.channel, executor: this.executor, registry: this.registry, run, profile, connection,
@@ -406,7 +410,7 @@ export class PipelineWorker {
       const failure = error instanceof GitIntegrityError ? error : (preparationError ?? error);
       const message = redact(failure instanceof GitIntegrityError
         ? failure.message
-        : (budgetError ?? `${this.stopping ? 'Worker Р В РЎвЂўР РЋР С“Р РЋРІР‚С™Р В Р’В°Р В Р вЂ¦Р В РЎвЂўР В Р вЂ Р В Р’В»Р В Р’ВµР В Р вЂ¦; Р РЋР вЂљР В Р’В°Р В Р’В±Р В РЎвЂўР РЋРІР‚РЋР В Р’В°Р РЋР РЏ Р В РЎвЂќР В РЎвЂўР В РЎвЂ”Р В РЎвЂР РЋР РЏ Р В РЎвЂ checkpoints Р РЋР С“Р В РЎвЂўР РЋРІР‚В¦Р РЋР вЂљР В Р’В°Р В Р вЂ¦Р В Р’ВµР В Р вЂ¦Р РЋРІР‚в„–. ' : ''}${channelError ? 'Tracker connection/lease lost. ' : ''}${failure instanceof Error ? failure.message : String(failure)}`));
+        : (budgetError ?? `${this.stopping ? 'Worker остановлен; рабочая копия и checkpoints сохранены. ' : ''}${channelError ? 'Tracker connection/lease lost. ' : ''}${failure instanceof Error ? failure.message : String(failure)}`));
       if (pending.length) {
         try { await this.channel.call(AutomationTool.Progress, { id: run.id, leaseToken: token, text: redact(pending.take()) }); } catch { /* Best-effort */ }
       }

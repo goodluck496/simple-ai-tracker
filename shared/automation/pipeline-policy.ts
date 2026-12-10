@@ -198,19 +198,25 @@ export class PipelinePolicy {
     const roles = this.roles(settings).filter(role => role !== AgentRole.PlanReviewer).join(',');
     return !settings.pipelineRoutes?.length && (roles === 'analyst,developer,tester,reviewer' || (allowWithoutTester && roles === 'analyst,developer,reviewer'));
   }
+  /**
+   * A planning role may split the task: the analyst when it leads the route, otherwise the developer
+   * that writes the executable plan itself. Both need a reviewer after them to verify the split.
+   */
   public static canDecomposeRoute(settings: AutomationSettings): boolean {
     if (!this.writes(settings)) return false;
     if (settings.workflowGraph) {
       const roles = new Set(settings.workflowGraph.nodes
         .flatMap(node => node.kind === WorkflowNodeKind.Agent && node.role ? [node.role] : []));
-      return roles.has(AgentRole.Analyst) && roles.has(AgentRole.Developer) && roles.has(AgentRole.Reviewer);
+      return (roles.has(AgentRole.Analyst) || roles.has(AgentRole.Developer))
+        && roles.has(AgentRole.Developer) && roles.has(AgentRole.Reviewer);
     }
     if (settings.pipelineRoutes?.length) return false;
     const roles = this.roles(settings);
     const analystIdx = roles.indexOf(AgentRole.Analyst);
     const developerIdx = roles.indexOf(AgentRole.Developer);
     const reviewerIdx = roles.lastIndexOf(AgentRole.Reviewer);
-    return analystIdx >= 0 && developerIdx > analystIdx && reviewerIdx > developerIdx;
+    const plannerIdx = analystIdx >= 0 ? analystIdx : developerIdx;
+    return plannerIdx >= 0 && developerIdx >= plannerIdx && reviewerIdx > developerIdx;
   }
   public static decompositionMode(input: DecompositionPolicyInput): DecompositionPolicyResult {
     if (input.isChildRun) {

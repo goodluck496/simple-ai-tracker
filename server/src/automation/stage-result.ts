@@ -264,9 +264,14 @@ export function processStageOutcome(deps: StageOutcomeDeps, input: StageOutcomeI
           : { ...updated, stage: developer, revision: run.revision + 1 };
     }
   } else {
-    if (profile.role === AgentRole.Analyst || proposal) {
+    // The analyst splits the task when it leads the route; a developer may split it when it plans
+    // itself and actually returned a decomposition.
+    const developerPlans = profile.role === AgentRole.Developer
+      && !PipelinePolicy.roles(run.settings).slice(0, run.stage).includes(AgentRole.Analyst)
+      && Boolean(outcome.decomposition?.length);
+    if (profile.role === AgentRole.Analyst || proposal || developerPlans) {
       const analysis = proposal ?? outcome;
-      if (!analysis.plan?.trim()) throw new TrackerError('VALIDATION_FAILED', 'Analyst must return a plan.');
+      if (!analysis.plan?.trim() && !developerPlans) throw new TrackerError('VALIDATION_FAILED', 'Analyst must return a plan.');
       const parentCard = deps.tasks.getTaskCard(run.taskId);
       const decompPolicy = PipelinePolicy.decompositionMode({
         settings: run.settings, taskType: parentCard.type, routing: updated.routing ?? run.routing, isChildRun: Boolean(run.dagParentRunId),
@@ -283,9 +288,13 @@ export function processStageOutcome(deps: StageOutcomeDeps, input: StageOutcomeI
           try { validatedParts = Decomposition.validate(parts, { mode: 'dag' }); }
           catch (error) { throw new TrackerError('VALIDATION_FAILED', String(error)); }
         }
-        updated.planProposal = { plan: analysis.plan.trim(), decomposition: validatedParts, taskKey: planReviewKey(parentCard) };
+        updated.planProposal = { plan: (analysis.plan ?? '').trim(), decomposition: validatedParts, taskKey: planReviewKey(parentCard) };
       } else {
-        deps.tasks.attachPlan({ id: run.taskId, planContent: analysis.plan, summary: outcome.summary, actor: 'agent' });
+        // A developer-planner may split the task without returning a separate requirements plan;
+        // its executable plan already lives in the stage note and becomes the card plan.
+        if (analysis.plan?.trim()) {
+          deps.tasks.attachPlan({ id: run.taskId, planContent: analysis.plan, summary: outcome.summary, actor: 'agent' });
+        }
         updated.planProposal = undefined;
       }
       if (!submitsProposal && parts?.length) {
@@ -295,7 +304,7 @@ export function processStageOutcome(deps: StageOutcomeDeps, input: StageOutcomeI
         try {
           draft = Decomposition.buildDraft(parts, {
             requirementsKey: FeaturePlanning.requirementsKey(refreshedParent),
-            planContentHash: FeaturePlanning.planHash(refreshedParent.plan?.content ?? analysis.plan),
+            planContentHash: FeaturePlanning.planHash(refreshedParent.plan?.content ?? analysis.plan ?? ''),
           });
         } catch (error) {
           throw new TrackerError('VALIDATION_FAILED', String(error));
