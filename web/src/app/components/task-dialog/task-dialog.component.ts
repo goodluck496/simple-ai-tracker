@@ -485,6 +485,21 @@ export class TaskDialogComponent {
     this.status.set(status);
   }
 
+  /**
+   * Closes a card whose work is already in the target branch but which has no run to accept:
+   * «Принять и слить» needs a run with a branch, so a manually committed task had no way out of review.
+   */
+  public async closeWithoutAcceptance(): Promise<void> {
+    const card = this.task();
+    if (!card || card.status !== 'review') return;
+    const done = await this.store.setTaskStatus(card.id, 'done' as TaskStatus,
+      'Закрыто вручную: изменения по задаче уже в целевой ветке, принятия запуска не требуется.');
+    if (done) {
+      this.status.set('done' as TaskStatus);
+      this.closed.emit();
+    }
+  }
+
   public async remove(): Promise<void> {
     const card = this.task();
     if (!card) return;

@@ -323,6 +323,18 @@
                           pTooltip="Открыть последний запуск и изменения ветки задачи"
                           (onClick)="openLatestRun()"
                         ></p-button>
+                        @if (card.status === 'review') {
+                          <p-button
+                            label="Закрыть без приёмки"
+                            icon="pi pi-check"
+                            severity="secondary"
+                            [text]="true"
+                            size="small"
+                            [disabled]="store.busy()"
+                            pTooltip="Работа уже в целевой ветке: закрыть задачу без принятия запуска"
+                            (onClick)="closeWithoutAcceptance()"
+                          ></p-button>
+                        }
                       </div>
                       @let progress = mergeProgress();
                       @if (acceptance()?.status === 'merged') {
