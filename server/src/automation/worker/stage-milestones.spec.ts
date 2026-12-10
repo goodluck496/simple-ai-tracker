@@ -71,3 +71,22 @@ test('a stage cannot pass with a claim that has no evidence', async () => {
     assert.equal(MILESTONE_LIMITS.file, '.sat/milestones.json');
   });
 });
+
+test('the checklist falls back to the plan the agent saved in its own stage note', async () => {
+  await withWorktree(async cwd => {
+    const note = { key: 'k'.repeat(64), note: { summary: 'План разработчика',
+      implementationPlan: ['Изменить apps/web/src/panel.ts', 'Добавить регрессию в panel.spec.ts', 'Прогнать typecheck'] } };
+    await fs.mkdir(path.join(cwd, '.sat'), { recursive: true });
+    await fs.writeFile(path.join(cwd, '.sat', 'stage-note.json'), JSON.stringify(note), 'utf8');
+
+    assert.equal((await StageMilestones.verify(cwd, undefined)).milestones.length, 3, 'a developer-only route gets a checklist from its own plan');
+    const withPlan = await StageMilestones.verify(cwd, '1. Шаг плана карточки.\n2. Второй шаг.');
+    assert.deepEqual(withPlan.milestones.map(milestone => milestone.title), ['Шаг плана карточки.', 'Второй шаг.'],
+      'an explicit plan always wins over the note');
+
+    await fs.writeFile(path.join(cwd, '.sat', 'milestones.json'), JSON.stringify({ milestones: [
+      { stepId: 'S1', evidence: 'panel.ts#update' }, { stepId: 'S2', evidence: 'panel.spec.ts' }, { stepId: 'S3', evidence: 'npm run typecheck: exit 0' },
+    ] }), 'utf8');
+    assert.equal((await StageMilestones.verify(cwd, undefined)).ok, true);
+  });
+});

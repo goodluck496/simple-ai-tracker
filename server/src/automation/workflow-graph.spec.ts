@@ -336,7 +336,7 @@ test('S1: WORKFLOW_PRESETS order, graphs, versions, legacy fromSettings and expl
     saboteurTestRun: { command: 'node', args: ['test.mjs', '{files}'] },
   });
 
-  assert.equal(WORKFLOW_PRESETS.length, 11);
+  assert.equal(WORKFLOW_PRESETS.length, 12);
   assert.deepEqual(WORKFLOW_PRESETS.map((p) => p.id), baseline.presetIds);
 
   for (const preset of WORKFLOW_PRESETS) {
@@ -395,4 +395,30 @@ test('context mode is an explicit node property with three valid values', () => 
   assert.equal(issues.some(issue => issue.code === 'INVALID_CONTEXT_MODE'), true, 'an unknown mode is rejected');
   const okIssues = WorkflowGraphValidator.validate(graph('continue') as never, settings as never);
   assert.equal(okIssues.some(issue => issue.code === 'INVALID_CONTEXT_MODE'), false);
+});
+
+test('complexity route preset branches on the router decision and stays valid without a router', () => {
+  const settings = { ...structuredClone(DEFAULT_AUTOMATION_SETTINGS), repositoryPath: '/project',
+    connections: [{ id: 'native', label: 'Native CLI', kind: 'native' as const, supportsImages: false }],
+    agents: ['router', 'analyst', 'plan-reviewer', 'developer', 'saboteur', 'reviewer'].map(role => ({
+      id: role, role: role as never, runner: 'codex' as const, connectionId: 'native', model: 'm', instructions: '',
+    })),
+    pipeline: [], checks: [{ command: 'npm', args: ['test'] }] };
+  const preset = WORKFLOW_PRESETS.find(entry => entry.id === 'complexity-route');
+  assert.ok(preset, 'the preset is registered');
+  const graph = preset!.build(settings as never);
+  assert.equal(graph.entryNodeId, 'cx-router', 'the router evaluates complexity first');
+  const condition = graph.nodes.find(node => node.id === 'cx-complex');
+  assert.ok(condition && condition.kind === 'condition', 'the branch is a condition node');
+  assert.deepEqual((condition as { condition: unknown }).condition, { field: 'complexity', op: 'eq', value: 'complex' });
+  assert.equal(graph.edges.some(edge => edge.from === 'cx-complex' && edge.on === 'true'), true, 'complex arm exists');
+  assert.equal(graph.edges.some(edge => edge.from === 'cx-complex' && edge.on === 'false'), true, 'simple arm exists');
+  assert.deepEqual(WorkflowGraphValidator.validate(graph, settings as never), [], 'the branching graph is valid');
+  assert.equal(graph.nodes.filter(node => node.kind === 'agent' && (node as { role: string }).role === 'developer').length, 1,
+    'both arms reuse one developer node instead of duplicating it');
+
+  const withoutRouter = { ...settings, agents: settings.agents.filter(agent => agent.role !== 'router') };
+  const flat = preset!.build(withoutRouter as never);
+  assert.equal(flat.entryNodeId, 'cx-dev', 'without a router the route starts at the developer');
+  assert.deepEqual(WorkflowGraphValidator.validate(flat, withoutRouter as never), []);
 });

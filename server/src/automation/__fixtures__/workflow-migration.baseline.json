@@ -10,7 +10,8 @@
     "self-improvement",
     "smart-ui-split",
     "migration-api-plan",
-    "saboteur-adversarial"
+    "saboteur-adversarial",
+    "complexity-route"
   ],
   "presets": {
     "clarify-task": {
@@ -1436,6 +1437,229 @@
         }
       },
       "version": "wf-1ce14927501db873"
+    },
+    "complexity-route": {
+      "graph": {
+        "version": 1,
+        "id": "preset-complexity-route",
+        "name": "Маршрут по сложности (router → ветка)",
+        "entryNodeId": "cx-router",
+        "nodes": [
+          {
+            "id": "cx-router",
+            "kind": "agent",
+            "label": "Роутер",
+            "profileId": "router",
+            "role": "router",
+            "accessMode": "read-only",
+            "position": {
+              "x": 60,
+              "y": 90
+            }
+          },
+          {
+            "id": "cx-dev",
+            "kind": "agent",
+            "label": "Разработчик",
+            "profileId": "developer",
+            "role": "developer",
+            "accessMode": "write",
+            "position": {
+              "x": 700,
+              "y": 520
+            }
+          },
+          {
+            "id": "cx-check",
+            "kind": "check",
+            "label": "Проверки проекта",
+            "requireCleanTree": true,
+            "position": {
+              "x": 1040,
+              "y": 520
+            }
+          },
+          {
+            "id": "cx-review",
+            "kind": "human",
+            "label": "Ручная приёмка",
+            "humanKind": "review",
+            "position": {
+              "x": 1680,
+              "y": 520
+            }
+          },
+          {
+            "id": "cx-complex",
+            "kind": "condition",
+            "label": "Задача сложная?",
+            "description": "complexity = complex из решения роутера; иначе ветка прямой разработки.",
+            "condition": {
+              "field": "complexity",
+              "op": "eq",
+              "value": "complex"
+            },
+            "position": {
+              "x": 340,
+              "y": 90
+            }
+          },
+          {
+            "id": "cx-analyst",
+            "kind": "agent",
+            "label": "Аналитик",
+            "profileId": "analyst",
+            "role": "analyst",
+            "accessMode": "read-only",
+            "position": {
+              "x": 60,
+              "y": 240
+            }
+          },
+          {
+            "id": "cx-plan-review",
+            "kind": "agent",
+            "label": "Ревьюер плана",
+            "profileId": "plan-reviewer",
+            "role": "plan-reviewer",
+            "accessMode": "read-only",
+            "position": {
+              "x": 340,
+              "y": 240
+            }
+          },
+          {
+            "id": "cx-saboteur",
+            "kind": "agent",
+            "label": "Диверсант",
+            "profileId": "saboteur",
+            "role": "saboteur",
+            "accessMode": "test-write",
+            "position": {
+              "x": 1040,
+              "y": 240
+            }
+          },
+          {
+            "id": "cx-reviewer",
+            "kind": "agent",
+            "label": "Ревьюер",
+            "profileId": "reviewer",
+            "role": "reviewer",
+            "accessMode": "read-only",
+            "position": {
+              "x": 1380,
+              "y": 520
+            }
+          }
+        ],
+        "edges": [
+          {
+            "id": "cx-e-plan-review",
+            "from": "cx-analyst",
+            "to": "cx-plan-review",
+            "on": "pass",
+            "label": "План готов"
+          },
+          {
+            "id": "cx-e-plan-rework",
+            "from": "cx-plan-review",
+            "to": "cx-analyst",
+            "on": "changes_requested",
+            "label": "Доработать план",
+            "maxTraversals": 2,
+            "onExhausted": "ask"
+          },
+          {
+            "id": "cx-e-router",
+            "from": "cx-router",
+            "to": "cx-complex",
+            "on": "pass",
+            "label": "Оценка готова"
+          },
+          {
+            "id": "cx-e-complex-yes",
+            "from": "cx-complex",
+            "to": "cx-analyst",
+            "on": "true",
+            "label": "Да (сложная)"
+          },
+          {
+            "id": "cx-e-complex-no",
+            "from": "cx-complex",
+            "to": "cx-dev",
+            "on": "false",
+            "label": "Нет (простая)"
+          },
+          {
+            "id": "cx-e-plan-dev",
+            "from": "cx-plan-review",
+            "to": "cx-dev",
+            "on": "pass",
+            "label": "К разработке"
+          },
+          {
+            "id": "cx-e-dev-next",
+            "from": "cx-dev",
+            "to": "cx-saboteur",
+            "on": "pass",
+            "label": "Атака тестами"
+          },
+          {
+            "id": "cx-e-check-retry",
+            "from": "cx-check",
+            "to": "cx-dev",
+            "on": "check_failed",
+            "label": "Исправить",
+            "maxTraversals": 1,
+            "onExhausted": "stop"
+          },
+          {
+            "id": "cx-e-saboteur-check",
+            "from": "cx-saboteur",
+            "to": "cx-check",
+            "on": "pass",
+            "label": "Атаки в тестах"
+          },
+          {
+            "id": "cx-e-saboteur-dev",
+            "from": "cx-saboteur",
+            "to": "cx-dev",
+            "on": "changes_requested",
+            "label": "Починить",
+            "maxTraversals": 1,
+            "onExhausted": "ask"
+          },
+          {
+            "id": "cx-e-check-review",
+            "from": "cx-check",
+            "to": "cx-reviewer",
+            "on": "pass",
+            "label": "Проверки пройдены"
+          },
+          {
+            "id": "cx-e-review-dev",
+            "from": "cx-reviewer",
+            "to": "cx-dev",
+            "on": "changes_requested",
+            "label": "На доработку",
+            "maxTraversals": 1,
+            "onExhausted": "ask"
+          },
+          {
+            "id": "cx-e-review-done",
+            "from": "cx-reviewer",
+            "to": "cx-review",
+            "on": "pass",
+            "label": "Одобрено"
+          }
+        ],
+        "policies": {
+          "requireCheckAfterWrite": true,
+          "requireCycleLimits": true
+        }
+      },
+      "version": "wf-58a9ac741c2daaa8"
     }
   },
   "legacyCases": {
