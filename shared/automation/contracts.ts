@@ -33,7 +33,13 @@ export const READ_ONLY_AGENT_ROLES: readonly AgentRole[] = [AgentRole.Router, Ag
 export const EVIDENCE_AGENT_ROLES: readonly AgentRole[] = [AgentRole.Tester, AgentRole.Reviewer, AgentRole.VisualValidator];
 export const REQUIRED_PIPELINE_ROLES: readonly AgentRole[] = [AgentRole.Developer, AgentRole.Reviewer];
 export const AUTOMATION_LIMITS = { timeoutMinutes: { min: 1, max: 240, default: 30 }, revisions: { min: 0, max: 10, default: 1 }, modelToolTurns: 40, imageBytes: 4 * 1024 * 1024, eventTextLength: 12000 } as const;
-export const AUTOMATION_TIMING = { pollMs: 5000, heartbeatMs: 15000, leaseMs: 90000 } as const;
+/**
+ * `leaseMs` is a liveness window, not a step timeout: the worker renews it every `heartbeatMs`.
+ * It must stay longer than the slowest non-agent step that blocks progress reporting — dependency
+ * installation, project checks and the publish/merge checkout routinely take one to three minutes —
+ * otherwise a healthy worker loses the lease mid-step and its run is cancelled.
+ */
+export const AUTOMATION_TIMING = { pollMs: 5000, heartbeatMs: 15000, leaseMs: 240000 } as const;
 
 export interface ModelConnection {
   nativeRunner?: RunnerId;

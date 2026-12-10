@@ -132,19 +132,33 @@ export class PipelineWorker {
       }
       return value;
     };
+    // A single stalled tracker call must not stop lease renewal: without a deadline one hung
+    // heartbeat keeps `heartbeatBusy` set forever and the run loses its lease while it works.
+    const heartbeatDeadlineMs = AUTOMATION_TIMING.heartbeatMs * 4;
+    const withDeadline = <T>(work: Promise<T>, label: string): Promise<T> => Promise.race([
+      work,
+      new Promise<never>((_, reject) => {
+        const timer = setTimeout(() => reject(new Error(`${label} timed out after ${heartbeatDeadlineMs} ms`)), heartbeatDeadlineMs);
+        timer.unref?.();
+      }),
+    ]);
     const heartbeat = setInterval(() => {
       if (heartbeatBusy) return;
       heartbeatBusy = true;
       void (async () => {
-        await this.channel.call(AutomationTool.Heartbeat, { id: run.id, leaseToken: token, phase: publishing ? 'publish' : recoveryOnly ? 'recovery' : undefined });
+        await withDeadline(this.channel.call(AutomationTool.Heartbeat, { id: run.id, leaseToken: token, phase: publishing ? 'publish' : recoveryOnly ? 'recovery' : undefined }), 'heartbeat');
         if (metering?.usage && !metering.terminal) await reportUsage({ ...metering });
         if (pending.length) {
           await this.channel.call(AutomationTool.Progress, { id: run.id, leaseToken: token, text: redact(pending.take()) });
         }
       })().catch((error: unknown) => {
+        const message = error instanceof Error ? error.message : String(error);
+        if (/timed out after \d+ ms$/.test(message)) {
+          progress('Heartbeat не ответил вовремя; повтор на следующем такте.\n');
+          return;
+        }
         if (!finished) {
           channelError = error;
-          const message = error instanceof Error ? error.message : String(error);
           if (/budget exhausted/i.test(message)) budgetError = message;
           if (!publishing) controller.abort();
         }
