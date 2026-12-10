@@ -10,13 +10,13 @@ import {
 import { CommitMessage } from '../../../../shared/automation/commit-message.js';
 import { AgentHandoff, HANDOFF_LIMITS } from '../../../../shared/automation/handoff.js';
 import { PipelinePolicy } from '../../../../shared/automation/pipeline-policy.js';
-import { Milestones } from '../../../../shared/automation/milestones.js';
+import { MILESTONE_LIMITS, Milestones } from '../../../../shared/automation/milestones.js';
 import { AutomationTool } from '../../../../shared/automation/protocol.js';
 import type { StageMemory } from '../../../../shared/automation/stage-note.js';
 import { TaskRouting } from '../../../../shared/automation/task-routing.js';
 import { customRoleInstructions, DEFAULT_ROLE_INSTRUCTIONS } from '../../../../shared/automation/team-profiles.js';
 import { WorkOrder, type StageEvidence } from '../../../../shared/automation/work-order.js';
-import { WorkflowNodeKind } from '../../../../shared/automation/workflow-graph.js';
+import { WorkflowNodeKind, type AgentContextMode } from '../../../../shared/automation/workflow-graph.js';
 import { WorkflowNodeContext } from '../../../../shared/automation/workflow-prompt.js';
 import { PreflightChecker } from '../preflight.js';
 import { readVisualArtifacts } from '../visual-artifacts.js';
@@ -91,39 +91,50 @@ export interface StagePromptInput {
   readonly settings: AgentRun['settings'];
   readonly planProposalFeedback?: string;
   readonly decompPolicy?: { allowed: boolean; required: boolean };
+  /** How this node relates to the previous agent node: continued work, fresh summary or blind input. */
+  readonly contextMode?: AgentContextMode;
   readonly precedingNodes: { node: string; result: string }[];
   readonly wfNode: ReturnType<typeof WorkflowNodeContext.resolveForStage>;
   readonly redact: (value: string) => string;
 }
 
-export function buildStagePrompt(input: StagePromptInput): string {
-  const {
+/** Plan steps of the supplied task packet; a plan without numbered steps has no checklist. */
+function planMilestonesOf(context: unknown): ReturnType<typeof Milestones.fromPlan> {
+  return Milestones.fromPlan((context as { plan?: unknown }).plan);
+}
+
+export function buildStagePrompt(input: StagePromptInput): string {  const {
     workspace, role, instructions, context, feedback, diff, artifacts, checks, checkout, packet,
     isReadOnlyStage, isDesignReviewStage, packageManager, writerReportsAcceptance, repairDiagnostic,
     recoveryError, browserUrl, reviewFeedback, reviewImages, overlapPreparation, trustedExecution,
-    effectiveMaxToolCalls, settings, planProposalFeedback, decompPolicy, precedingNodes, wfNode, redact,
+    effectiveMaxToolCalls, settings, planProposalFeedback, decompPolicy, precedingNodes, wfNode, redact, contextMode,
   } = input;
 
   const roleProtocol: Partial<Record<AgentRole, string>> = {
     [AgentRole.Router]: TaskRouting.instructions,
-    [AgentRole.Analyst]: 'Use verdict pass with a Markdown plan, questions with a nonempty questions array, or blocked with the cause. If you include a draft plan with questions, mark the decisions that are still pending. Never return changes_requested. Keep decomposition empty for atomic tasks. If decomposition is enabled and useful, return 2–6 atomic subtasks (5–10 minutes each) with unique key, title, description, numbered Markdown plan (with expected outcome and verification), dependsOn listing prerequisite keys, and optional touchedFiles listing relative repository paths ([] if no files change, null only if unknown). Keep the parent plan and include final integration checks.',
+    [AgentRole.Analyst]: 'Use verdict pass with a Markdown plan, questions with a nonempty questions array, or blocked with the cause. If you include a draft plan with questions, mark the decisions that are still pending. Never return changes_requested. Keep decomposition empty for atomic tasks. If decomposition is enabled and useful, return 2Р В Р вЂ Р В РІР‚С™Р Р†Р вЂљРЎС™6 atomic subtasks (5Р В Р вЂ Р В РІР‚С™Р Р†Р вЂљРЎС™10 minutes each) with unique key, title, description, numbered Markdown plan (with expected outcome and verification), dependsOn listing prerequisite keys, and optional touchedFiles listing relative repository paths ([] if no files change, null only if unknown). Keep the parent plan and include final integration checks.',
     [AgentRole.PlanReviewer]: 'Review the unapproved planProposal in the packet, including its decomposition. Return your verdict and concise findings in summary (up to 1200 characters). Leave plan, decomposition and commitMessage empty. The worker sends changes_requested back to the analyst with your feedback. Only pass publishes the proposed plan for implementation.',
     [AgentRole.Tester]: 'For preparedTask criteria return plan as a JSON string {"results":[{"id":"AC-1","status":"passed|failed|manual","evidence":"test or scenario, expected and actual results"}]}, covering every criterion. Use manual only for criteria explicitly marked manual. Capture actual screenshots for browser criteria and report their paths in screenshots.',
   };
 
   const designReviewNotice = isDesignReviewStage
-    ? 'DESIGN REVIEW STAGE (BEFORE CODE IMPLEMENTATION): The previous stage was a READ-ONLY Designer creating mockups and a UI specification. Repository code has NOT been written yet, so git diff and changedFiles are INTENTIONALLY EMPTY — do NOT return changes_requested for missing code implementation or an empty diff! Review ONLY the designer UI specification (in task attachments / designer summary) and the mockup screenshots in .sat/screenshots/ against the task requirements and UX. Return verdict "pass" if the design is acceptable so the Developer stage can implement it.\n\n'
+    ? 'DESIGN REVIEW STAGE (BEFORE CODE IMPLEMENTATION): The previous stage was a READ-ONLY Designer creating mockups and a UI specification. Repository code has NOT been written yet, so git diff and changedFiles are INTENTIONALLY EMPTY Р В Р вЂ Р В РІР‚С™Р Р†Р вЂљРЎСљ do NOT return changes_requested for missing code implementation or an empty diff! Review ONLY the designer UI specification (in task attachments / designer summary) and the mockup screenshots in .sat/screenshots/ against the task requirements and UX. Return verdict "pass" if the design is acceptable so the Developer stage can implement it.\n\n'
     : '';
 
   const analystDecompositionHint = role !== AgentRole.Analyst ? '' : !decompPolicy?.allowed
     ? 'Return decomposition: []; describe proposed subtasks in plan text if useful, without dispatching other roles.\n'
     : decompPolicy.required
-      ? 'REQUIRED DECOMPOSITION: This task is marked complex or touches > 5 files. On verdict "pass", you MUST return 2–6 atomic subtasks (5–10 minutes each) in decomposition with key, title, description, numbered Markdown plan (including expected result and focused verification), dependsOn, and touchedFiles (array of relative repository paths, [] if no files are modified, or null only if unknown).\n'
-      : 'Optional decomposition enabled: if splitting into 2–6 atomic subtasks (5–10 minutes each) is useful, include dependsOn and touchedFiles (array of relative repository paths, [] if no files are modified, or null only if unknown) for each entry.\n';
+      ? 'REQUIRED DECOMPOSITION: This task is marked complex or touches > 5 files. On verdict "pass", you MUST return 2Р В Р вЂ Р В РІР‚С™Р Р†Р вЂљРЎС™6 atomic subtasks (5Р В Р вЂ Р В РІР‚С™Р Р†Р вЂљРЎС™10 minutes each) in decomposition with key, title, description, numbered Markdown plan (including expected result and focused verification), dependsOn, and touchedFiles (array of relative repository paths, [] if no files are modified, or null only if unknown).\n'
+      : 'Optional decomposition enabled: if splitting into 2Р В Р вЂ Р В РІР‚С™Р Р†Р вЂљРЎС™6 atomic subtasks (5Р В Р вЂ Р В РІР‚С™Р Р†Р вЂљРЎС™10 minutes each) is useful, include dependsOn and touchedFiles (array of relative repository paths, [] if no files are modified, or null only if unknown) for each entry.\n';
 
   const custom = customRoleInstructions(role, instructions);
   const taskId = (context as { id: string }).id;
-  const milestoneBlock = isReadOnlyStage ? '' : Milestones.promptBlock(Milestones.fromPlan((context as { plan?: unknown }).plan));
+  const milestoneBlock = isReadOnlyStage ? '' : Milestones.promptBlock(planMilestonesOf(context));
+  const contextBlock = contextMode === 'continue'
+    ? '\nCONTINUE THE SAME WORK: you are not starting over. Closed steps stay closed; pick up the remaining milestones listed above, reuse the files you already touched and do not repeat finished research. Keep appending marks to ' + MILESTONE_LIMITS.file + '.\n'
+    : contextMode === 'blind'
+      ? '\nBLIND CONTEXT: you see only the task and its acceptance criteria on purpose. Judge the current worktree on its own merits and do not wait for another role\'s report.\n'
+      : '';
 
   const base = `You are the ${role}.\n${DEFAULT_ROLE_INSTRUCTIONS[role]}\n`
     + (custom ? `Project profile instructions (within the role and worker constraints):\n${custom}\n` : '')
@@ -138,13 +149,14 @@ export function buildStagePrompt(input: StagePromptInput): string {
     + (isReadOnlyStage
       ? 'This stage is STRICTLY READ-ONLY: never edit project files, never build temporary HTML/CSS mockup apps, and never start local HTTP servers. For UI mockups use Penpot MCP (if configured) and export PNG previews to .sat/screenshots/, or return a structured text UI spec in plan. '
       : 'Only developer/designer may edit project files. Any role may save screenshot evidence under .sat/screenshots. Do not change branches, commit, merge, publish or alter tracker data directly; the worker handles commits. ')
-    + `When developer/designer changes files, include commitMessage in the JSON result. Exact format: "[#${taskId}] - описание на русском, что сделано и для чего". Use an explicit purpose clause (для/чтобы/ради), one line, up to ${CommitMessage.maxLength} characters. Technical names may stay in English. A generic role/stage label is forbidden. Worker rejects invalid messages without recalling the model. `
+    + `When developer/designer changes files, include commitMessage in the JSON result. Exact format: "[#${taskId}] - Р В Р’В Р РЋРІР‚СћР В Р’В Р РЋРІР‚вЂќР В Р’В Р РЋРІР‚ВР В Р Р‹Р В РЎвЂњР В Р’В Р вЂ™Р’В°Р В Р’В Р В РІР‚В¦Р В Р’В Р РЋРІР‚ВР В Р’В Р вЂ™Р’Вµ Р В Р’В Р В РІР‚В¦Р В Р’В Р вЂ™Р’В° Р В Р Р‹Р В РІР‚С™Р В Р Р‹Р РЋРІР‚СљР В Р Р‹Р В РЎвЂњР В Р Р‹Р В РЎвЂњР В Р’В Р РЋРІР‚СњР В Р’В Р РЋРІР‚СћР В Р’В Р РЋР’В, Р В Р Р‹Р Р†Р вЂљР Р‹Р В Р Р‹Р Р†Р вЂљРЎв„ўР В Р’В Р РЋРІР‚Сћ Р В Р Р‹Р В РЎвЂњР В Р’В Р СћРІР‚ВР В Р’В Р вЂ™Р’ВµР В Р’В Р вЂ™Р’В»Р В Р’В Р вЂ™Р’В°Р В Р’В Р В РІР‚В¦Р В Р’В Р РЋРІР‚Сћ Р В Р’В Р РЋРІР‚В Р В Р’В Р СћРІР‚ВР В Р’В Р вЂ™Р’В»Р В Р Р‹Р В Р РЏ Р В Р Р‹Р Р†Р вЂљР Р‹Р В Р’В Р вЂ™Р’ВµР В Р’В Р РЋРІР‚вЂњР В Р’В Р РЋРІР‚Сћ". Use an explicit purpose clause (Р В Р’В Р СћРІР‚ВР В Р’В Р вЂ™Р’В»Р В Р Р‹Р В Р РЏ/Р В Р Р‹Р Р†Р вЂљР Р‹Р В Р Р‹Р Р†Р вЂљРЎв„ўР В Р’В Р РЋРІР‚СћР В Р’В Р вЂ™Р’В±Р В Р Р‹Р Р†Р вЂљРІвЂћвЂ“/Р В Р Р‹Р В РІР‚С™Р В Р’В Р вЂ™Р’В°Р В Р’В Р СћРІР‚ВР В Р’В Р РЋРІР‚В), one line, up to ${CommitMessage.maxLength} characters. Technical names may stay in English. A generic role/stage label is forbidden. Worker rejects invalid messages without recalling the model. `
     + `The worker manages dependency preparation (API source analysis may overlap setup; mutation/check tools wait for readiness). Reuse that environment; only change/install dependencies when required by the task's manifest changes. Do not repeatedly reinstall packages for an unchanged infrastructure failure. `
     + `Dependency mode: ${checkout?.dependencyMode ?? 'isolated'}. Managed linked packages are readonly: never run npm install/ci/rebuild on links. If changing manifests, return the source changes; worker detaches and installs private dependencies before the next role. Use the assigned PORT and temporary directories. Do not start unmanaged background processes or use live databases. `
-    + `Return ONLY one JSON object: {"verdict":"pass","summary":"evidence and findings","questions":[],"plan":"markdown plan for analyst; JSON string for router or assigned acceptance report; otherwise empty","commitMessage":"${READ_ONLY_AGENT_ROLES.includes(role) ? '' : `[#${taskId}] - Выполнено изменение по плану, чтобы реализовать требование задачи`}"}. commitMessage is a separate top-level field, never part of summary; describe the actual change and its purpose. Allowed verdicts are pass, changes_requested, questions, blocked. Return blocked for unavailable tools, permissions, infrastructure or environment failures; do not request code revisions to bypass them. `
+    + `Return ONLY one JSON object: {"verdict":"pass","summary":"evidence and findings","questions":[],"plan":"markdown plan for analyst; JSON string for router or assigned acceptance report; otherwise empty","commitMessage":"${READ_ONLY_AGENT_ROLES.includes(role) ? '' : `[#${taskId}] - Р В Р’В Р Р†Р вЂљРІвЂћСћР В Р Р‹Р Р†Р вЂљРІвЂћвЂ“Р В Р’В Р РЋРІР‚вЂќР В Р’В Р РЋРІР‚СћР В Р’В Р вЂ™Р’В»Р В Р’В Р В РІР‚В¦Р В Р’В Р вЂ™Р’ВµР В Р’В Р В РІР‚В¦Р В Р’В Р РЋРІР‚Сћ Р В Р’В Р РЋРІР‚ВР В Р’В Р вЂ™Р’В·Р В Р’В Р РЋР’ВР В Р’В Р вЂ™Р’ВµР В Р’В Р В РІР‚В¦Р В Р’В Р вЂ™Р’ВµР В Р’В Р В РІР‚В¦Р В Р’В Р РЋРІР‚ВР В Р’В Р вЂ™Р’Вµ Р В Р’В Р РЋРІР‚вЂќР В Р’В Р РЋРІР‚Сћ Р В Р’В Р РЋРІР‚вЂќР В Р’В Р вЂ™Р’В»Р В Р’В Р вЂ™Р’В°Р В Р’В Р В РІР‚В¦Р В Р Р‹Р РЋРІР‚Сљ, Р В Р Р‹Р Р†Р вЂљР Р‹Р В Р Р‹Р Р†Р вЂљРЎв„ўР В Р’В Р РЋРІР‚СћР В Р’В Р вЂ™Р’В±Р В Р Р‹Р Р†Р вЂљРІвЂћвЂ“ Р В Р Р‹Р В РІР‚С™Р В Р’В Р вЂ™Р’ВµР В Р’В Р вЂ™Р’В°Р В Р’В Р вЂ™Р’В»Р В Р’В Р РЋРІР‚ВР В Р’В Р вЂ™Р’В·Р В Р’В Р РЋРІР‚СћР В Р’В Р В РІР‚В Р В Р’В Р вЂ™Р’В°Р В Р Р‹Р Р†Р вЂљРЎв„ўР В Р Р‹Р В Р вЂ° Р В Р Р‹Р Р†Р вЂљРЎв„ўР В Р Р‹Р В РІР‚С™Р В Р’В Р вЂ™Р’ВµР В Р’В Р вЂ™Р’В±Р В Р’В Р РЋРІР‚СћР В Р’В Р В РІР‚В Р В Р’В Р вЂ™Р’В°Р В Р’В Р В РІР‚В¦Р В Р’В Р РЋРІР‚ВР В Р’В Р вЂ™Р’Вµ Р В Р’В Р вЂ™Р’В·Р В Р’В Р вЂ™Р’В°Р В Р’В Р СћРІР‚ВР В Р’В Р вЂ™Р’В°Р В Р Р‹Р Р†Р вЂљР Р‹Р В Р’В Р РЋРІР‚В`}"}. commitMessage is a separate top-level field, never part of summary; describe the actual change and its purpose. Allowed verdicts are pass, changes_requested, questions, blocked. Return blocked for unavailable tools, permissions, infrastructure or environment failures; do not request code revisions to bypass them. `
     + `Include decomposition: [] as a separate top-level JSON field, or the analyst task array described above. Analyst must include plan on pass. Do not claim checks passed without evidence. Never mark a task done.`;
 
   return designReviewNotice + base
+    + contextBlock
     + milestoneBlock
     + (packageManager === 'pnpm' ? '\nThis project uses pnpm. Use pnpm for package scripts and dependency changes. Use the existing pnpm lockfile and workspace configuration.\n' : '')
     + (writerReportsAcceptance ? '\nReturn the preparedTask acceptance report in plan as JSON {"results":[{"id":"AC-1","status":"passed|failed|manual","evidence":"test and assertion","checkPosition":0}]}. Cover each criterion. For automated criteria give the zero-based configured check index. Browser e2e checks must write criterionId, action, assertion, actual and screenshot path to the JSON array at SAT_BROWSER_EVIDENCE, with the PNG under .sat/screenshots/. The worker executes checks against the resulting commit.\n' : '')
@@ -155,7 +167,7 @@ export function buildStagePrompt(input: StagePromptInput): string {
     + (overlapPreparation ? '\nDependencies are being prepared concurrently. Start with source reads and save_progress planning in this conversation. Write/edit/check/project tools automatically wait for successful setup. Recheck any generated source relevant to your plan after setup; do not install dependencies yourself.\n' : '')
     + (trustedExecution ? '\nTrusted execution: worker token/time/tool/call/revision quotas are disabled. Continue to completion unless blocked or manually stopped.\n'
       : `\nObserved tool budget for this stage: ${effectiveMaxToolCalls}. Use tools for the current implementation/check, then finish with the requested outcome.\n`)
-    + `\nSelected execution stages: ${PipelinePolicy.roles(settings).join(' → ')}. No missing roles may be added. `
+    + `\nSelected execution stages: ${PipelinePolicy.roles(settings).join(' Р В Р вЂ Р Р†Р вЂљР’В Р Р†Р вЂљРІвЂћСћ ')}. No missing roles may be added. `
     + (role === AgentRole.Analyst && planProposalFeedback ? '\nRevise your previous planProposal using its review feedback and the latest task requirements. Return a complete replacement plan for another review.\n' : '')
     + analystDecompositionHint
     + '\nWorker execution context: You are running inside an automated Simple AI Tracker worker. The complete, up-to-date task card, requirements, plan, answered questions, and relations are ALREADY supplied in this prompt and in .sat/work-order.json. Do NOT return blocked solely because tracker MCP tools (such as tracker_get_task) are absent or unavailable in this isolated runner session; rely on the worker-supplied handoff packet and return your structured JSON verdict.\n'

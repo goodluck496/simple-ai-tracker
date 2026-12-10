@@ -6,6 +6,7 @@ import {
   type AutomationSettings,
 } from './contracts.js';
 import {
+  AGENT_CONTEXT_MODES,
   WORKFLOW_ACTION_KINDS,
   WORKFLOW_CONDITION_FIELDS,
   WORKFLOW_CONDITION_OPS,
@@ -254,6 +255,7 @@ export class WorkflowGraphValidator {
             contextInputs: [...new Set(node.contextInputs.filter((v): v is WorkflowContextInput => WORKFLOW_CONTEXT_INPUTS.includes(v)))],
           } : {}),
           ...(node.maxToolCalls !== undefined ? { maxToolCalls: node.maxToolCalls } : {}),
+          ...(node.contextMode && AGENT_CONTEXT_MODES.includes(node.contextMode) ? { contextMode: node.contextMode } : {}),
           ...(node.subGraph ? { subGraph: this.sanitize(node.subGraph) } : {}),
         };
       case WorkflowNodeKind.Check:
@@ -320,6 +322,9 @@ export class WorkflowGraphValidator {
         }
         if (node.maxToolCalls !== undefined && (!Number.isSafeInteger(node.maxToolCalls) || node.maxToolCalls < 1 || node.maxToolCalls > 200)) {
           error('INVALID_TOOL_LIMIT', `Лимит вызовов инструментов узла ${node.id} должен быть от 1 до 200.`, node.id);
+        }
+        if (node.contextMode !== undefined && !AGENT_CONTEXT_MODES.includes(node.contextMode)) {
+          error('INVALID_CONTEXT_MODE', `Узел ${node.id}: режим контекста должен быть одним из ${AGENT_CONTEXT_MODES.join(', ')}.`, node.id);
         }
         break;
       }

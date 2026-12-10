@@ -147,6 +147,11 @@ export const WORKFLOW_CONTEXT_INPUTS = Object.values(WorkflowContextInput);
 
 export type WorkflowAccessMode = 'read-only' | 'test-write' | 'write';
 
+/** How an agent node relates to the context of the previous agent node. */
+export const AgentContextMode = { Fresh: 'fresh', Continue: 'continue', Blind: 'blind' } as const;
+export type AgentContextMode = typeof AgentContextMode[keyof typeof AgentContextMode];
+export const AGENT_CONTEXT_MODES = Object.values(AgentContextMode);
+
 export interface AgentWorkflowNode extends WorkflowNodeBase {
   kind: typeof WorkflowNodeKind.Agent;
   profileId: string;
@@ -157,6 +162,12 @@ export interface AgentWorkflowNode extends WorkflowNodeBase {
   /** Task card fields/artifacts this agent should focus on (e.g. screenshots, design_mockup, plan, attachments). */
   contextInputs?: WorkflowContextInput[];
   maxToolCalls?: number;
+  /**
+   * How this node relates to the previous agent node's context. `continue` keeps the same work order,
+   * closed milestones and — where the runner supports it — the same conversation; `fresh` starts from a
+   * bounded summary; `blind` sees only the task and its acceptance criteria (adversarial checks).
+   */
+  contextMode?: AgentContextMode;
   /** Optional nested step-by-step micro-graph (playbook) executed inside this agent. */
   subGraph?: WorkflowGraph;
 }

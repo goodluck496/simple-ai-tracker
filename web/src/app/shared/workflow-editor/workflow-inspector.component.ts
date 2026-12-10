@@ -70,33 +70,33 @@ import {
   providers: [ConfirmationService],
   template: `
     <p-confirmpopup />
-    <aside class="inspector-panel" aria-label="Инспектор элемента графа">
+    <aside class="inspector-panel" aria-label="РРЅСЃРїРµРєС‚РѕСЂ СЌР»РµРјРµРЅС‚Р° РіСЂР°С„Р°">
       @if (selectedNode; as node) {
         <div class="inspector-head">
-          <strong>Узел: {{ node.label }}</strong>
+          <strong>РЈР·РµР»: {{ node.label }}</strong>
           @if (editable && graph.entryNodeId !== node.id) {
             <button #deleteNodeBtn pButton type="button" size="small" severity="danger" [text]="true" icon="pi pi-trash"
-              title="Удалить узел (Delete)" (click)="confirmDeleteNode($event, node)"></button>
+              title="РЈРґР°Р»РёС‚СЊ СѓР·РµР» (Delete)" (click)="confirmDeleteNode($event, node)"></button>
           }
         </div>
 
-        <label class="field">Название
+        <label class="field">РќР°Р·РІР°РЅРёРµ
           <input pInputText type="text" [disabled]="!editable" [ngModel]="node.label"
             (ngModelChange)="updateNode({ label: $event })" />
         </label>
 
-        <label class="field">Инструкции / промпт узла
+        <label class="field">РРЅСЃС‚СЂСѓРєС†РёРё / РїСЂРѕРјРїС‚ СѓР·Р»Р°
           <textarea pTextarea rows="4" [disabled]="!editable" [ngModel]="node.description ?? ''"
-            placeholder="Что именно должен сделать этот блок, правила, критерии или промпт..."
+            placeholder="Р§С‚Рѕ РёРјРµРЅРЅРѕ РґРѕР»Р¶РµРЅ СЃРґРµР»Р°С‚СЊ СЌС‚РѕС‚ Р±Р»РѕРє, РїСЂР°РІРёР»Р°, РєСЂРёС‚РµСЂРёРё РёР»Рё РїСЂРѕРјРїС‚..."
             (ngModelChange)="updateNode({ description: $event })"></textarea>
         </label>
 
         @if (node.kind === 'agent') {
-          <label class="field">Профиль агента
+          <label class="field">РџСЂРѕС„РёР»СЊ Р°РіРµРЅС‚Р°
             <p-select [disabled]="!editable" [options]="agentOptions" optionLabel="label" optionValue="value"
               [ngModel]="node.profileId" (ngModelChange)="onProfileChange($event)" appendTo="body" [fluid]="true" />
           </label>
-          <label class="field">Режим доступа к файлам (accessMode)
+          <label class="field">Р РµР¶РёРј РґРѕСЃС‚СѓРїР° Рє С„Р°Р№Р»Р°Рј (accessMode)
             <p-select [disabled]="!editable" [options]="accessModeOptionsForRole(node.role)" optionLabel="label" optionValue="value"
               [ngModel]="node.accessMode" (ngModelChange)="onAccessModeChange(node.role, $event)" appendTo="body" [fluid]="true">
               <ng-template #item let-opt>
@@ -109,20 +109,20 @@ import {
           </label>
           <div class="key-help-box" [attr.data-tone]="node.accessMode === 'write' ? 'retry' : node.accessMode === 'test-write' ? 'questions' : 'true'">
             @if (node.accessMode === 'write') {
-              <strong>Запись кода разрешена:</strong> агент может менять файлы репозитория и делать коммит. Используйте только для Разработчика.
+              <strong>Р—Р°РїРёСЃСЊ РєРѕРґР° СЂР°Р·СЂРµС€РµРЅР°:</strong> Р°РіРµРЅС‚ РјРѕР¶РµС‚ РјРµРЅСЏС‚СЊ С„Р°Р№Р»С‹ СЂРµРїРѕР·РёС‚РѕСЂРёСЏ Рё РґРµР»Р°С‚СЊ РєРѕРјРјРёС‚. РСЃРїРѕР»СЊР·СѓР№С‚Рµ С‚РѕР»СЊРєРѕ РґР»СЏ Р Р°Р·СЂР°Р±РѕС‚С‡РёРєР°.
             } @else if (node.accessMode === 'test-write') {
-              <strong>Песочница тестов (TEST_WRITABLE):</strong> Диверсант может писать только в <code>**/*.spec.ts</code>, <code>**/*.test.ts</code> и <code>e2e/**</code>. Повысить права до <code>write</code> нельзя.
+              <strong>РџРµСЃРѕС‡РЅРёС†Р° С‚РµСЃС‚РѕРІ (TEST_WRITABLE):</strong> Р”РёРІРµСЂСЃР°РЅС‚ РјРѕР¶РµС‚ РїРёСЃР°С‚СЊ С‚РѕР»СЊРєРѕ РІ <code>**/*.spec.ts</code>, <code>**/*.test.ts</code> Рё <code>e2e/**</code>. РџРѕРІС‹СЃРёС‚СЊ РїСЂР°РІР° РґРѕ <code>write</code> РЅРµР»СЊР·СЏ.
             } @else {
-              <strong>Жёсткий read-only:</strong> агент может только читать проект и выдавать макет/план/ревью. Любая правка файлов в git-worktree заблокирует этап.
+              <strong>Р–С‘СЃС‚РєРёР№ read-only:</strong> Р°РіРµРЅС‚ РјРѕР¶РµС‚ С‚РѕР»СЊРєРѕ С‡РёС‚Р°С‚СЊ РїСЂРѕРµРєС‚ Рё РІС‹РґР°РІР°С‚СЊ РјР°РєРµС‚/РїР»Р°РЅ/СЂРµРІСЊСЋ. Р›СЋР±Р°СЏ РїСЂР°РІРєР° С„Р°Р№Р»РѕРІ РІ git-worktree Р·Р°Р±Р»РѕРєРёСЂСѓРµС‚ СЌС‚Р°Рї.
             }
           </div>
 
-          <label class="field">Поля карточки задачи (на что опираться)
+          <label class="field">РџРѕР»СЏ РєР°СЂС‚РѕС‡РєРё Р·Р°РґР°С‡Рё (РЅР° С‡С‚Рѕ РѕРїРёСЂР°С‚СЊСЃСЏ)
             <p-multiselect [disabled]="!editable" [options]="contextInputOptions" optionLabel="label" optionValue="value"
               [ngModel]="node.contextInputs ?? []"
               (ngModelChange)="updateNode({ contextInputs: $event?.length ? $event : undefined })"
-              [maxSelectedLabels]="2" selectedItemsLabel="Выбрано полей: {0}"
-              placeholder="По умолчанию (весь пакет задачи)" appendTo="body" [fluid]="true">
+              [maxSelectedLabels]="2" selectedItemsLabel="Р’С‹Р±СЂР°РЅРѕ РїРѕР»РµР№: {0}"
+              placeholder="РџРѕ СѓРјРѕР»С‡Р°РЅРёСЋ (РІРµСЃСЊ РїР°РєРµС‚ Р·Р°РґР°С‡Рё)" appendTo="body" [fluid]="true">
               <ng-template #item let-opt>
                 <div class="opt-rich">
                   <span class="opt-title">{{ opt.label }}</span>
@@ -133,14 +133,14 @@ import {
           </label>
 
           @if (mcpOptions.length) {
-            <label class="field">MCP-серверы узла
+            <label class="field">MCP-СЃРµСЂРІРµСЂС‹ СѓР·Р»Р°
               <p-multiselect [disabled]="!editable" [options]="mcpOptions" optionLabel="label" optionValue="value"
                 [ngModel]="node.mcpServers ?? []" (ngModelChange)="updateNode({ mcpServers: $event })"
-                [maxSelectedLabels]="2" selectedItemsLabel="Выбрано: {0}"
-                placeholder="Все доступные MCP проекта" appendTo="body" [fluid]="true" />
+                [maxSelectedLabels]="2" selectedItemsLabel="Р’С‹Р±СЂР°РЅРѕ: {0}"
+                placeholder="Р’СЃРµ РґРѕСЃС‚СѓРїРЅС‹Рµ MCP РїСЂРѕРµРєС‚Р°" appendTo="body" [fluid]="true" />
             </label>
           } @else {
-            <label class="field">MCP-серверы (через запятую)
+            <label class="field">MCP-СЃРµСЂРІРµСЂС‹ (С‡РµСЂРµР· Р·Р°РїСЏС‚СѓСЋ)
               <input pInputText type="text" [disabled]="!editable"
                 [ngModel]="(node.mcpServers ?? []).join(', ')"
                 placeholder="simple-ai-tracker, codegraph"
@@ -149,14 +149,14 @@ import {
           }
 
           @if (skillOptions.length) {
-            <label class="field">Скилы узла
+            <label class="field">РЎРєРёР»С‹ СѓР·Р»Р°
               <p-multiselect [disabled]="!editable" [options]="skillOptions" optionLabel="label" optionValue="value"
                 [ngModel]="node.skillIds ?? []" (ngModelChange)="updateNode({ skillIds: $event })"
-                [maxSelectedLabels]="2" selectedItemsLabel="Выбрано: {0}"
-                placeholder="Скилы по роли" appendTo="body" [fluid]="true" />
+                [maxSelectedLabels]="2" selectedItemsLabel="Р’С‹Р±СЂР°РЅРѕ: {0}"
+                placeholder="РЎРєРёР»С‹ РїРѕ СЂРѕР»Рё" appendTo="body" [fluid]="true" />
             </label>
           } @else {
-            <label class="field">Скилы (ID через запятую)
+            <label class="field">РЎРєРёР»С‹ (ID С‡РµСЂРµР· Р·Р°РїСЏС‚СѓСЋ)
               <input pInputText type="text" [disabled]="!editable"
                 [ngModel]="(node.skillIds ?? []).join(', ')"
                 placeholder="manage-repo-patch, tdd"
@@ -164,7 +164,14 @@ import {
             </label>
           }
 
-          <label class="field">Лимит вызовов инструментов (maxToolCalls)
+          <label class="field">РљРѕРЅС‚РµРєСЃС‚ РѕС‚РЅРѕСЃРёС‚РµР»СЊРЅРѕ РїСЂРµРґС‹РґСѓС‰РµРіРѕ Р°РіРµРЅС‚Р° (contextMode)
+            <p-select [disabled]="!editable" [options]="contextModeOptions" optionLabel="label" optionValue="value"
+              [ngModel]="node.contextMode ?? 'fresh'"
+              (ngModelChange)="updateNode({ contextMode: $event === 'fresh' ? undefined : $event })" appendTo="body" [fluid]="true" />
+            <small class="field-hint">В«РџСЂРѕРґРѕР»Р¶РёС‚СЊВ» вЂ” С‚Р° Р¶Рµ СЂР°Р±РѕС‚Р° Рё С‚Рµ Р¶Рµ СЃРІРµС‚РѕС„РѕСЂС‹, Р±РµР· РїРѕРІС‚РѕСЂРЅРѕРіРѕ РёСЃСЃР»РµРґРѕРІР°РЅРёСЏ; В«СЃРІРµР¶РёР№В» вЂ” С‚РѕР»СЊРєРѕ СЃРІРѕРґРєР° РїСЂРµРґС‹РґСѓС‰РµРіРѕ СЌС‚Р°РїР°; В«СЃР»РµРїРѕР№В» вЂ” Р»РёС€СЊ Р·Р°РґР°С‡Р° Рё РєСЂРёС‚РµСЂРёРё РїСЂРёС‘РјРєРё.</small>
+          </label>
+
+          <label class="field">Р›РёРјРёС‚ РІС‹Р·РѕРІРѕРІ РёРЅСЃС‚СЂСѓРјРµРЅС‚РѕРІ (maxToolCalls)
             <p-inputnumber [disabled]="!editable" [min]="1" [max]="200" [step]="5" [useGrouping]="false"
               [ngModel]="node.maxToolCalls ?? null"
               (ngModelChange)="updateNode({ maxToolCalls: $event ?? undefined })" [fluid]="true" />
@@ -172,13 +179,13 @@ import {
 
           @if (allowDrillDown) {
             <button pButton type="button" size="small" severity="info" [outlined]="true"
-              icon="pi pi-sitemap" label="Открыть микро-граф агента" (click)="openSubGraph.emit(node.id)"></button>
+              icon="pi pi-sitemap" label="РћС‚РєСЂС‹С‚СЊ РјРёРєСЂРѕ-РіСЂР°С„ Р°РіРµРЅС‚Р°" (click)="openSubGraph.emit(node.id)"></button>
           }
         }
 
         @if (node.kind === 'check') {
           <div class="field">
-            <span>Команды проверки / скрипты</span>
+            <span>РљРѕРјР°РЅРґС‹ РїСЂРѕРІРµСЂРєРё / СЃРєСЂРёРїС‚С‹</span>
             @if (node.commands?.length) {
               <div class="cmd-list">
                 @for (cmd of node.commands; track $index) {
@@ -195,23 +202,23 @@ import {
                 }
               </div>
             } @else {
-              <p class="hint">Используются все общие проверки проекта (checks).</p>
+              <p class="hint">РСЃРїРѕР»СЊР·СѓСЋС‚СЃСЏ РІСЃРµ РѕР±С‰РёРµ РїСЂРѕРІРµСЂРєРё РїСЂРѕРµРєС‚Р° (checks).</p>
             }
             @if (editable) {
               <button pButton type="button" size="small" severity="secondary" [outlined]="true"
-                icon="pi pi-plus" label="Добавить команду" (click)="addCommand()"></button>
+                icon="pi pi-plus" label="Р”РѕР±Р°РІРёС‚СЊ РєРѕРјР°РЅРґСѓ" (click)="addCommand()"></button>
             }
           </div>
           <label class="checkbox-field">
             <p-checkbox [binary]="true" [disabled]="!editable"
               [ngModel]="node.requireCleanTree !== false"
               (ngModelChange)="updateNode({ requireCleanTree: $event })" />
-            <span>Требовать чистое дерево Git</span>
+            <span>РўСЂРµР±РѕРІР°С‚СЊ С‡РёСЃС‚РѕРµ РґРµСЂРµРІРѕ Git</span>
           </label>
         }
 
         @if (node.kind === 'condition') {
-          <label class="field">Поле условия
+          <label class="field">РџРѕР»Рµ СѓСЃР»РѕРІРёСЏ
             <p-select [disabled]="!editable" [options]="conditionFieldOptions" optionLabel="label" optionValue="value"
               [ngModel]="node.condition.field" (ngModelChange)="updateCondition({ field: $event })" appendTo="body" [fluid]="true">
               <ng-template #item let-opt>
@@ -224,12 +231,12 @@ import {
           </label>
           @if (conditionFieldMeta(node.condition.field); as fieldMeta) {
             <div class="key-help-box">
-              <div><strong>Что проверяет:</strong> {{ fieldMeta.description }}</div>
-              <div><strong>Примеры значений:</strong> {{ fieldMeta.exampleValues }}</div>
+              <div><strong>Р§С‚Рѕ РїСЂРѕРІРµСЂСЏРµС‚:</strong> {{ fieldMeta.description }}</div>
+              <div><strong>РџСЂРёРјРµСЂС‹ Р·РЅР°С‡РµРЅРёР№:</strong> {{ fieldMeta.exampleValues }}</div>
             </div>
           }
 
-          <label class="field">Оператор сравнения
+          <label class="field">РћРїРµСЂР°С‚РѕСЂ СЃСЂР°РІРЅРµРЅРёСЏ
             <p-select [disabled]="!editable" [options]="conditionOpOptions" optionLabel="label" optionValue="value"
               [ngModel]="node.condition.op" (ngModelChange)="updateCondition({ op: $event })" appendTo="body" [fluid]="true">
               <ng-template #item let-opt>
@@ -242,12 +249,12 @@ import {
           </label>
           @if (conditionOpMeta(node.condition.op); as opMeta) {
             <div class="key-help-box">
-              <div><strong>Как сравнивает:</strong> {{ opMeta.description }}</div>
+              <div><strong>РљР°Рє СЃСЂР°РІРЅРёРІР°РµС‚:</strong> {{ opMeta.description }}</div>
             </div>
           }
 
           @if (node.condition.op !== 'truthy' && node.condition.op !== 'falsy') {
-            <label class="field">Значение для сравнения
+            <label class="field">Р—РЅР°С‡РµРЅРёРµ РґР»СЏ СЃСЂР°РІРЅРµРЅРёСЏ
               <input pInputText type="text" [disabled]="!editable"
                 [ngModel]="formatConditionValue(node.condition.value)"
                 [placeholder]="conditionFieldMeta(node.condition.field)?.exampleValues ?? ''"
@@ -256,56 +263,56 @@ import {
           }
 
           <div class="key-help-box accent">
-            <strong>Как настроить ветки:</strong> протяните от этого блока две трубы — одну с триггером <b>«✓ Да (true)»</b>, вторую с триггером <b>«✕ Нет (false)»</b>.
+            <strong>РљР°Рє РЅР°СЃС‚СЂРѕРёС‚СЊ РІРµС‚РєРё:</strong> РїСЂРѕС‚СЏРЅРёС‚Рµ РѕС‚ СЌС‚РѕРіРѕ Р±Р»РѕРєР° РґРІРµ С‚СЂСѓР±С‹ вЂ” РѕРґРЅСѓ СЃ С‚СЂРёРіРіРµСЂРѕРј <b>В«вњ“ Р”Р° (true)В»</b>, РІС‚РѕСЂСѓСЋ СЃ С‚СЂРёРіРіРµСЂРѕРј <b>В«вњ• РќРµС‚ (false)В»</b>.
           </div>
         }
 
         @if (node.kind === 'action') {
-          <label class="field">Тип действия / функции (0 токенов LLM)
+          <label class="field">РўРёРї РґРµР№СЃС‚РІРёСЏ / С„СѓРЅРєС†РёРё (0 С‚РѕРєРµРЅРѕРІ LLM)
             <p-select [disabled]="!editable" [options]="actionOptions" optionLabel="label" optionValue="value"
               [ngModel]="node.action" (ngModelChange)="updateNode({ action: $event })" appendTo="body" [fluid]="true" />
           </label>
 
           @if (node.action === 'shell_command') {
-            <label class="field">Команда (command)
+            <label class="field">РљРѕРјР°РЅРґР° (command)
               <input pInputText type="text" [disabled]="!editable" [ngModel]="node.config?.command ?? ''"
                 placeholder="npm" (ngModelChange)="updateActionConfig({ command: $event })" />
             </label>
-            <label class="field">Аргументы (через пробел, доступны {{ '{{task.id}}' }}, {{ '{{run.branch}}' }})
+            <label class="field">РђСЂРіСѓРјРµРЅС‚С‹ (С‡РµСЂРµР· РїСЂРѕР±РµР», РґРѕСЃС‚СѓРїРЅС‹ {{ '{{task.id}}' }}, {{ '{{run.branch}}' }})
               <input pInputText type="text" [disabled]="!editable" [ngModel]="(node.config?.args ?? []).join(' ')"
                 placeholder="run build" (ngModelChange)="updateActionArgs($event)" />
             </label>
           }
 
           @if (node.action === 'mcp_call') {
-            <label class="field">MCP-сервер
+            <label class="field">MCP-СЃРµСЂРІРµСЂ
               <input pInputText type="text" [disabled]="!editable" [ngModel]="node.config?.mcpServer ?? ''"
-                placeholder="playwright или simple-ai-tracker" (ngModelChange)="updateActionConfig({ mcpServer: $event })" />
+                placeholder="playwright РёР»Рё simple-ai-tracker" (ngModelChange)="updateActionConfig({ mcpServer: $event })" />
             </label>
-            <label class="field">Инструмент MCP (tool)
+            <label class="field">РРЅСЃС‚СЂСѓРјРµРЅС‚ MCP (tool)
               <input pInputText type="text" [disabled]="!editable" [ngModel]="node.config?.mcpTool ?? ''"
                 placeholder="browser_take_screenshot" (ngModelChange)="updateActionConfig({ mcpTool: $event })" />
             </label>
-            <label class="field">JSON-аргументы (поддерживают {{ '{{task.id}}' }}, {{ '{{run.branch}}' }})
+            <label class="field">JSON-Р°СЂРіСѓРјРµРЅС‚С‹ (РїРѕРґРґРµСЂР¶РёРІР°СЋС‚ {{ '{{task.id}}' }}, {{ '{{run.branch}}' }})
               <textarea pTextarea rows="3" [disabled]="!editable" [ngModel]="node.config?.mcpArgsJson ?? ''"
                 [placeholder]="mcpArgsPlaceholder" (ngModelChange)="updateActionConfig({ mcpArgsJson: $event })"></textarea>
             </label>
           }
 
           @if (node.action === 'http_request') {
-            <label class="field">HTTP-метод
+            <label class="field">HTTP-РјРµС‚РѕРґ
               <p-select [disabled]="!editable" [options]="httpMethodOptions" optionLabel="label" optionValue="value"
                 [ngModel]="node.config?.method ?? 'POST'" (ngModelChange)="updateActionConfig({ method: $event })" appendTo="body" [fluid]="true" />
             </label>
-            <label class="field">URL (поддерживает {{ '{{task.id}}' }})
+            <label class="field">URL (РїРѕРґРґРµСЂР¶РёРІР°РµС‚ {{ '{{task.id}}' }})
               <input pInputText type="text" [disabled]="!editable" [ngModel]="node.config?.url ?? ''"
                 placeholder="https://hooks.example.com/notify" (ngModelChange)="updateActionConfig({ url: $event })" />
             </label>
-            <label class="field">Env-переменная Bearer-токена (без самого секрета)
+            <label class="field">Env-РїРµСЂРµРјРµРЅРЅР°СЏ Bearer-С‚РѕРєРµРЅР° (Р±РµР· СЃР°РјРѕРіРѕ СЃРµРєСЂРµС‚Р°)
               <input pInputText type="text" [disabled]="!editable" [ngModel]="node.config?.authTokenEnvVar ?? ''"
                 placeholder="WEBHOOK_TOKEN" (ngModelChange)="updateActionConfig({ authTokenEnvVar: $event.trim() || undefined })" />
             </label>
-            <label class="field">Тело запроса (шаблон JSON)
+            <label class="field">РўРµР»Рѕ Р·Р°РїСЂРѕСЃР° (С€Р°Р±Р»РѕРЅ JSON)
               <textarea pTextarea rows="3" [disabled]="!editable" [ngModel]="node.config?.bodyTemplate ?? ''"
                 [placeholder]="httpBodyPlaceholder"
                 (ngModelChange)="updateActionConfig({ bodyTemplate: $event })"></textarea>
@@ -313,24 +320,24 @@ import {
           }
 
           @if (node.action === 'shell_command' || node.action === 'mcp_call' || node.action === 'http_request') {
-            <label class="field">Сохранить вывод в переменную (saveOutputAs)
+            <label class="field">РЎРѕС…СЂР°РЅРёС‚СЊ РІС‹РІРѕРґ РІ РїРµСЂРµРјРµРЅРЅСѓСЋ (saveOutputAs)
               <input pInputText type="text" [disabled]="!editable" [ngModel]="node.config?.saveOutputAs ?? ''"
-                placeholder="например, healthResult" (ngModelChange)="updateActionConfig({ saveOutputAs: $event.trim() || undefined })" />
+                placeholder="РЅР°РїСЂРёРјРµСЂ, healthResult" (ngModelChange)="updateActionConfig({ saveOutputAs: $event.trim() || undefined })" />
             </label>
-            <label class="field">Таймаут, сек (1–300)
+            <label class="field">РўР°Р№РјР°СѓС‚, СЃРµРє (1вЂ“300)
               <p-inputnumber [disabled]="!editable" [min]="1" [max]="300" [step]="5" [useGrouping]="false"
                 [ngModel]="node.config?.timeoutSec ?? 30" (ngModelChange)="updateActionConfig({ timeoutSec: $event ?? 30 })" [fluid]="true" />
             </label>
             <label class="checkbox-row">
               <p-checkbox [binary]="true" [disabled]="!editable" [ngModel]="node.config?.continueOnError === true"
                 (ngModelChange)="updateActionConfig({ continueOnError: $event })" />
-              <span>Продолжать по ветке Pass при ошибке (continueOnError)</span>
+              <span>РџСЂРѕРґРѕР»Р¶Р°С‚СЊ РїРѕ РІРµС‚РєРµ Pass РїСЂРё РѕС€РёР±РєРµ (continueOnError)</span>
             </label>
           }
         }
 
         @if (node.kind === 'human') {
-          <label class="field">Тип участия человека
+          <label class="field">РўРёРї СѓС‡Р°СЃС‚РёСЏ С‡РµР»РѕРІРµРєР°
             <p-select [disabled]="!editable" [options]="humanOptions" optionLabel="label" optionValue="value"
               [ngModel]="node.humanKind" (ngModelChange)="updateNode({ humanKind: $event })" appendTo="body" [fluid]="true">
               <ng-template #item let-opt>
@@ -347,20 +354,20 @@ import {
         }
 
         @if (node.kind === 'parallel') {
-          <label class="field">Параллельные ветки
+          <label class="field">РџР°СЂР°Р»Р»РµР»СЊРЅС‹Рµ РІРµС‚РєРё
             <p-multiselect [disabled]="!editable" [options]="otherNodeOptions" optionLabel="label" optionValue="value"
               [ngModel]="node.branchNodeIds" (ngModelChange)="updateNode({ branchNodeIds: $event })"
-              [maxSelectedLabels]="2" selectedItemsLabel="Выбрано веток: {0}"
-              placeholder="Выберите минимум 2 ветки" appendTo="body" [fluid]="true" />
+              [maxSelectedLabels]="2" selectedItemsLabel="Р’С‹Р±СЂР°РЅРѕ РІРµС‚РѕРє: {0}"
+              placeholder="Р’С‹Р±РµСЂРёС‚Рµ РјРёРЅРёРјСѓРј 2 РІРµС‚РєРё" appendTo="body" [fluid]="true" />
           </label>
           <div class="key-help-box" [class.accent]="node.branchNodeIds.length < 2">
-            <div><strong>Как работает Параллель:</strong> в очереди запускает ветки по порядку. Например, сначала Ревьюер, затем Визуальный валидатор.</div>
-            <div><strong>Что дальше:</strong> выберите минимум <b>2 узла</b> выше, а выходы этих узлов сведите в один блок <b>«Слияние (Join)»</b>.</div>
+            <div><strong>РљР°Рє СЂР°Р±РѕС‚Р°РµС‚ РџР°СЂР°Р»Р»РµР»СЊ:</strong> РІ РѕС‡РµСЂРµРґРё Р·Р°РїСѓСЃРєР°РµС‚ РІРµС‚РєРё РїРѕ РїРѕСЂСЏРґРєСѓ. РќР°РїСЂРёРјРµСЂ, СЃРЅР°С‡Р°Р»Р° Р РµРІСЊСЋРµСЂ, Р·Р°С‚РµРј Р’РёР·СѓР°Р»СЊРЅС‹Р№ РІР°Р»РёРґР°С‚РѕСЂ.</div>
+            <div><strong>Р§С‚Рѕ РґР°Р»СЊС€Рµ:</strong> РІС‹Р±РµСЂРёС‚Рµ РјРёРЅРёРјСѓРј <b>2 СѓР·Р»Р°</b> РІС‹С€Рµ, Р° РІС‹С…РѕРґС‹ СЌС‚РёС… СѓР·Р»РѕРІ СЃРІРµРґРёС‚Рµ РІ РѕРґРёРЅ Р±Р»РѕРє <b>В«РЎР»РёСЏРЅРёРµ (Join)В»</b>.</div>
           </div>
         }
 
         @if (node.kind === 'join') {
-          <label class="field">Режим ожидания веток (mode)
+          <label class="field">Р РµР¶РёРј РѕР¶РёРґР°РЅРёСЏ РІРµС‚РѕРє (mode)
             <p-select [disabled]="!editable" [options]="joinModeOptions" optionLabel="label" optionValue="value"
               [ngModel]="node.mode" (ngModelChange)="updateNode({ mode: $event })" appendTo="body" [fluid]="true">
               <ng-template #item let-opt>
@@ -372,14 +379,14 @@ import {
             </p-select>
           </label>
           <div class="key-help-box">
-            <div><strong>Это не конец графа!</strong> «Слияние (Join)» — точка сбора после «Параллель»: ждёт окончания параллельных веток и объединяет их в 1 линию.</div>
-            <div><strong>Как подключить:</strong> заведите в него выходы параллельных веток, а от него протяните одну трубу к следующему шагу (например, «Ручная приёмка»).</div>
+            <div><strong>Р­С‚Рѕ РЅРµ РєРѕРЅРµС† РіСЂР°С„Р°!</strong> В«РЎР»РёСЏРЅРёРµ (Join)В» вЂ” С‚РѕС‡РєР° СЃР±РѕСЂР° РїРѕСЃР»Рµ В«РџР°СЂР°Р»Р»РµР»СЊВ»: Р¶РґС‘С‚ РѕРєРѕРЅС‡Р°РЅРёСЏ РїР°СЂР°Р»Р»РµР»СЊРЅС‹С… РІРµС‚РѕРє Рё РѕР±СЉРµРґРёРЅСЏРµС‚ РёС… РІ 1 Р»РёРЅРёСЋ.</div>
+            <div><strong>РљР°Рє РїРѕРґРєР»СЋС‡РёС‚СЊ:</strong> Р·Р°РІРµРґРёС‚Рµ РІ РЅРµРіРѕ РІС‹С…РѕРґС‹ РїР°СЂР°Р»Р»РµР»СЊРЅС‹С… РІРµС‚РѕРє, Р° РѕС‚ РЅРµРіРѕ РїСЂРѕС‚СЏРЅРёС‚Рµ РѕРґРЅСѓ С‚СЂСѓР±Сѓ Рє СЃР»РµРґСѓСЋС‰РµРјСѓ С€Р°РіСѓ (РЅР°РїСЂРёРјРµСЂ, В«Р СѓС‡РЅР°СЏ РїСЂРёС‘РјРєР°В»).</div>
           </div>
         }
 
         @if (blockGuide(node.kind); as guide) {
           <details class="block-preview-card">
-            <summary>Превью: как работает «{{ guide.title }}»</summary>
+            <summary>РџСЂРµРІСЊСЋ: РєР°Рє СЂР°Р±РѕС‚Р°РµС‚ В«{{ guide.title }}В»</summary>
             <p class="preview-summary">{{ guide.summary }}</p>
             <pre class="preview-diagram">{{ guide.diagram.join('\n') }}</pre>
             <ol class="preview-steps">
@@ -392,9 +399,9 @@ import {
 
         @if (editable) {
           <div class="link-box">
-            <strong>Создать переход (трубу)</strong>
+            <strong>РЎРѕР·РґР°С‚СЊ РїРµСЂРµС…РѕРґ (С‚СЂСѓР±Сѓ)</strong>
             <p-select [options]="otherNodeOptions" optionLabel="label" optionValue="value"
-              [(ngModel)]="linkTargetId" placeholder="Куда вести связь" appendTo="body" [fluid]="true" />
+              [(ngModel)]="linkTargetId" placeholder="РљСѓРґР° РІРµСЃС‚Рё СЃРІСЏР·СЊ" appendTo="body" [fluid]="true" />
             <p-select [options]="triggerOptions" optionLabel="label" optionValue="value"
               [(ngModel)]="linkTrigger" appendTo="body" [fluid]="true">
               <ng-template #item let-opt>
@@ -406,34 +413,34 @@ import {
             </p-select>
             @if (edgeTriggerMeta(linkTrigger); as tMeta) {
               <div class="key-help-box">
-                <div><strong>Когда сработает:</strong> {{ tMeta.description }}</div>
+                <div><strong>РљРѕРіРґР° СЃСЂР°Р±РѕС‚Р°РµС‚:</strong> {{ tMeta.description }}</div>
               </div>
             }
-            <button pButton type="button" size="small" icon="pi pi-link" label="Связать узлы"
+            <button pButton type="button" size="small" icon="pi pi-link" label="РЎРІСЏР·Р°С‚СЊ СѓР·Р»С‹"
               [disabled]="!linkTargetId" (click)="emitLink(node.id)"></button>
           </div>
         }
 
         @if (editable && graph.entryNodeId !== node.id) {
           <button pButton type="button" size="small" severity="secondary" [outlined]="true"
-            label="Сделать стартовым узлом" (click)="setEntry.emit(node.id)"></button>
+            label="РЎРґРµР»Р°С‚СЊ СЃС‚Р°СЂС‚РѕРІС‹Рј СѓР·Р»РѕРј" (click)="setEntry.emit(node.id)"></button>
         }
       } @else {
         @if (selectedEdge; as edge) {
           <div class="inspector-head">
-            <strong>Переход: {{ edge.label || edge.on }}</strong>
+            <strong>РџРµСЂРµС…РѕРґ: {{ edge.label || edge.on }}</strong>
             @if (editable) {
               <button #deleteEdgeBtn pButton type="button" size="small" severity="danger" [text]="true" icon="pi pi-trash"
-                title="Удалить переход (Delete)" (click)="confirmDeleteEdge($event, edge)"></button>
+                title="РЈРґР°Р»РёС‚СЊ РїРµСЂРµС…РѕРґ (Delete)" (click)="confirmDeleteEdge($event, edge)"></button>
             }
           </div>
 
-          <label class="field">Подпись трубы
+          <label class="field">РџРѕРґРїРёСЃСЊ С‚СЂСѓР±С‹
             <input pInputText type="text" [disabled]="!editable" [ngModel]="edge.label ?? ''"
               (ngModelChange)="updateEdge({ label: $event })" />
           </label>
 
-          <label class="field">Триггер перехода (когда идёт по этой линии)
+          <label class="field">РўСЂРёРіРіРµСЂ РїРµСЂРµС…РѕРґР° (РєРѕРіРґР° РёРґС‘С‚ РїРѕ СЌС‚РѕР№ Р»РёРЅРёРё)
             <p-select [disabled]="!editable" [options]="triggerOptions" optionLabel="label" optionValue="value"
               [ngModel]="edge.on" (ngModelChange)="onEdgeTriggerChange(edge, $event)" appendTo="body" [fluid]="true">
               <ng-template #item let-opt>
@@ -446,23 +453,23 @@ import {
           </label>
           @if (edgeTriggerMeta(edge.on); as tMeta) {
             <div class="key-help-box" [attr.data-tone]="tMeta.tone">
-              <div><strong>Когда срабатывает:</strong> {{ tMeta.description }}</div>
-              <div><strong>Где использовать:</strong> {{ tMeta.whenToUse }}</div>
+              <div><strong>РљРѕРіРґР° СЃСЂР°Р±Р°С‚С‹РІР°РµС‚:</strong> {{ tMeta.description }}</div>
+              <div><strong>Р“РґРµ РёСЃРїРѕР»СЊР·РѕРІР°С‚СЊ:</strong> {{ tMeta.whenToUse }}</div>
             </div>
           }
 
-          <label class="field">Лимит проходов (maxTraversals)
+          <label class="field">Р›РёРјРёС‚ РїСЂРѕС…РѕРґРѕРІ (maxTraversals)
             <p-inputnumber [disabled]="!editable" [min]="0" [max]="10" [step]="1" [useGrouping]="false"
               [ngModel]="edge.maxTraversals ?? null" (ngModelChange)="updateEdge({ maxTraversals: $event ?? undefined })" [fluid]="true" />
           </label>
 
           @if (edge.maxTraversals !== undefined) {
-            <label class="field">При исчерпании лимита
+            <label class="field">РџСЂРё РёСЃС‡РµСЂРїР°РЅРёРё Р»РёРјРёС‚Р°
               <p-select [disabled]="!editable" [options]="exhaustedOptions" optionLabel="label" optionValue="value"
                 [ngModel]="edge.onExhausted ?? 'stop'" (ngModelChange)="updateEdge({ onExhausted: $event })" appendTo="body" [fluid]="true" />
             </label>
             @if (edge.onExhausted === 'fallback_node') {
-              <label class="field">Узел эскалации (fallback)
+              <label class="field">РЈР·РµР» СЌСЃРєР°Р»Р°С†РёРё (fallback)
                 <p-select [disabled]="!editable" [options]="nodeOptions" optionLabel="label" optionValue="value"
                   [ngModel]="edge.fallbackNodeId ?? ''" (ngModelChange)="updateEdge({ fallbackNodeId: $event })" appendTo="body" [fluid]="true" />
               </label>
@@ -471,16 +478,16 @@ import {
 
           @if (editable) {
             <div class="key-help-box">
-              <strong>Изгибы линии:</strong> потяните за пунктирные кружки на выделенной трубе, чтобы увести её от других блоков. ПКМ по жёлтой точке удаляет изгиб.
+              <strong>РР·РіРёР±С‹ Р»РёРЅРёРё:</strong> РїРѕС‚СЏРЅРёС‚Рµ Р·Р° РїСѓРЅРєС‚РёСЂРЅС‹Рµ РєСЂСѓР¶РєРё РЅР° РІС‹РґРµР»РµРЅРЅРѕР№ С‚СЂСѓР±Рµ, С‡С‚РѕР±С‹ СѓРІРµСЃС‚Рё РµС‘ РѕС‚ РґСЂСѓРіРёС… Р±Р»РѕРєРѕРІ. РџРљРњ РїРѕ Р¶С‘Р»С‚РѕР№ С‚РѕС‡РєРµ СѓРґР°Р»СЏРµС‚ РёР·РіРёР±.
             </div>
             @if (edge.waypoints?.length) {
               <button pButton type="button" size="small" severity="secondary" [outlined]="true"
-                icon="pi pi-refresh" label="Выпрямить линию (сбросить изгибы)"
+                icon="pi pi-refresh" label="Р’С‹РїСЂСЏРјРёС‚СЊ Р»РёРЅРёСЋ (СЃР±СЂРѕСЃРёС‚СЊ РёР·РіРёР±С‹)"
                 (click)="updateEdge({ waypoints: undefined })"></button>
             }
           }
         } @else {
-          <p class="hint">Нажмите на любой блок или трубу-переход на графе, чтобы редактировать промпт, MCP, скилы, команды, условия или создать связи. Двойной клик по агенту открывает его микро-граф.</p>
+          <p class="hint">РќР°Р¶РјРёС‚Рµ РЅР° Р»СЋР±РѕР№ Р±Р»РѕРє РёР»Рё С‚СЂСѓР±Сѓ-РїРµСЂРµС…РѕРґ РЅР° РіСЂР°С„Рµ, С‡С‚РѕР±С‹ СЂРµРґР°РєС‚РёСЂРѕРІР°С‚СЊ РїСЂРѕРјРїС‚, MCP, СЃРєРёР»С‹, РєРѕРјР°РЅРґС‹, СѓСЃР»РѕРІРёСЏ РёР»Рё СЃРѕР·РґР°С‚СЊ СЃРІСЏР·Рё. Р”РІРѕР№РЅРѕР№ РєР»РёРє РїРѕ Р°РіРµРЅС‚Сѓ РѕС‚РєСЂС‹РІР°РµС‚ РµРіРѕ РјРёРєСЂРѕ-РіСЂР°С„.</p>
         }
       }
     </aside>
@@ -724,51 +731,56 @@ export class WorkflowInspectorComponent implements OnChanges {
 
   public readonly triggerOptions: EdgeTriggerMeta[] = WORKFLOW_EDGE_TRIGGERS.map(v => EDGE_TRIGGER_META[v]);
   public readonly exhaustedOptions = WORKFLOW_EXHAUSTED_ACTIONS.map(v => ({
-    label: v === 'stop' ? 'Остановить' : v === 'ask' ? 'Спросить человека' : 'Эскалация на узел (fallback)',
+    label: v === 'stop' ? 'РћСЃС‚Р°РЅРѕРІРёС‚СЊ' : v === 'ask' ? 'РЎРїСЂРѕСЃРёС‚СЊ С‡РµР»РѕРІРµРєР°' : 'Р­СЃРєР°Р»Р°С†РёСЏ РЅР° СѓР·РµР» (fallback)',
     value: v,
   }));
   public readonly conditionFieldOptions: ConditionFieldMeta[] = WORKFLOW_CONDITION_FIELDS.map(v => CONDITION_FIELD_META[v]);
   public readonly conditionOpOptions: ConditionOpMeta[] = WORKFLOW_CONDITION_OPS.map(v => CONDITION_OP_META[v]);
   public readonly contextInputOptions: ContextInputMeta[] = WORKFLOW_CONTEXT_INPUTS.map(v => CONTEXT_INPUT_META[v]);
   public readonly actionOptions = WORKFLOW_ACTION_KINDS.map(v => ({
-    label: v === 'mcp_call' ? 'Функция: MCP-вызов'
-      : v === 'shell_command' ? 'Функция: Shell-команда'
-      : v === 'http_request' ? 'Функция: HTTP-запрос'
-      : v === 'squash_merge' ? 'Системное: Squash Merge'
-      : v === 'commit' ? 'Системное: Git Commit'
-      : v === 'post_op' ? 'Системное: Post-Op'
-      : v === 'doctor_diagnose' ? 'Системное: Pipeline Doctor'
-      : 'Системное: Decompose DAG',
+    label: v === 'mcp_call' ? 'Р¤СѓРЅРєС†РёСЏ: MCP-РІС‹Р·РѕРІ'
+      : v === 'shell_command' ? 'Р¤СѓРЅРєС†РёСЏ: Shell-РєРѕРјР°РЅРґР°'
+      : v === 'http_request' ? 'Р¤СѓРЅРєС†РёСЏ: HTTP-Р·Р°РїСЂРѕСЃ'
+      : v === 'squash_merge' ? 'РЎРёСЃС‚РµРјРЅРѕРµ: Squash Merge'
+      : v === 'commit' ? 'РЎРёСЃС‚РµРјРЅРѕРµ: Git Commit'
+      : v === 'post_op' ? 'РЎРёСЃС‚РµРјРЅРѕРµ: Post-Op'
+      : v === 'doctor_diagnose' ? 'РЎРёСЃС‚РµРјРЅРѕРµ: Pipeline Doctor'
+      : 'РЎРёСЃС‚РµРјРЅРѕРµ: Decompose DAG',
     value: v,
   }));
   public readonly httpMethodOptions = (['GET', 'POST', 'PUT', 'PATCH'] as const).map(v => ({ label: v, value: v }));
-  public readonly accessModeOptions = [
-    {
+  /** How a node reuses the previous agent's context; 'fresh' is the default and is not stored. */
+  public readonly contextModeOptions = [
+    { value: 'fresh' as const, label: 'Свежий контекст (сводка предыдущего этапа)' },
+    { value: 'continue' as const, label: 'Продолжить ту же работу (те же светофоры)' },
+    { value: 'blind' as const, label: 'Слепой контекст (только задача и критерии)' },
+  ];
+  public readonly accessModeOptions = [    {
       value: 'read-only' as const,
-      label: 'Только чтение (read-only)',
-      description: 'Жёсткий запрет на правку файлов репозитория. Для Аналитика, Дизайнера (макеты), Ревьюера и Роутера.',
+      label: 'РўРѕР»СЊРєРѕ С‡С‚РµРЅРёРµ (read-only)',
+      description: 'Р–С‘СЃС‚РєРёР№ Р·Р°РїСЂРµС‚ РЅР° РїСЂР°РІРєСѓ С„Р°Р№Р»РѕРІ СЂРµРїРѕР·РёС‚РѕСЂРёСЏ. Р”Р»СЏ РђРЅР°Р»РёС‚РёРєР°, Р”РёР·Р°Р№РЅРµСЂР° (РјР°РєРµС‚С‹), Р РµРІСЊСЋРµСЂР° Рё Р РѕСѓС‚РµСЂР°.',
     },
     {
       value: 'test-write' as const,
-      label: 'Только тесты (test-write)',
-      description: 'Песочница TEST_WRITABLE: запись строго в **/*.spec.ts, **/*.test.ts и e2e/**. Для Диверсанта.',
+      label: 'РўРѕР»СЊРєРѕ С‚РµСЃС‚С‹ (test-write)',
+      description: 'РџРµСЃРѕС‡РЅРёС†Р° TEST_WRITABLE: Р·Р°РїРёСЃСЊ СЃС‚СЂРѕРіРѕ РІ **/*.spec.ts, **/*.test.ts Рё e2e/**. Р”Р»СЏ Р”РёРІРµСЂСЃР°РЅС‚Р°.',
     },
     {
       value: 'write' as const,
-      label: 'Запись кода (write)',
-      description: 'Разрешает редактировать файлы проекта в worktree и коммитить изменения. Только для Разработчика.',
+      label: 'Р—Р°РїРёСЃСЊ РєРѕРґР° (write)',
+      description: 'Р Р°Р·СЂРµС€Р°РµС‚ СЂРµРґР°РєС‚РёСЂРѕРІР°С‚СЊ С„Р°Р№Р»С‹ РїСЂРѕРµРєС‚Р° РІ worktree Рё РєРѕРјРјРёС‚РёС‚СЊ РёР·РјРµРЅРµРЅРёСЏ. РўРѕР»СЊРєРѕ РґР»СЏ Р Р°Р·СЂР°Р±РѕС‚С‡РёРєР°.',
     },
   ];
   public readonly joinModeOptions = [
     {
       value: 'all' as const,
-      label: 'Ждать все ветки (all)',
-      description: 'Успех после завершения всех веток, если каждая прошла.',
+      label: 'Р–РґР°С‚СЊ РІСЃРµ РІРµС‚РєРё (all)',
+      description: 'РЈСЃРїРµС… РїРѕСЃР»Рµ Р·Р°РІРµСЂС€РµРЅРёСЏ РІСЃРµС… РІРµС‚РѕРє, РµСЃР»Рё РєР°Р¶РґР°СЏ РїСЂРѕС€Р»Р°.',
     },
     {
       value: 'any' as const,
-      label: 'Достаточно первого успеха (any)',
-      description: 'Идёт дальше сразу, как только успешно завершится хотя бы одна входящая ветка.',
+      label: 'Р”РѕСЃС‚Р°С‚РѕС‡РЅРѕ РїРµСЂРІРѕРіРѕ СѓСЃРїРµС…Р° (any)',
+      description: 'РРґС‘С‚ РґР°Р»СЊС€Рµ СЃСЂР°Р·Сѓ, РєР°Рє С‚РѕР»СЊРєРѕ СѓСЃРїРµС€РЅРѕ Р·Р°РІРµСЂС€РёС‚СЃСЏ С…РѕС‚СЏ Р±С‹ РѕРґРЅР° РІС…РѕРґСЏС‰Р°СЏ РІРµС‚РєР°.',
     },
   ];
   public readonly mcpArgsPlaceholder = '{"name": "{{task.id}}.png"}';
@@ -872,10 +884,10 @@ export class WorkflowInspectorComponent implements OnChanges {
   private openDeleteNodeConfirm(target: EventTarget, node: WorkflowNode): void {
     this.confirm.confirm({
       target,
-      message: `Удалить блок «${node.label}» и все связанные переходы?`,
+      message: `РЈРґР°Р»РёС‚СЊ Р±Р»РѕРє В«${node.label}В» Рё РІСЃРµ СЃРІСЏР·Р°РЅРЅС‹Рµ РїРµСЂРµС…РѕРґС‹?`,
       icon: 'pi pi-exclamation-triangle',
-      acceptLabel: 'Удалить',
-      rejectLabel: 'Отмена',
+      acceptLabel: 'РЈРґР°Р»РёС‚СЊ',
+      rejectLabel: 'РћС‚РјРµРЅР°',
       acceptButtonProps: { severity: 'danger', size: 'small' },
       rejectButtonProps: { severity: 'secondary', outlined: true, size: 'small' },
       accept: () => this.deleteNode.emit(node.id),
@@ -885,10 +897,10 @@ export class WorkflowInspectorComponent implements OnChanges {
   private openDeleteEdgeConfirm(target: EventTarget, edge: WorkflowEdge): void {
     this.confirm.confirm({
       target,
-      message: `Удалить переход «${edge.label || edge.on}»?`,
+      message: `РЈРґР°Р»РёС‚СЊ РїРµСЂРµС…РѕРґ В«${edge.label || edge.on}В»?`,
       icon: 'pi pi-exclamation-triangle',
-      acceptLabel: 'Удалить',
-      rejectLabel: 'Отмена',
+      acceptLabel: 'РЈРґР°Р»РёС‚СЊ',
+      rejectLabel: 'РћС‚РјРµРЅР°',
       acceptButtonProps: { severity: 'danger', size: 'small' },
       rejectButtonProps: { severity: 'secondary', outlined: true, size: 'small' },
       accept: () => this.deleteEdge.emit(edge.id),
@@ -897,7 +909,7 @@ export class WorkflowInspectorComponent implements OnChanges {
 
   public get agentOptions() {
     return this.settings.agents.map(a => ({
-      label: `${a.name || a.role} · ${a.model || 'без модели'}`,
+      label: `${a.name || a.role} В· ${a.model || 'Р±РµР· РјРѕРґРµР»Рё'}`,
       value: a.id,
     }));
   }

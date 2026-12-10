@@ -375,3 +375,24 @@ test('S1: WORKFLOW_PRESETS order, graphs, versions, legacy fromSettings and expl
   const resolvedLegacy = WorkflowEngine.resolveGraph(base);
   assert.deepEqual(resolvedLegacy, baseline.legacyCases.basic);
 });
+
+test('context mode is an explicit node property with three valid values', () => {
+  const settings = { ...structuredClone(DEFAULT_AUTOMATION_SETTINGS), repositoryPath: '/project',
+    connections: [{ id: 'native', label: 'Native CLI', kind: 'native' as const, supportsImages: false }],
+    agents: [{ id: 'dev', role: 'developer' as const, runner: 'codex' as const, connectionId: 'native', model: 'm', instructions: '' }],
+    pipeline: ['dev'], checks: [{ command: 'npm', args: ['test'] }] };
+  const graph = (contextMode?: string) => ({ version: 1 as const, id: 'g', name: 'Graph', entryNodeId: 'n1',
+    nodes: [{ id: 'n1', kind: 'agent' as const, label: 'Разработчик', position: { x: 0, y: 0 }, profileId: 'dev',
+      role: 'developer' as const, accessMode: 'write' as const, ...(contextMode ? { contextMode } : {}) }],
+    edges: [], policies: { requireCheckAfterWrite: false, requireCycleLimits: true } });
+  for (const mode of ['fresh', 'continue', 'blind']) {
+    const sanitized = WorkflowGraphValidator.sanitize(graph(mode) as never) as { nodes: { contextMode?: string }[] };
+    assert.equal(sanitized.nodes[0].contextMode, mode, mode + ' survives sanitizing');
+  }
+  const clean = WorkflowGraphValidator.sanitize(graph() as never) as { nodes: { contextMode?: string }[] };
+  assert.equal(clean.nodes[0].contextMode, undefined, 'the default is not stored');
+  const issues = WorkflowGraphValidator.validate(graph('stale') as never, settings as never);
+  assert.equal(issues.some(issue => issue.code === 'INVALID_CONTEXT_MODE'), true, 'an unknown mode is rejected');
+  const okIssues = WorkflowGraphValidator.validate(graph('continue') as never, settings as never);
+  assert.equal(okIssues.some(issue => issue.code === 'INVALID_CONTEXT_MODE'), false);
+});
