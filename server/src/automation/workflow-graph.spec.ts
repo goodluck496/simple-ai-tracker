@@ -336,7 +336,7 @@ test('S1: WORKFLOW_PRESETS order, graphs, versions, legacy fromSettings and expl
     saboteurTestRun: { command: 'node', args: ['test.mjs', '{files}'] },
   });
 
-  assert.equal(WORKFLOW_PRESETS.length, 13);
+  assert.equal(WORKFLOW_PRESETS.length, 14);
   assert.deepEqual(WORKFLOW_PRESETS.map((p) => p.id), baseline.presetIds);
 
   for (const preset of WORKFLOW_PRESETS) {

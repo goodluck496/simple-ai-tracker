@@ -198,6 +198,15 @@ export function processStageOutcome(deps: StageOutcomeDeps, input: StageOutcomeI
     } else updated.mergeMessage = outcome.commitMessage;
   }
 
+  // A plan may be reviewed by several critics in a row: the proposal survives until the last one
+  // passes and only then leaves the run snapshot.
+  if (reviewingPlan && outcome.verdict === AgentVerdict.Pass) {
+    const nextIsPlanReviewer = explicitGraph
+      ? Boolean(passEdge && explicitGraph.nodes.find(node => node.id === passEdge.to && node.kind === WorkflowNodeKind.Agent && node.role === AgentRole.PlanReviewer))
+      : roles[run.stage + 1] === AgentRole.PlanReviewer;
+    if (!nextIsPlanReviewer) updated.planProposal = undefined;
+  }
+
   if (EVIDENCE_AGENT_ROLES.includes(profile.role) || PipelinePolicy.checkAt(run.settings, run.stage, run.feature, Boolean(run.dag))) {
     deps.tasks.addAttachment(taskId, {
       kind: 'report',
