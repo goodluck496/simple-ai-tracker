@@ -134,7 +134,9 @@ export function buildStagePrompt(input: StagePromptInput): string {
   const taskId = (context as { id: string }).id;
   const checklist = milestones.length ? milestones : planMilestonesOf(context);
   const milestoneBlock = isReadOnlyStage ? '' : Milestones.promptBlock(checklist);
-  const contextBlock = contextMode === 'continue'
+  // Continue only claims what the worker can show: closed steps and touched files of the previous
+  // stage. Without a checklist there is nothing to continue, so the block stays out.
+  const contextBlock = contextMode === 'continue' && checklist.length
     ? '\nCONTINUE THE SAME WORK: you are not starting over. Closed steps stay closed; pick up the remaining milestones listed above, reuse the files you already touched and do not repeat finished research. Keep appending marks to ' + MILESTONE_LIMITS.file + '.\n'
     : contextMode === 'blind'
       ? '\nBLIND CONTEXT: you see only the task and its acceptance criteria on purpose. Judge the current worktree on its own merits and do not wait for another role\'s report.\n'
