@@ -6,7 +6,7 @@ import os from 'node:os';
 import { createContainer } from '../bootstrap/container.js';
 import { SilentLogger } from '../core/logger.js';
 import { AutomationSettingsValidator } from './settings.js';
-import { DEFAULT_AUTOMATION_SETTINGS, type AutomationSettings } from '../../../shared/automation/contracts.js';
+import { AUTOMATION_TIMING, DEFAULT_AUTOMATION_SETTINGS, type AutomationSettings } from '../../../shared/automation/contracts.js';
 import { WORKFLOW_LIBRARY_LIMITS, type WorkflowGraph } from '../../../shared/automation/workflow-graph.js';
 import { checkFingerprint } from './check-evidence.js';
 import { randomUUID } from 'node:crypto';
@@ -183,7 +183,7 @@ test('queued runs snapshot settings, fence workers, survive service access and r
     assert.notEqual(resumed.leaseToken, run.leaseToken);
     assert.equal(resumed.startedAt, '2026-10-25T00:00:00.000Z');
     assert.equal(resumed.attemptStartedAt, now);
-    now = '2026-10-25T00:04:00.000Z';
+    now = new Date(Date.parse(resumed.attemptStartedAt!) + AUTOMATION_TIMING.leaseMs + 1000).toISOString();
     assert.equal(service.claim('worker-3'), null);
     assert.equal(service.detail(run.id).run.status, 'interrupted');
     assert.equal(service.detail(run.id).run.finishedAt, now);
