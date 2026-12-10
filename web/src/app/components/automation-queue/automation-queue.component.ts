@@ -633,16 +633,32 @@ export class AutomationQueueComponent implements OnInit {
     });
     effect(() => {
       const items = this.snapshot().items;
-      if (!this.metricsMode() && !this.selectedId() && items.length > 0) {
-        const first = this.historyMode()
-          ? HISTORY_LANES.map(lane => this.items(lane)[0]).find(Boolean)
-          : items.find(item => QueuePresentation.lane(item) === 'running') ?? items[0];
+      if (this.metricsMode() || items.length === 0) return;
+      const routed = this.selectedId();
+      if (routed && !items.some(item => item.id === routed)) {
+        // The URL can name a run that is not in this list: it finished, moved between queue and
+        // history, or was deleted. Without a fallback the page keeps a phantom selection and every
+        // action on it (open run, diff, resume) silently does nothing.
+        const fallback = this.fallbackRun();
+        if (fallback) {
+          this.select(fallback.id);
+          return;
+        }
+      }
+      if (!routed) {
+        const first = this.fallbackRun();
         if (first) {
           this.selectedId.set(first.id);
           this.selectedCache.set(first);
         }
       }
     });
+  }
+  /** The run to show when the URL names nothing usable: the newest one of the current view. */
+  private fallbackRun() {
+    return this.historyMode()
+      ? HISTORY_LANES.map(lane => this.items(lane)[0]).find(Boolean)
+      : this.snapshot().items.find(item => QueuePresentation.lane(item) === 'running') ?? this.snapshot().items[0];
   }
   private clearRun(): void {
     this.selectedId.set(null);
