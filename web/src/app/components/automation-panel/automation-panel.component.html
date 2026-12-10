@@ -570,11 +570,37 @@
                         <input pInputText [(ngModel)]="agent.nativeProfile" [ngModelOptions]="{ standalone: true }" />
                         <small class="field-hint">Профиль dsh — это окружение. Создать профиль: npx tsx scripts/setup-dsh-profile.ts sat-agent</small>
                       </label>
-                      <label class="extra-field">
-                        <span>Провайдер dsh (закрепляет модель)</span>
-                        <input pInputText [(ngModel)]="agent.nativeProvider" [ngModelOptions]="{ standalone: true }" placeholder="deepseek-official" />
-                        <small class="field-hint">Вместе с «Модель» задаёт модель, которая реально запустится: воркер пишет оверлей <code>--patch</code> и проверяет фактическую модель профиля. Без провайдера действует модель из профиля.</small>
-                      </label>
+                      <div class="agent-fields-grid">
+                        <label>
+                          <span>Провайдер dsh (закрепляет модель)</span>
+                          <p-select [options]="dshProviderOptions" optionLabel="label" optionValue="value"
+                            [ngModel]="agent.nativeProvider" [ngModelOptions]="{ standalone: true }"
+                            (ngModelChange)="setDshProvider(agent, $event)" [showClear]="true"
+                            placeholder="из профиля" ariaLabel="Провайдер DeepSeek Harness" appendTo="body" scrollHeight="16rem" />
+                        </label>
+                        <label class="grow-field">
+                          <span>Модель dsh</span>
+                          @if (dshModelOptions(agent.nativeProvider).length) {
+                            <p-select [options]="dshModelOptions(agent.nativeProvider)" optionLabel="label" optionValue="value"
+                              [ngModel]="agent.model" [ngModelOptions]="{ standalone: true }"
+                              (ngModelChange)="agent.model = $event"
+                              [filter]="true" placeholder="модель профиля" ariaLabel="Модель DeepSeek Harness" appendTo="body" />
+                          } @else {
+                            <p-select [options]="[]" [ngModel]="agent.model" [ngModelOptions]="{ standalone: true }"
+                              placeholder="модель профиля" ariaLabel="Модель DeepSeek Harness" appendTo="body" />
+                          }
+                        </label>
+                      </div>
+                      <div class="agent-model-tools">
+                        <button pButton severity="secondary" size="small" type="button" icon="pi pi-refresh"
+                          (click)="loadDshCatalog(agent)" [disabled]="projectBusy || !agent.nativeProfile"
+                          title="Прочитать провайдеров и модели профиля dsh на worker">Обновить каталог dsh</button>
+                        <span class="model-status-text">
+                          {{ dshCatalogStatus }}
+                          @if (agent.nativeProvider && dshProviderFree(agent.nativeProvider)) { · бесплатный провайдер }
+                        </span>
+                      </div>
+                      <small class="field-hint">Провайдер и модель задают то, что реально запустится: воркер пишет оверлей <code>--patch</code> и проверяет фактическую модель профиля. Без провайдера действует модель из профиля.</small>
                     }
                     @if (agent.runner === runnerId.Custom) {
                       <div class="custom-runner-fields">

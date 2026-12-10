@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { PostOperationRunner } from './post-operation-runner.js';
 import { ProcessExecutor } from '../runners/process-executor.js';
+import { DshCli } from '../runners/dsh-cli.js';
 import type { TrackerChannel } from './mcp-client.js';
 import { AutomationTool } from '../../../../shared/automation/protocol.js';
 import { ProjectAction, PROJECT_LIMITS, isProjectScript, packageScript, type PreviewPatch, type ProjectInput, type ProjectRequest, type ProjectResult } from '../../../../shared/automation/project.js';
@@ -49,6 +50,12 @@ export class ProjectWorker {
     if (input.action === ProjectAction.Models) {
       if (!input.catalog) throw new Error('Не указано подключение моделей.');
       return { path: '', models: await this.models.list(input.catalog) };
+    }
+    if (input.action === ProjectAction.DshCatalog) {
+      if (!DshCli.isProfileName(input.nativeProfile)) throw new Error('Укажите имя профиля DeepSeek Harness на worker.');
+      const launcher = DshCli.resolve();
+      const profile = await DshCli.inspect(launcher, input.nativeProfile, this.executor);
+      return { path: '', dshProviders: profile.providers ?? [] };
     }
     if (input.action === ProjectAction.PickFolder) {
       const selected = await this.picker.pick(input.path);

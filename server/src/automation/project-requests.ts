@@ -46,6 +46,9 @@ export class ProjectRequests {
     if (input.action === ProjectAction.ProbeMcp && (!validMcp(input.mcp) || (input.mcp.command !== undefined && !input.path.trim()))) {
       throw new TrackerError('VALIDATION_FAILED', 'Укажите каталог проекта и параметры сервера MCP.');
     }
+    if (input.action === ProjectAction.DshCatalog && !/^[A-Za-z0-9][\w.-]{0,63}$/.test(input.nativeProfile ?? '')) {
+      throw new TrackerError('VALIDATION_FAILED', 'Укажите имя профиля DeepSeek Harness на worker.');
+    }
     if (input.action === ProjectAction.Models || input.action === ProjectAction.UnloadOllama) {
       if (!input.catalog || !RUNNER_IDS.includes(input.catalog.runner)) throw new TrackerError('VALIDATION_FAILED', 'Укажите исполнитель и подключение моделей.');
       const connection = new AutomationSettingsValidator().validate({ ...structuredClone(DEFAULT_AUTOMATION_SETTINGS), connections: [input.catalog.connection] }).connections[0];
@@ -74,6 +77,7 @@ export class ProjectRequests {
       }
       if ((!internal || runScript) && state.requests.some((r) => r.status === ProjectRequestStatus.Queued || r.status === ProjectRequestStatus.Running)) throw new TrackerError('CONFLICT', 'Предыдущий запрос к worker ещё выполняется.');
       const request: ProjectRequest = { action: input.action, path: input.path, baseBranch: input.baseBranch, newBranch: input.newBranch, catalog, model: input.action === ProjectAction.UnloadOllama ? input.model : undefined, cleanup: input.cleanup, diff: input.diff,
+        ...(input.action === ProjectAction.DshCatalog ? { nativeProfile: input.nativeProfile } : {}),
         ...(input.action === ProjectAction.PreviewPatch ? { previewPatch: input.previewPatch } : {}),
         ...(input.action === ProjectAction.ProbeMcp ? {mcp: input.mcp, mcpSecretEnvelope: envelope} : {}),
         ...(runScript ? { script: input.script } : {}),

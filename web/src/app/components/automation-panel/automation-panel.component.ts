@@ -50,6 +50,7 @@ import { WorkerLaunchCommand, DEFAULT_TRACKER_CONTAINER } from '../../../../../s
 import { AGENT_PROFILE_NAME_LIMIT, agentProfileName, AgentTeamProfiles, DEFAULT_ROLE_INSTRUCTIONS } from '../../../../../shared/automation/team-profiles';
 import { PROVIDER_PRESET_LIMITS, ProviderPresets, TeamConsolidation,
   type ProviderPreset, type TeamConsolidationPlan } from '../../../../../shared/automation/provider-presets';
+import { DshCatalog, type DshProviderEntry } from '../../../../../shared/automation/dsh-catalog';
 import { nativeConnectionRunner, stageAuditRunner } from '../../../../../shared/automation/stage-audit';
 import { applyTeam, type BaseTeamState } from '../../../../../shared/automation/base-team';
 import { TaskAutomationReadiness, TASK_STATUS_TITLES, TASK_SELECTION_LIMIT, type TaskReadiness, type TaskLaunchCandidate } from '../../../../../shared/automation/task-readiness';
@@ -1182,6 +1183,41 @@ export class AutomationPanelComponent implements OnInit {
     this.notice = `Роль «${this.profileName(agent)}» переведена на «${preset.name}». Остальные роли не изменены.`;
   }
   public roleName(role: AgentRole): string { return this.roleLabel(role).split(' — ')[0]; }
+
+  // --- Каталог DeepSeek Harness: провайдеры и модели профиля, включая бесплатные ---
+  public dshProviders: DshProviderEntry[] = [];
+  public dshCatalogStatus = '';
+  public get dshProviderOptions(): { label: string; value: string }[] {
+    return this.dshProviders.map(entry => ({
+      label: `${entry.provider} · ${DshCatalog.isFree(entry) ? 'бесплатный/локальный' : 'платный'} · моделей ${entry.models.length}`,
+      value: entry.provider,
+    }));
+  }
+  public dshModelOptions(provider?: string): { label: string; value: string }[] {
+    const entry = DshCatalog.find(this.dshProviders, provider ?? '');
+    return (entry?.models ?? []).map(model => ({ label: model.name ? `${model.id} — ${model.name}` : model.id, value: model.id }));
+  }
+  public dshProviderFree(provider?: string): boolean {
+    const entry = DshCatalog.find(this.dshProviders, provider ?? '');
+    return !!entry && DshCatalog.isFree(entry);
+  }
+  /** Reads the provider catalogue of the profile from the worker (free and paid providers alike). */
+  public loadDshCatalog(agent: AgentProfile): void {
+    if (!agent.nativeProfile) { this.error = 'Сначала укажите профиль DeepSeek Harness на worker.'; return; }
+    this.dshCatalogStatus = 'Загрузка каталога…';
+    void this.project({ action: ProjectAction.DshCatalog, path: this.settings.repositoryPath, nativeProfile: agent.nativeProfile },
+      result => {
+        this.dshProviders = result.dshProviders ?? [];
+        this.dshCatalogStatus = this.dshProviders.length
+          ? `Провайдеров: ${this.dshProviders.length}, моделей: ${this.dshProviders.reduce((sum, entry) => sum + entry.models.length, 0)}`
+          : 'Профиль не объявляет провайдеров';
+      });
+  }
+  public setDshProvider(agent: AgentProfile, provider: string): void {
+    agent.nativeProvider = provider || undefined;
+    const models = this.dshModelOptions(provider);
+    if (models.length && !models.some(model => model.value === agent.model)) agent.model = models[0].value;
+  }
   public applyProviderPreset(): void {
     const id = this.presetSelection || this.settings.activePresetId;
     const preset = this.providerPresets.find(entry => entry.id === id);
