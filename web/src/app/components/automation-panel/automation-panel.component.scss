@@ -755,9 +755,9 @@
 }
 
 .team-master-detail {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 1rem;
+  /* Один блок в потоке — таблица ролей: форма роли живёт в диалоге и раздел не уезжает вниз. */
+  display: block;
+  min-width: 0;
 }
 
 /* Table of agents */
@@ -801,58 +801,29 @@
   margin-top: auto;
 }
 
-/* DETAIL PANEL: Editor form for selected agent */
-.team-detail-panel {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  min-height: 0;
-}
-
-.team-detail-panel .team-agent-editor {
-  flex: 1;
-  display: flex;
-  flex-direction: column;
-  min-height: 0;
-  height: 100%;
-  border-color: color-mix(in srgb, var(--p-primary-color, #38bdf8) 45%, var(--p-content-border-color, #334155));
-  background: rgba(0, 0, 0, 0.2);
+/* FORM: правка роли открывается диалогом поверх таблицы */
+.agent-editor-form {
+  /* Карточка прокручивается внутри модального окна: длинные инструкции и поля dsh не растягивают диалог. */
+  max-height: min(66vh, 40rem);
   overflow-y: auto;
+  padding-right: 0.35rem;
 }
 
-.team-detail-panel .editor-role-subtitle {
-  font-size: 0.76rem;
-  font-weight: 400;
-  color: #94a3b8;
-  padding-left: 0.35rem;
-  border-left: 1px solid var(--p-content-border-color, #334155);
-}
-
-.team-detail-panel .extra-field {
-  display: flex;
-  flex-direction: column;
-  gap: 0.25rem;
-  font-size: 0.78rem;
-  color: #94a3b8;
-}
-
-/* EMPTY STATE: When no agent is selected */
-.team-detail-empty {
-  flex: 1;
+.agent-editor-actions {
   display: flex;
   align-items: center;
-  justify-content: center;
-  padding: 2rem;
-  background: rgba(0, 0, 0, 0.15);
-  border: 1px dashed var(--p-content-border-color, #334155);
-  border-radius: 0.5rem;
-  color: #64748b;
-  font-size: 0.85rem;
-  text-align: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-top: 0.85rem;
+  padding-top: 0.75rem;
+  border-top: 1px solid var(--p-content-border-color, #334155);
 
-  p {
-    margin: 0;
+  .agent-editor-actions-main {
+    display: inline-flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 0.5rem;
   }
 }
 
@@ -1004,18 +975,34 @@
 
 @media (max-width: 700px) {
   .team-master-detail {
-    .team-agent-editor {
-      .agent-fields-grid,
-      .custom-runner-fields {
-        grid-template-columns: minmax(0, 1fr);
-      }
-    }
-
     .add-role-bar {
       flex-direction: column;
       align-items: stretch;
 
       ::ng-deep .p-select,
+      ::ng-deep .p-button {
+        width: 100%;
+      }
+    }
+  }
+
+  .agent-editor-form {
+    max-height: 72vh;
+
+    .agent-fields-grid,
+    .custom-runner-fields {
+      grid-template-columns: minmax(0, 1fr);
+    }
+  }
+
+  .agent-editor-actions {
+    flex-direction: column;
+    align-items: stretch;
+
+    .agent-editor-actions-main {
+      flex-direction: column;
+      align-items: stretch;
+
       ::ng-deep .p-button {
         width: 100%;
       }
@@ -1101,6 +1088,15 @@
       font-size: 0.75rem;
       color: #94a3b8;
     }
+  }
+
+  /* Одиночное поле под сеткой (например, профиль DeepSeek Harness на worker). */
+  .extra-field {
+    display: flex;
+    flex-direction: column;
+    gap: 0.25rem;
+    font-size: 0.78rem;
+    color: #94a3b8;
   }
 }
 

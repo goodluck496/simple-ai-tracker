@@ -135,6 +135,7 @@ export class AutomationPanelComponent implements OnInit {
   private routedTaskId: string | null = null;
   @ViewChild('scrollPane') private scrollPane?: ElementRef<HTMLElement>;
   @ViewChild('firstConnectionName') private firstConnectionName?: ElementRef<HTMLInputElement>;
+  @ViewChild('firstAgentName') private firstAgentName?: ElementRef<HTMLInputElement>;
   private newestConnectionId: string | null = null;
   public readonly profileNameLimit = AGENT_PROFILE_NAME_LIMIT;
   public readonly tabs = AUTOMATION_TABS;
@@ -1097,6 +1098,39 @@ export class AutomationPanelComponent implements OnInit {
     const item = Array.isArray(selection) ? selection[0] : selection;
     if (item?.id) this.selectAgent(item.id);
   }
+  // --- Одна форма-диалог для правки роли: таблица остаётся на месте, форма открывается поверх ---
+  public agentDialogOpen = false;
+  public agentDialogAgentId: string | null = null;
+  /** Strict lookup by id: a removed agent must never be silently replaced by another profile. */
+  public get dialogAgent(): AgentProfile | null {
+    if (!this.agentDialogAgentId) return null;
+    return this.settings.agents.find((entry) => entry.id === this.agentDialogAgentId) ?? null;
+  }
+  public get agentDialogHeader(): string {
+    const agent = this.dialogAgent;
+    return agent ? `Агент: ${this.profileName(agent)}` : 'Агент';
+  }
+  public openAgentDialog(agent: Pick<AgentProfile, 'id'>): void {
+    if (!this.settings.agents.some((entry) => entry.id === agent.id)) return;
+    this.selectAgent(agent.id);
+    this.agentDialogAgentId = agent.id;
+    this.agentDialogOpen = true;
+    afterNextRender(() => {
+      const field = this.firstAgentName?.nativeElement;
+      field?.focus({ preventScroll: true });
+      field?.select();
+    }, { injector: this.injector });
+  }
+  public closeAgentDialog(): void {
+    this.agentDialogOpen = false;
+    this.agentDialogAgentId = null;
+  }
+  /** Панель ролей: создать профиль и сразу открыть его форму в диалоге. */
+  public addAgentFromBar(): void {
+    this.addAgent(this.addRole);
+    const created = this.selectedAgent;
+    if (created) this.openAgentDialog(created);
+  }
   public runnerLabel(runner: RunnerId): string {
     return RUNNER_OPTIONS.find((option) => option.value === runner)?.label ?? runner;
   }
@@ -1174,6 +1208,7 @@ export class AutomationPanelComponent implements OnInit {
   public removeAgent(id: string): void {
     const removedIndex = this.settings.agents.findIndex((entry) => entry.id === id);
     const activeId = this.selectedAgent?.id ?? null;
+    if (this.agentDialogAgentId === id) this.closeAgentDialog();
     this.settings.routingProfileIds = this.settings.routingProfileIds?.filter(profileId => profileId !== id);
     this.settings.agents = this.settings.agents.filter((entry) => entry.id !== id);
     this.toggleStage(id, false);
@@ -1344,7 +1379,10 @@ export class AutomationPanelComponent implements OnInit {
     this.consolidationRows = [];
     this.notice = `Команда свёрнута: ${plan.removed.length} дублей убрано, ролей осталось ${this.settings.agents.length}. Сохраните настройки проекта.`;
   }
-  public save(): void { void this.act(async () => {
+  public save(): void { void this.act(() => this.persistSettings()); }
+  /** Диалог роли: сохраняет настройки и закрывается только после успешного ответа сервера. */
+  public saveAgentDialog(): void { void this.act(async () => { await this.persistSettings(); this.closeAgentDialog(); }); }
+  private async persistSettings(): Promise<void> {
     if (!this.taskTeamReady) throw new Error('Сначала дождитесь загрузки команды выбранной задачи.');
     if (this.settingsScope === 'task') {
       if (!this.selectedTask) throw new Error('Выберите задачу для настройки команды.');
@@ -1361,7 +1399,7 @@ export class AutomationPanelComponent implements OnInit {
       this.notice = 'Настройки проекта сохранены.';
     }
     this.repairNotice = '';
-  }); }
+  }
   public launchGraphChoice = '';
   public launchPreviewBusy = false;
   public launchPreview?: { taskId: string; choice: string; firstNode: string | null; profiles: { id: string; role: string; model: string }[]; problems: string[] };

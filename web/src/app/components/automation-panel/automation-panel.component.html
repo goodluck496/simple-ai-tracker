@@ -367,7 +367,7 @@
                   <p-button label="Собрать базовую команду" severity="secondary" size="small" icon="pi pi-plus" (onClick)="buildBaselineTeam()" />
                 }
               </div>
-              <p class="card-hint">Одна строка — одна роль. Провайдер (подключение + модель) задаётся для всей команды пресетом; навыки, MCP и инструкции принадлежат роли и настраиваются один раз.</p>
+              <p class="card-hint">Одна строка — одна роль. Провайдер (подключение + модель) задаётся для всей команды пресетом; навыки, MCP и инструкции принадлежат роли и настраиваются один раз. Нажмите строку, чтобы открыть форму роли.</p>
             </div>
             <div class="team-master-detail">
               <!-- MASTER: Table of agents -->
@@ -435,9 +435,11 @@
                       </ng-template>
                       <ng-template #body let-row let-rowIndex="rowIndex">
                         <tr [pSelectableRow]="row" [pSelectableRowIndex]="rowIndex"
-                          (click)="selectAgent(row.id)"
+                          tabindex="0"
+                          (click)="openAgentDialog(row)"
+                          (keydown.enter)="openAgentDialog(row)"
                           [class.team-row-active]="selectedAgent?.id === row.id"
-                          [attr.aria-label]="'Профиль агента: ' + profileName(row)">
+                          [attr.aria-label]="'Профиль агента: ' + profileName(row) + ' — открыть форму'">
                           <td class="col-profile">
                             <span class="team-cell-primary" [title]="profileName(row)">{{ profileName(row) }}</span>
                           </td>
@@ -488,26 +490,19 @@
 
                 <div class="add-role-bar">
                   <p-select [options]="roleOptions" optionLabel="label" optionValue="value" [(ngModel)]="addRole" ariaLabel="Добавить роль" appendTo="body" scrollHeight="12rem" />
-                  <p-button label="Добавить агента" severity="secondary" size="small" icon="pi pi-plus" (onClick)="addAgent(addRole)" />
+                  <p-button label="Добавить агента" severity="secondary" size="small" icon="pi pi-plus" (onClick)="addAgentFromBar()" />
                 </div>
               </div>
 
-              <!-- DETAIL: Editor form for selected agent -->
-              @if (selectedAgent; as agent) {
-                <div class="team-detail-panel" [attr.aria-label]="'Редактирование агента: ' + profileName(agent)">
-                  <div class="agent-config-card team-agent-editor">
-                    <div class="agent-card-header">
-                      <div class="agent-role-badge">
-                        <i class="pi pi-user" aria-hidden="true"></i>
-                        <strong>{{ profileName(agent) }}</strong>
-                        <span class="editor-role-subtitle">{{ roleLabel(agent.role) }}</span>
-                      </div>
-                    </div>
-
+              <!-- РОЛЬ: форма правится диалогом поверх таблицы, чтобы раздел не уезжал вниз -->
+              <p-dialog [header]="agentDialogHeader" [visible]="agentDialogOpen" (visibleChange)="!$event && closeAgentDialog()"
+                [modal]="true" [dismissableMask]="true" [style]="{ width: '52rem' }" [breakpoints]="{ '700px': '94vw' }">
+                @if (dialogAgent; as agent) {
+                  <div class="agent-config-card agent-editor-form" [attr.aria-label]="'Редактирование агента: ' + profileName(agent)">
                     <div class="agent-fields-grid">
                       <label class="profile-name-field">
                         <span>Название профиля</span>
-                        <input pInputText [(ngModel)]="agent.name" [ngModelOptions]="{ standalone: true }" [maxlength]="profileNameLimit" [placeholder]="profileName(agent)" />
+                        <input #firstAgentName pInputText [(ngModel)]="agent.name" [ngModelOptions]="{ standalone: true }" [maxlength]="profileNameLimit" [placeholder]="profileName(agent)" aria-label="Название профиля агента" />
                       </label>
                       <label>
                         <span>Роль</span>
@@ -610,12 +605,15 @@
                       </div>
                     }
                   </div>
-                </div>
-              } @else {
-                <div class="team-detail-empty" role="status">
-                  <p>Выберите агента в таблице слева для редактирования его параметров.</p>
-                </div>
-              }
+                  <div class="agent-editor-actions">
+                    <p-button label="Удалить агента" severity="danger" size="small" [text]="true" icon="pi pi-trash" (onClick)="confirmRemoveAgent($event, agent)" />
+                    <div class="agent-editor-actions-main">
+                      <p-button label="Готово" severity="secondary" size="small" (onClick)="closeAgentDialog()" />
+                      <p-button [label]="settingsScope === 'task' ? 'Сохранить команду задачи' : 'Сохранить настройки проекта'" size="small" [disabled]="busy" (onClick)="saveAgentDialog()" />
+                    </div>
+                  </div>
+                }
+              </p-dialog>
             </div>
           </div>
 
