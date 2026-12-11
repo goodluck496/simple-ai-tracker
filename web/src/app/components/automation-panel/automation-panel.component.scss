@@ -986,7 +986,8 @@
     }
   }
 
-  .agent-editor-form {
+  /* Двойной класс: правило должно перебивать `.agent-config-card .agent-fields-grid` ниже по файлу. */
+  .agent-config-card.agent-editor-form {
     max-height: 72vh;
 
     .agent-fields-grid,
