@@ -71,6 +71,18 @@ test('presets are derived from the team bindings once, named after connection an
   assert.equal(ProviderPresets.list(team(agents, ['a'])).length, 2, 'derived presets are available without saved ones');
 });
 
+test('roles without a model produce no preset and never leak a null into the list', () => {
+  const draft = profile('n', AgentRole.Developer, 'codex', '');
+  assert.deepEqual(ProviderPresets.fromTeam([draft], connections()), [], 'incomplete role yields no preset');
+  const presets = ProviderPresets.fromTeam([draft, profile('a', AgentRole.Analyst, 'codex', 'gpt-5')], connections());
+  assert.deepEqual(presets.map(entry => [entry.id, entry.name]), [['preset-1', 'Codex CLI · gpt-5']],
+    'numbering skips the incomplete role without duplicating ids');
+  const list = ProviderPresets.list(team([draft, profile('d', AgentRole.Tester, 'local', 'qwen3')], ['d', 'n']));
+  assert.ok(list.every(entry => !!entry && typeof entry.id === 'string'), 'every listed preset is usable');
+  assert.deepEqual(list.map(entry => entry.id), ['preset-1']);
+  assert.equal(ProviderPresets.active(team([draft], ['n'])), undefined, 'a team of drafts has no active preset');
+});
+
 test('consolidation collapses provider duplicates per role and remaps the route', () => {
   const agents = [
     profile('a-codex', AgentRole.Analyst, 'codex', 'gpt-5'), profile('a-local', AgentRole.Analyst, 'local', 'qwen3'),

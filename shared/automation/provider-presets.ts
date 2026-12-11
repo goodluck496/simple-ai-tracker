@@ -75,11 +75,14 @@ export class ProviderPresets {
       const key = ProviderPresets.key(binding);
       if (seen.has(key)) continue;
       seen.add(key);
-      presets.push(ProviderPresets.normalize({
+      const preset = ProviderPresets.normalize({
         ...binding,
         id: `preset-${presets.length + 1}`,
         name: ProviderPresets.suggestName(binding, connections),
-      })!);
+      });
+      // A role that is not fully configured yet (no model) makes no preset: pushing `null` broke every reader of the list.
+      if (!preset) continue;
+      presets.push(preset);
       if (presets.length >= PROVIDER_PRESET_LIMITS.maxPresets) break;
     }
     return presets;
