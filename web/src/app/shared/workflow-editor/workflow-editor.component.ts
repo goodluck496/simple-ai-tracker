@@ -93,6 +93,10 @@ export class WorkflowEditorComponent implements OnInit, OnChanges, OnDestroy {
 
   public selectedNodeId: string | null = null;
   public selectedEdgeId: string | null = null;
+  /** Инспектор открыт только когда есть что показывать: без выбора его колонка отнимала бы место у графа. */
+  public get inspectorOpen(): boolean {
+    return !!(this.selectedNodeId || this.selectedEdgeId || this.routeDetail);
+  }
   public contextMenuItems: MenuItem[] = [];
   public drillStack: { nodeId: string; label: string }[] = [];
   public readonly maxDrillDepth = 1;
