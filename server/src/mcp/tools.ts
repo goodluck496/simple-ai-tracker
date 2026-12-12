@@ -3,6 +3,7 @@ import { AGENT_TRACKER_READ_TOOLS } from '../../../shared/automation/tracker-acc
 import type { AppContainer } from '../bootstrap/container.js';
 import { isTrackerError } from '../core/errors.js';
 import { automationToolDefinitions, dispatchAutomationTool } from './automation-tools.js';
+import { dispatchKnowledgeTool, knowledgeToolDefinitions } from './knowledge-tools.js';
 import { dispatchTaskDiscussionTool, taskDiscussionToolDefinitions } from './task-discussion-tools.js';
 import { dispatchTaskTool, taskCoreToolDefinitions, taskMetaToolDefinitions } from './task-tools.js';
 import { asString, text, type Args, type McpTextResult, type McpToolDefinition } from './tool-values.js';
@@ -26,6 +27,7 @@ export class TrackerToolRegistry {
     return [
       ...automationToolDefinitions(),
       ...workspaceToolDefinitions(),
+      ...knowledgeToolDefinitions(),
       ...taskCoreToolDefinitions(),
       ...taskDiscussionToolDefinitions(),
       ...taskMetaToolDefinitions(),
@@ -49,7 +51,8 @@ export class TrackerToolRegistry {
       if (name === 'tracker_list_workspaces') {
         return dispatchWorkspaceTool(this.app, name, this.workspace)!;
       }
-      return this.app.workspaceManager.within(asString(args, 'workspace') ?? this.workspace, () => this.dispatch(name, args));
+      const target = asString(args, 'workspace') ?? this.workspace;
+      return this.app.workspaceManager.within(target, () => this.dispatch(name, args, target));
     } catch (error) {
       if (isTrackerError(error)) {
         return text(`Ошибка (${error.code}): ${error.message}`, true);
@@ -58,13 +61,14 @@ export class TrackerToolRegistry {
     }
   }
 
-  private dispatch(name: string, args: Args): McpTextResult {
+  private dispatch(name: string, args: Args, workspace = this.workspace): McpTextResult {
     if (name.startsWith(AUTOMATION_TOOL_PREFIX)) {
       const result = dispatchAutomationTool(this.app, name, args);
       if (result) return result;
     }
     return (
       dispatchWorkspaceTool(this.app, name, this.workspace)
+      ?? dispatchKnowledgeTool(this.app, name, args, workspace)
       ?? dispatchTaskTool(this.app, name, args)
       ?? dispatchTaskDiscussionTool(this.app, name, args)
       ?? text(`Неизвестный инструмент: ${name}`, true)
