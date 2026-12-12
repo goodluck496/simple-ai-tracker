@@ -1,3 +1,4 @@
+import { AgentContexts } from './agent-context.js';
 import type {
   AgentOutcome,
   AgentRun,
@@ -177,6 +178,12 @@ export class AutomationService {
   }
   public extendBudget(id: string, input: unknown): AgentRun { return this.resumeService.extendBudget(id, input); }
 
+  public beginWorkerStage(id: string, token: string, resolver: boolean, input?: import('../../../shared/automation/agent-context.js').AgentContextInput) {
+    return this.stageExecution.beginWorkerStage(id, token, resolver, input);
+  }
+  public agentContext(runId: string, attemptId: string) {
+    return new AgentContexts(this.runs).get(runId, attemptId);
+  }
   public beginStage(id: string, token: string, resolver = false): string { return this.stageExecution.beginStage(id, token, resolver); }
   public checkpoint(id: string, token: string, attemptId: string, value: unknown): StageMemory { return this.stageExecution.checkpoint(id, token, attemptId, value); }
   public usage(id: string, token: string, attemptId: string, usage: unknown, finished: boolean): void { this.stageExecution.usage(id, token, attemptId, usage, finished); }

@@ -1,5 +1,6 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { MEMORY_FILE } from '../../../../shared/automation/agent-context.js';
 import { AgentRole, RunnerId, ProviderKind, TEST_WRITABLE_AGENT_ROLES, WRITABLE_AGENT_ROLES, AGENT_VERDICTS, AUTOMATION_LIMITS, type AgentJob, type AgentRunner, type RunnerResult } from '../../../../shared/automation/contracts.js';
 import { assertTestWritableTarget } from '../worker/test-writable-path.js';
 import { ProcessExecutor, ProcessExecutionError } from './process-executor.js';
@@ -8,7 +9,7 @@ import { UsageParser } from './usage-parser.js';
 import { TokenMeter, type TokenUsage } from '../../../../shared/automation/token-usage.js';
 import { CompactProgress } from '../../../../shared/automation/compact-progress.js';
 import { ProjectMcpTools } from './project-mcp-tools.js';
-import { AGENT_OUTCOME_SCHEMA } from '../../../../shared/automation/outcome-schema.js';
+import { outcomeSchema } from '../../../../shared/automation/outcome-schema.js';
 import { PipelineHelper } from '../pipeline-helper.js';
 import { StageAudit } from './stage-audit.js';
 import { readVisualArtifacts } from '../visual-artifacts.js';
@@ -35,8 +36,8 @@ export class ModelApiRunner implements AgentRunner {
     const url = `${base}${job.connection.kind === ProviderKind.Ollama && !base.endsWith('/v1') ? '/v1' : ''}/chat/completions`;
     const secret = job.connection.credentialEnv ? TaskEnvironment.readCredential(job.connection.credentialEnv) : undefined;
     if (job.connection.credentialEnv && !secret) throw new Error(`Missing worker environment variable: ${job.connection.credentialEnv}`);
-    const fullWritable = WRITABLE_AGENT_ROLES.includes(job.profile.role);
-    const testWritable = TEST_WRITABLE_AGENT_ROLES.includes(job.profile.role);
+    const fullWritable = !job.readOnly && WRITABLE_AGENT_ROLES.includes(job.profile.role);
+    const testWritable = !job.readOnly && TEST_WRITABLE_AGENT_ROLES.includes(job.profile.role);
     const writable = fullWritable || testWritable;
     const isSaboteur = job.profile.role === AgentRole.Saboteur;
     const contents: unknown[] = [{ type: 'text', text: job.prompt }];
@@ -59,12 +60,19 @@ export class ModelApiRunner implements AgentRunner {
     if (job.connection.supportsImages) {
       for (const url of job.reviewImageData ?? []) contents.push({ type: 'image_url', image_url: { url } });
     }
-    const messages: Message[] = [{ role: 'system', content: 'Follow the task instructions and return the requested JSON outcome. Use only the supplied tools. Use save_progress(note) to save findings and implementationPlan, not .sat filesystem writes. inspect_changes() lists changed files, inspect_changes(path) reads a focused current Git diff.' }, { role: 'user', content: contents.length > 1 ? contents : job.prompt }];
+    const messages: Message[] = [{ role: 'system', content: 'Follow the task instructions and return the requested JSON outcome. Use only the supplied tools. Use save_progress(note) to save findings and implementationPlan, pass the complete list of marks in note.milestones instead of writing .sat/milestones.json. inspect_changes() lists changed files, inspect_changes(path) reads a focused current Git diff.' }, { role: 'user', content: contents.length > 1 ? contents : job.prompt }];
     const names: string[] = [...READ_MODEL_TOOLS.filter(name =>
       (name !== ModelTool.RunCheck || (!visual && !isSaboteur && job.settings.checks.length > 0))
       && (name !== ModelTool.Changes || !isSaboteur)),
       ...(!isSaboteur && job.projectMcp?.length ? [ModelTool.Project] : []), ...(job.librarySkills?.length ? ['read_skill'] : []),
       ...(writable ? [ModelTool.WriteFile, ModelTool.EditFile] : []), ModelTool.Finish];
+    if (job.priorTurns?.length) {
+      const history = job.priorTurns.flatMap(({ node, ...outcome }) => [
+        { role: 'user', content: 'Previous workflow stage: ' + node },
+        { role: 'assistant', content: JSON.stringify(outcome) },
+      ]);
+      messages.splice(1, 0, ...history);
+    }
     messages.push({ role: 'system', content: 'When the assigned work is finished or blocked, call finish_task with the actual verdict and evidence as structured arguments. It ends this stage immediately; no prose final answer or extra confirmation is needed. Never report pass when required work or checks are incomplete. The worker independently validates changes and configured checks.' });
     if (visual && contents.length === 1) messages.push({ role: 'system', content: 'No usable screenshot is attached. Review the current implementation through the read tools. Report code-backed findings and distinguish them from unverified rendered appearance.' });
     if (job.projectMcp?.length) messages.push({ role: 'system', content: 'Approved project MCP tools: ' + JSON.stringify(job.projectMcp.map(server => ({ server: server.name, tools: server.tools }))) + '. Call them using call_project_tool(server, tool, arguments). Supported MCP images are attached when this connection supports images. Never claim to inspect omitted content.' });
@@ -80,6 +88,10 @@ export class ModelApiRunner implements AgentRunner {
           type: 'object',
           properties: {
             summary: { type: 'string', description: 'Краткое резюме проделанной работы в одну строку (до 600 символов, без перевода строк)' },
+            ...(fullWritable ? { milestones: { type: 'array', description: 'All completed work-order steps with evidence', items: {
+              type: 'object', properties: { stepId: { type: 'string' }, status: { type: 'string', enum: ['done'] }, evidence: { type: 'string' } },
+              required: ['stepId', 'status', 'evidence'],
+            } } } : {}),
             implementationPlan: { type: 'array', items: { type: 'string' }, description: 'Шаги плана реализации (до 6 пунктов, без перевода строк)' },
             findings: { type: 'array', items: { type: 'string' }, description: 'Ключевые выводы (до 6 пунктов)' },
             completedSteps: { type: 'array', items: { type: 'string' }, description: 'Выполненные шаги (до 6 пунктов)' },
@@ -102,7 +114,7 @@ export class ModelApiRunner implements AgentRunner {
         : name === ModelTool.EditFile ? 'Patch an existing file by replacing exactly one oldText fragment with newText.'
         : name === ModelTool.WriteFile ? 'Create a new file only; use edit_file for existing files.'
         : name === ModelTool.Explore ? 'Use CodeGraph to inspect exactly one symbol such as ExactClass.method.' : `${name} relative to the project worktree.`,
-      parameters: name === ModelTool.Finish ? AGENT_OUTCOME_SCHEMA : parameters(name) } }));
+      parameters: name === ModelTool.Finish ? outcomeSchema(job.requireCodeMap) : parameters(name) } }));
     let usage: TokenUsage | undefined; let missingRequests = 0;
     let calls = 0;
     let formatting = false; let formattingAttempts = 0;
@@ -120,7 +132,7 @@ export class ModelApiRunner implements AgentRunner {
         headers: { 'Content-Type': 'application/json', ...(secret ? { Authorization: `Bearer ${secret}` } : {}) },
         body: JSON.stringify({ model: job.profile.model, messages,
           ...(formatting ? finalFormat === 'json_schema'
-            ? { response_format: { type: 'json_schema', json_schema: { name: 'agent_outcome', strict: true, schema: AGENT_OUTCOME_SCHEMA } } }
+            ? { response_format: { type: 'json_schema', json_schema: { name: 'agent_outcome', strict: true, schema: outcomeSchema(job.requireCodeMap) } } }
             : finalFormat === 'json_object' ? { response_format: { type: 'json_object' } } : {}
             : tools.length ? { tools } : {}),
           ...(job.connection.reasoningEffort ? { reasoning_effort: job.connection.reasoningEffort } : {}), stream: false }) });
@@ -295,7 +307,9 @@ export class ModelApiRunner implements AgentRunner {
         }
       }
 
-      await job.onCheckpoint(normalized);
+      if (raw.milestones !== undefined && !job.readOnly && WRITABLE_AGENT_ROLES.includes(job.profile.role)) {
+        await job.onCheckpoint(normalized, raw.milestones);
+      } else await job.onCheckpoint(normalized);
       return { saved: true };
     }
     if (name === ModelTool.Changes) {
@@ -332,12 +346,13 @@ export class ModelApiRunner implements AgentRunner {
       return { exitCode: 0 };
     }
     const relative = typeof args.path === 'string' ? args.path : '.';
-    const file = await this.safePath(job.cwd, relative, name === ModelTool.WriteFile);
+    const memory = name === ModelTool.ReadFile && relative === MEMORY_FILE ? job.implementationMemory : undefined;
+    const file = memory ? '' : await this.safePath(job.cwd, relative, name === ModelTool.WriteFile);
     if (name === ModelTool.ListFiles) return (await fs.readdir(file, { withFileTypes: true }))
       .filter((entry) => !EXCLUDED_DIRECTORY_NAMES.has(entry.name)).slice(0, 200).map((entry) => ({ name: entry.name, directory: entry.isDirectory() }));
     if (name === ModelTool.ReadFile) {
-      if ((await fs.stat(file)).size > MAX_FILE_BYTES) throw new Error('File is too large; read a smaller file.');
-      const lines = (await fs.readFile(file, 'utf8')).split(/\r?\n/);
+      if (!memory && (await fs.stat(file)).size > MAX_FILE_BYTES) throw new Error('File is too large; read a smaller file.');
+      const lines = (memory || await fs.readFile(file, 'utf8')).split(/\r?\n/);
       const start = Number(args.startLine ?? 1); const requestedEnd = Number(args.endLine ?? start + 39);
       if (!Number.isSafeInteger(start) || !Number.isSafeInteger(requestedEnd) || start < 1 || requestedEnd < start)
         throw new Error(`Invalid read range for ${relative}: startLine=${start}, endLine=${requestedEnd}. Use integer lines with 1 <= startLine <= endLine; up to 40 lines are returned.`);
@@ -348,7 +363,7 @@ export class ModelApiRunner implements AgentRunner {
         content: lines.slice(start - 1, end).join('\n') };
     }
     if (name === ModelTool.EditFile) {
-      if (!WRITABLE_AGENT_ROLES.includes(job.profile.role) && !TEST_WRITABLE_AGENT_ROLES.includes(job.profile.role)) {
+      if (job.readOnly || (!WRITABLE_AGENT_ROLES.includes(job.profile.role) && !TEST_WRITABLE_AGENT_ROLES.includes(job.profile.role))) {
         throw new Error(`Role ${job.profile.role} is not permitted to edit files.`);
       }
       if (TEST_WRITABLE_AGENT_ROLES.includes(job.profile.role)) {
@@ -378,7 +393,7 @@ export class ModelApiRunner implements AgentRunner {
       return { saved: relative, edited: true };
     }
     if (name === ModelTool.WriteFile) {
-      if (!WRITABLE_AGENT_ROLES.includes(job.profile.role) && !TEST_WRITABLE_AGENT_ROLES.includes(job.profile.role)) {
+      if (job.readOnly || (!WRITABLE_AGENT_ROLES.includes(job.profile.role) && !TEST_WRITABLE_AGENT_ROLES.includes(job.profile.role))) {
         throw new Error(`Role ${job.profile.role} is not permitted to write files.`);
       }
       if (TEST_WRITABLE_AGENT_ROLES.includes(job.profile.role)) {

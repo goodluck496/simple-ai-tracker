@@ -33,7 +33,7 @@ import {
 import { WorkflowEngine } from '../../../../../shared/automation/workflow-engine';
 import { compareWorkflowGraphs, type WorkflowDifference } from '../../../../../shared/automation/workflow-diff';
 import { AgentPlaybooks } from '../../../../../shared/automation/agent-playbooks';
-import { WORKFLOW_PRESETS } from '../../../../../shared/automation/workflow-migration';
+import { TASK_PRESETS, taskPresetSummary } from '../../../../../shared/automation/migrations/task-presets';
 import { WorkflowLibrary } from '../../../../../shared/automation/workflow-library';
 import {
   WorkflowRetarget,
@@ -153,7 +153,7 @@ export class WorkflowEditorComponent implements OnInit, OnChanges, OnDestroy {
   private simState?: WorkflowRunState;
   private simTick = 0;
 
-  public readonly presetOptions = WORKFLOW_PRESETS.map(p => ({ label: p.name, value: p.id }));
+  public readonly presetOptions = TASK_PRESETS.map(p => ({ label: p.name, value: p.id }));
   public readonly addNodeOptions: { label: string; value: WorkflowNodeKind; icon: string; color: string; description: string }[] = [
     {
       label: 'ИИ-Агент',
@@ -388,7 +388,7 @@ export class WorkflowEditorComponent implements OnInit, OnChanges, OnDestroy {
 
   public previewPreset(): void {
     if (!this.editable || !this.presetChoice) return;
-    const preset = WORKFLOW_PRESETS.find(p => p.id === this.presetChoice);
+    const preset = TASK_PRESETS.find(p => p.id === this.presetChoice);
     if (!preset) return;
     let graph: WorkflowGraph;
     try {
@@ -401,7 +401,7 @@ export class WorkflowEditorComponent implements OnInit, OnChanges, OnDestroy {
     const included = new Set(graph.nodes.flatMap(node => node.kind === WorkflowNodeKind.Agent ? [node.profileId] : []));
     const omittedProfiles = [...new Set(this.currentGraph.nodes.flatMap(node =>
       node.kind === WorkflowNodeKind.Agent && !included.has(node.profileId) ? [this.profileLabel(node.profileId)] : []))];
-    this.presetPreview = { graph, description: preset.description, omittedProfiles };
+    this.presetPreview = { graph, description: preset.description + ' ' + taskPresetSummary(graph), omittedProfiles };
     this.showPresetPreview = true;
   }
 
@@ -1321,6 +1321,17 @@ export class WorkflowEditorComponent implements OnInit, OnChanges, OnDestroy {
   }
 
   private subtitleFor(node: WorkflowNode): string {
+    if (node.kind === WorkflowNodeKind.Agent) {
+      const gate = this.run?.planGate;
+      if (node.role === 'developer' && node.accessMode === 'read-only') {
+        const progress = gate?.nodeId === node.id ? gate : undefined;
+        return `План ${progress?.rounds ?? 0}/${node.planRounds ?? 2} · шагов ${progress?.steps ?? 0}/${node.minPlanSteps ?? 2} мин.`;
+      }
+      if (node.role === 'plan-reviewer' && gate?.reviews.includes(node.id)) return '✓ План одобрен';
+      if (node.accessMode !== 'read-only' && this.currentGraph.nodes.some(n => n.kind === 'agent' && n.role === 'developer' && n.accessMode === 'read-only')) {
+        return gate?.approvedKey ? `🟢 План принят · ${gate.completedSteps?.length ?? 0}/${gate.steps}` : '🔴 Ожидает утверждения плана';
+      }
+    }
     switch (node.kind) {
       case WorkflowNodeKind.Agent: {
         const profile = this.settings.agents.find(a => a.id === node.profileId);

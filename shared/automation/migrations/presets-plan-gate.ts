@@ -61,7 +61,7 @@ export const requirementsToPlanPreset: WorkflowPresetDescriptor = {
     }
 
     if (hasAnalyst) {
-      nodes.push(agentNode('rp-analyst', analyst, AgentRole.Analyst, 'Аналитик', 60, BASE_Y));
+      nodes.push({ ...agentNode('rp-analyst', analyst, AgentRole.Analyst, 'Аналитик', 60, BASE_Y), requireCodeMap: true });
       edges.push({ id: 'rp-e-analyst-plan', from: 'rp-analyst', to: 'rp-dev-plan', on: WorkflowEdgeTrigger.Pass, label: 'Требования собраны' });
       if (planReviewer) {
         // Requirements get their own gate, so a vague task is fixed before anyone plans the code.

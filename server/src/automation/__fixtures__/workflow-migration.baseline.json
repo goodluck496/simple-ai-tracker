@@ -1457,7 +1457,8 @@
             "position": {
               "x": 60,
               "y": 90
-            }
+            },
+            "requireCodeMap": true
           },
           {
             "id": "cx-dev",
@@ -1661,7 +1662,7 @@
           "requireCycleLimits": true
         }
       },
-      "version": "wf-58a9ac741c2daaa8"
+      "version": "wf-f4832a92c0312c26"
     },
     "requirements-plan-gate": {
       "graph": {
@@ -1737,7 +1738,8 @@
             "position": {
               "x": 60,
               "y": 90
-            }
+            },
+            "requireCodeMap": true
           },
           {
             "id": "rp-req-review",
@@ -1856,7 +1858,7 @@
           "requireCycleLimits": true
         }
       },
-      "version": "wf-299f33a532b939e9"
+      "version": "wf-fba6fffbdd2262ff"
     },
     "plan-review-panel": {
       "graph": {
@@ -1920,7 +1922,8 @@
             "position": {
               "x": -320,
               "y": 90
-            }
+            },
+            "requireCodeMap": true
           },
           {
             "id": "rp-critic-code",
@@ -1933,7 +1936,7 @@
               "x": 420,
               "y": 90
             },
-            "description": "Проверь план как инженер: точки входа, файлы и символы существуют, шаги исполн��мы и упорядочены, у каждого шага есть проверка, нет скрытых зависимостей и забытых потребителей. Требуй конкретики: путь, символ, что меняется."
+            "description": "Проверь план как инженер: точки входа, файлы и символы существуют, шаги исполнимы и упорядочены, у каждого шага есть проверка, нет скрытых зависимостей и забытых потребителей. Требуй конкретики: путь, символ, что меняется."
           },
           {
             "id": "rp-critic-requirements",
@@ -2082,7 +2085,7 @@
           "requireCycleLimits": true
         }
       },
-      "version": "wf-f5afc48c41e753f0"
+      "version": "wf-92c953d423b87658"
     }
   },
   "legacyCases": {

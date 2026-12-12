@@ -138,6 +138,7 @@
     @if (inspectorOpen) {
       <div>
         <sat-workflow-inspector
+          [run]="drillStack.length ? undefined : run"
           [graph]="currentGraph"
           [settings]="settings"
           [editable]="editable"

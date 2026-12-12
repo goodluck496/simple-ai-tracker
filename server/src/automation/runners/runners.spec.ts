@@ -56,7 +56,7 @@ test('native adapters preserve model, prompt and native result/error envelopes',
     for (const [runner, output] of envelopes) {
       executor.output = output;
       const job: AgentJob = { runId: 'test', cwd, prompt: 'Инструкции задачи', signal: AbortSignal.timeout(5000),
-        profile: { id: 'dev', role: 'developer', runner, connectionId: 'native', model: 'chosen-model', nativeProfile: 'configured-headless', instructions: '' },
+        profile: { id: 'dev', role: 'developer', runner, connectionId: 'native', model: runner === 'deepseek-harness' ? 'fixture-model' : 'chosen-model', nativeProfile: 'configured-headless', instructions: '' },
         connection: { id: 'native', label: 'Native', kind: 'native', supportsImages: false }, settings: structuredClone(DEFAULT_AUTOMATION_SETTINGS) };
       const result = await new NativeAgentRunner(runner, executor, { async verify() {} }).run(job, () => undefined);
       assert.ok(result.text.includes('answer'));
@@ -151,7 +151,7 @@ test('DeepSeek Harness launches the resolved CLI with launcher flags before the 
   }
   const job = (role: AgentJob['profile']['role']): AgentJob => ({ runId: 'test', cwd, prompt: 'Task instructions',
     signal: AbortSignal.timeout(10000), projectMcp: [{ name: 'blender', command: 'never-start', args: [], envVars: [], tools: ['lookup'] }],
-    profile: { id: 'dev', role, runner: 'deepseek-harness', connectionId: 'native', model: 'described-model',
+    profile: { id: 'dev', role, runner: 'deepseek-harness', connectionId: 'native', model: 'fixture-model',
       nativeProfile: 'sat-agent', instructions: '' },
     connection: { id: 'native', label: 'Native', kind: 'native', supportsImages: false },
     settings: structuredClone(DEFAULT_AUTOMATION_SETTINGS) });
@@ -232,4 +232,60 @@ test('Ollama-compatible loop exposes bounded tools and returns the final verdict
     assert.equal(JSON.parse(result.text).verdict, 'pass');
     assert.equal(turn, 2);
   } finally { await rm(cwd, { recursive: true, force: true }); }
+});
+
+test('CLI sessions are captured, resumed by exact id and checked for silent replacement', async () => {
+  const cwd = await mkdtemp(path.join(os.tmpdir(), 'sat-sessions-'));
+  try {
+    for (const runner of ['codex', 'claude-code', 'opencode'] as const) {
+      const id = runner === 'opencode' ? 'ses_01Example' : 'a1234567-1234-4123-9123-123456789abc';
+      let expected = id;
+      let args: string[] = [];
+      class Fixture extends ProcessExecutor {
+        public override async run(request: ProcessRequest) {
+          if (request.args[0] === 'mcp') return '[]';
+          args = [...request.args];
+          const records = runner === 'codex'
+            ? [{ type: 'thread.started', thread_id: expected }, { type: 'item.completed', item: { type: 'agent_message', text: 'ok' } }]
+            : runner === 'claude-code' ? [{ type: 'result', session_id: expected, result: 'ok' }]
+            : [{ type: 'text', sessionID: expected, part: { text: 'ok' } }];
+          const raw = records.map(record => JSON.stringify(record)).join('\n');
+          request.onStdout?.(raw + '\n');
+          return raw;
+        }
+      }
+      const agent = new NativeAgentRunner(runner, new Fixture());
+      const seen: string[] = [];
+      const job: AgentJob = { runId: 'test', cwd, prompt: 'Current task', signal: AbortSignal.timeout(5000),
+        profile: { id: 'dev', role: 'developer', runner, connectionId: 'native', model: 'model', instructions: '' },
+        connection: { id: 'native', label: 'Native', kind: 'native', supportsImages: false },
+        settings: structuredClone(DEFAULT_AUTOMATION_SETTINGS), onSession: value => seen.push(value) };
+      const first = await agent.run({ ...job, readOnly: true }, () => {});
+      assert.equal(first.sessionId, id);
+      assert.deepEqual(seen, [id]);
+      await agent.run({ ...job, sessionId: id }, () => {});
+      const flag = runner === 'codex' ? 'resume' : runner === 'claude-code' ? '--resume' : '--session';
+      assert.ok(args.includes(flag));
+      assert.equal(args[args.indexOf(flag) + 1], id);
+      if (runner === 'codex') assert.equal(args[args.indexOf('--sandbox') + 1], 'workspace-write');
+      expected = 'different';
+      await assert.rejects(agent.run({ ...job, sessionId: id }, () => {}), /другую сессию/);
+    }
+  } finally { await rm(cwd, { recursive: true, force: true }); }
+});
+
+test('Model API restores previous turns ahead of the current instructions', async () => {
+  const request: typeof fetch = async (_, init) => {
+    const { messages } = JSON.parse(String(init?.body));
+    assert.equal(messages[1].role, 'user');
+    assert.equal(messages[2].role, 'assistant');
+    assert.equal(JSON.parse(messages[2].content).summary, 'Earlier finding');
+    assert.equal(messages[3].content, 'Current instructions');
+    return Response.json({ choices: [{ message: { role: 'assistant', content: '{"verdict":"pass","summary":"ok"}' } }] });
+  };
+  await new ModelApiRunner(new ProcessExecutor(), request).run({ runId: 'test', cwd: os.tmpdir(), prompt: 'Current instructions',
+    signal: AbortSignal.timeout(5000), priorTurns: [{ node: 'Planner', verdict: 'pass', summary: 'Earlier finding' }],
+    profile: { id: 'dev', role: 'developer', runner: 'model-api', connectionId: 'local', model: 'fixture', instructions: '' },
+    connection: { id: 'local', label: 'Ollama', kind: 'ollama', baseUrl: 'http://fixture', supportsImages: false },
+    settings: structuredClone(DEFAULT_AUTOMATION_SETTINGS) }, () => {});
 });

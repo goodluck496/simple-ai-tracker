@@ -17,7 +17,24 @@ import { WorkflowNodePending } from './automation-shared.js';
 import type { AgentRunRepository } from './run-repository.js';
 import { validateWorkflowReceipt } from './workflow-receipt.js';
 
+export function stageConditions(wfTask: ReturnType<TaskService['getTaskCard']>, updated: AgentRun, outcome: AgentOutcome) {
+  return {
+    taskType: wfTask.type,
+    complexity: updated.routing?.decision.complexity,
+    risk: updated.routing?.decision.risk,
+    uncertainty: updated.routing?.decision.uncertainty,
+    hasPlan: !!wfTask.plan,
+    verdict: outcome.verdict,
+    requiresManualTest: wfTask.requiresManualTest,
+    touchesUi: WorkflowEngine.detectTouchesUi({
+      tags: wfTask.tags,
+      planContent: outcome.plan ?? wfTask.plan?.content,
+    }),
+  };
+}
+
 export interface StageWorkflowTransitionInput {
+  readonly planContext?: ReturnType<typeof stageConditions>;
   readonly runs: AgentRunRepository;
   readonly tasks: TaskService;
   readonly run: AgentRun;
@@ -48,19 +65,7 @@ export function applyStageWorkflowTransition(input: StageWorkflowTransitionInput
           ? WorkflowEdgeTrigger.Questions
           : WorkflowEdgeTrigger.Blocked;
   const wfTask = tasks.getTaskCard(taskId);
-  const wfConditionCtx = {
-    taskType: wfTask.type,
-    complexity: updated.routing?.decision.complexity,
-    risk: updated.routing?.decision.risk,
-    uncertainty: updated.routing?.decision.uncertainty,
-    hasPlan: !!wfTask.plan,
-    verdict: outcome.verdict,
-    requiresManualTest: wfTask.requiresManualTest,
-    touchesUi: WorkflowEngine.detectTouchesUi({
-      tags: wfTask.tags,
-      planContent: outcome.plan ?? wfTask.plan?.content,
-    }),
-  };
+  const wfConditionCtx = input.planContext ?? stageConditions(wfTask, updated, outcome);
   let wfStepped = WorkflowEngine.step(wfGraph, wfBase, {
     trigger: wfTrigger,
     now,

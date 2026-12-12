@@ -12,6 +12,8 @@ export function registerAutomationRoutes(router: Router, app: AppContainer): voi
   router.get('/api/automation/skills/:id/:version', ({ params, res }) => sendJson(res, 200, app.automationService.skillLibrary.read({ id: params.id, version: Number(params.version) })));
   router.post('/api/automation/skills', ({ body, res }) => sendJson(res, 201, app.automationService.skillLibrary.save(body)));
   router.patch('/api/automation/skills/:id', ({ params, body, res }) => sendJson(res, 200, app.automationService.skillLibrary.save(body, params.id)));
+  router.get('/api/automation/runs/:id/context/:attemptId', ({ params, res }) =>
+    sendJson(res, 200, app.automationService.agentContext(params.id, params.attemptId)));
   router.post('/api/automation/runs/:id/profile', ({params, body, res}) => sendJson(res, 200, {run: app.automationService.changeStageProfile(params.id, bodyField(body, 'stage'), bodyField(body, 'profileId'), bodyField(body, 'model'), bodyField(body, 'expectedProfileId'))}));
   router.get('/api/automation/metrics', ({ query, res }) => sendJson(res, 200, app.automationService.metrics({
     from: query.get('from') ?? undefined, to: query.get('to') ?? undefined,

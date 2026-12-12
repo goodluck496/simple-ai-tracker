@@ -203,10 +203,20 @@ export interface ProposedFix {
   model?: string;
 }
 
+export interface AgentThread {
+  binding: string;
+  conversationId?: string;
+  turns: { node: string; verdict: AgentVerdict; summary: string; plan?: string }[];
+}
+
 export interface AgentRun {
+  codeMap?: import('./code-map.js').CodeMap & { taskId: string; requirements: string; nodeId: string };
+  agentThreads?: AgentThread[];
   workflowVersion?: string;
   workflowState?: import('./workflow-graph.js').WorkflowRunState;
-  skillVersions?: import('./skills.js').SkillReference[];
+  skillVersions?: (import('./skills.js').SkillReference & { name?: string; description?: string })[];
+  planAttempt?: { nodeId: string; taskKey: string };
+  planGate?: { nodeId: string; rounds: number; steps: number; reviews: string[]; completedSteps?: string[]; nextReviewer?: string; approvedKey?: string; };
   planProposal?: { plan: string; decomposition?: AgentOutcome['decomposition']; taskKey: string; feedback?: string; /** Stage of the planning role that produced this proposal. */ stage?: number };
   decompositionAllowed?: boolean;
   stageChecks?: { stage: number; revision: number; sha: string; ids: string[] }[];
@@ -322,6 +332,11 @@ export interface SaboteurRunState {
   verifiedSha?: string;
 }
 export interface AgentOutcome {
+  codeMap?: import('./code-map.js').CodeMapDraft;
+  verifiedMap?: import('./code-map.js').CodeMap;
+  /** Populated by the worker after evidence verification, never trusted from the model. */
+  workerArtifacts?: { files: string[]; checks: string[]; screenshots: string[] };
+  verifiedPlan?: { key: string; steps: string[] };
   screenshots?: string[];
   decomposition?: import('./decomposition.js').DecomposedTask[];
   delivery?: { childKey: string; sourceSha: string; mergedSha: string };
@@ -333,6 +348,10 @@ export interface AgentOutcome {
 }
 
 export interface AgentJob {
+  requireCodeMap?: boolean;
+  readOnly?: boolean;
+  implementationMemory?: string;
+  priorTurns?: AgentThread['turns'];
   worktreeRoot?: string;
   librarySkills?: import('./skills.js').LibrarySkill[];
   auditAttempt?: { id: string; workspace: string; taskId: string; stage: number; revision: number; handoffBytes: number };
@@ -342,7 +361,7 @@ export interface AgentJob {
   /** Worker barrier: source reads/planning may run while dependencies are prepared. */
   waitForPreparation?: () => Promise<void>;
   baseSha?: string;
-  onCheckpoint?: (note: unknown) => Promise<void>;
+  onCheckpoint?: (note: unknown, milestones?: unknown) => Promise<void>;
   trustedExecution?: boolean;
   sessionId?: string;
   sessionUsage?: import('./token-usage.js').TokenUsage;

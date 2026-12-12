@@ -101,6 +101,10 @@ export function hasActiveWorkflowGate(run: AgentRun): boolean {
   return !!graph && (isExecutableWorkflowNode(node) || isTerminalPlanGate(graph, node));
 }
 
+export function codeRequirements(task: TaskCard): string {
+  return createHash('sha256').update(JSON.stringify([task.id, task.title, task.description, task.questions])).digest('hex');
+}
+
 export function planReviewKey(task: TaskCard): string {
   return createHash('sha256')
     .update(JSON.stringify({ title: task.title, description: task.description, plan: task.plan?.attachmentId, questions: task.questions }))

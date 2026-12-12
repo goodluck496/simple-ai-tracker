@@ -249,6 +249,10 @@ export class WorkflowGraphValidator {
           profileId: node.profileId,
           role: node.role,
           accessMode: node.accessMode,
+          ...(node.requireCodeMap ? { requireCodeMap: true } : {}),
+          ...(node.planRounds !== undefined ? { planRounds: node.planRounds } : {}),
+          ...(node.minPlanReviews !== undefined ? { minPlanReviews: node.minPlanReviews } : {}),
+          ...(node.minPlanSteps !== undefined ? { minPlanSteps: node.minPlanSteps } : {}),
           ...(node.skillIds?.length ? { skillIds: [...node.skillIds] } : {}),
           ...(node.mcpServers?.length ? { mcpServers: [...node.mcpServers] } : {}),
           ...(node.contextInputs?.length ? {
@@ -320,8 +324,19 @@ export class WorkflowGraphValidator {
             error('PROFILE_ROLE_MISMATCH', `Роль узла ${node.id} (${node.role}) не совпадает с ролью профиля (${profile.role}).`, node.id);
           }
         }
+        if (node.requireCodeMap !== undefined && (typeof node.requireCodeMap !== 'boolean'
+          || (node.requireCodeMap && (!['router', 'analyst'].includes(node.role) || node.accessMode !== 'read-only')))) {
+          error('INVALID_CODE_MAP', 'Карту кода может составлять аналитик или роутер в режиме чтения.', node.id);
+        }
         if (node.maxToolCalls !== undefined && (!Number.isSafeInteger(node.maxToolCalls) || node.maxToolCalls < 1 || node.maxToolCalls > 200)) {
           error('INVALID_TOOL_LIMIT', `Лимит вызовов инструментов узла ${node.id} должен быть от 1 до 200.`, node.id);
+        }
+        if ((node.planRounds !== undefined || node.minPlanSteps !== undefined || node.minPlanReviews !== undefined)
+          && (node.role !== 'developer' || node.accessMode !== 'read-only'
+            || !Number.isInteger(node.planRounds ?? 2) || (node.planRounds ?? 2) < 2 || (node.planRounds ?? 2) > 6
+            || !Number.isInteger(node.minPlanReviews ?? 0) || (node.minPlanReviews ?? 0) < 0 || (node.minPlanReviews ?? 0) > 6
+            || !Number.isInteger(node.minPlanSteps ?? 2) || (node.minPlanSteps ?? 2) < 2 || (node.minPlanSteps ?? 2) > 12)) {
+          error('INVALID_PLAN_GATE', 'Планирование доступно разработчику только для чтения. Нужно 2–6 проходов, 2–12 шагов и 0–6 ревью.', node.id);
         }
         if (node.contextMode !== undefined && !AGENT_CONTEXT_MODES.includes(node.contextMode)) {
           error('INVALID_CONTEXT_MODE', `Узел ${node.id}: режим контекста должен быть одним из ${AGENT_CONTEXT_MODES.join(', ')}.`, node.id);

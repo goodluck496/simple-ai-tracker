@@ -120,3 +120,48 @@ test('API read progress identifies files and clamps large ranges without exposin
     assert.doesNotMatch(progress.join(''), /PRIVATE_SOURCE/);
   } finally { await rm(cwd, { recursive: true, force: true }); }
 });
+
+test('API planner has no file mutation tools and only the executor can submit milestone evidence', async () => {
+  for (const readOnly of [true, false]) {
+    const marks = [{ stepId: 'S1', status: 'done', evidence: 'source.ts' }];
+    let turn = 0;
+    let received: unknown;
+    const request: typeof fetch = async (_url, options) => {
+      const tools = JSON.parse(String(options?.body)).tools.map((item: { function: { name: string } }) => item.function.name);
+      assert.equal(tools.includes('edit_file'), !readOnly);
+      assert.equal(tools.includes('write_file'), !readOnly);
+      return Response.json({ choices: [{ message: turn++ ? { role: 'assistant', content: '{"verdict":"pass","summary":"checked"}' }
+        : { role: 'assistant', content: null, tool_calls: [{ id: '1', function: { name: 'save_progress',
+          arguments: JSON.stringify({ note: { summary: 'Checked', milestones: marks } }) } }] } }] });
+    };
+    await new ModelApiRunner(new ProcessExecutor(), request).run({ cwd: os.tmpdir(), runId: 'gate', prompt: '', readOnly,
+      signal: AbortSignal.timeout(5000), onCheckpoint: async (_, value) => { received = value; },
+      profile: { id: 'dev', role: 'developer', runner: 'model-api', connectionId: 'local', model: 'fixture', instructions: '' },
+      connection: { id: 'local', label: 'Ollama', kind: 'ollama', baseUrl: 'http://fixture', supportsImages: false },
+      settings: structuredClone(DEFAULT_AUTOMATION_SETTINGS),
+    }, () => {});
+    assert.deepEqual(received, readOnly ? undefined : marks);
+  }
+});
+
+test('API reads only the supplied memory in .sat and keeps other runtime files private', async () => {
+  let turn = 0;
+  const request: typeof fetch = async (_, init) => {
+    const messages = JSON.parse(String(init?.body)).messages;
+    if (turn === 1) assert.equal(JSON.parse(messages.at(-1).content).content, 'Previous work');
+    if (turn === 2) {
+      assert.match(messages.at(-1).content, /Path is not allowed/);
+      return Response.json({ choices: [{ message: { role: 'assistant', content: '{"verdict":"pass","summary":"verified"}' } }] });
+    }
+    const file = turn++ ? '.sat/stage-context.json' : '.sat/memory.md';
+    return Response.json({ choices: [{ message: { role: 'assistant', content: null, tool_calls: [{
+      id: String(turn), function: { name: 'read_file', arguments: JSON.stringify({ path: file }) },
+    }] } }] });
+  };
+  await new ModelApiRunner(new ProcessExecutor(), request).run({ cwd: os.tmpdir(), runId: 'memory', prompt: 'Check',
+    implementationMemory: 'Previous work', readOnly: true, signal: AbortSignal.timeout(5000),
+    profile: { id: 'dev', role: 'developer', runner: 'model-api', connectionId: 'local', model: 'fixture', instructions: '' },
+    connection: { id: 'local', label: 'Ollama', kind: 'ollama', baseUrl: 'http://fixture', supportsImages: false },
+    settings: structuredClone(DEFAULT_AUTOMATION_SETTINGS) }, () => {});
+  assert.equal(turn, 2);
+});

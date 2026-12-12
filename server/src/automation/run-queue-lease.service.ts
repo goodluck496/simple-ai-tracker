@@ -162,7 +162,11 @@ export class RunQueueLeaseService {
         trustedExecution,
         decompositionAllowed: PipelinePolicy.decompositionMode({ settings: runSettings, taskType: task.type, isChildRun: false,
           size: TaskSize.estimate({ title: task.title, description: task.description, plan: task.plan }) }).allowed,
-        ...(settings.skillBindings?.length ? { skillVersions: this.deps.skillLibrary.versions(settings.skillBindings) } : {}),
+        ...(settings.skillBindings?.length ? { skillVersions: this.deps.skillLibrary.versions(settings.skillBindings).map(ref => {
+          if (!settings.workflowGraph?.nodes.some(n => n.kind === 'agent' && n.requireCodeMap)) return ref;
+          const { name, description } = this.deps.skillLibrary.read(ref);
+          return { ...ref, name, description: description.slice(0, 320) };
+        }) } : {}),
         branch: null, commitSha: null, summary: '', restartedFromId: previous?.id, usageAttempts: [],
       };
       if (integrationRestart) {

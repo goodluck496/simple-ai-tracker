@@ -221,6 +221,10 @@ export class RunResumeService {
         updated.doctorRepair = undefined;
         updated.routeRetries = undefined;
         updated.planProposal = undefined;
+        updated.planGate = undefined;
+        updated.codeMap = undefined;
+        updated.agentThreads = undefined;
+        updated.planAttempt = undefined;
         updated.lastRoute = undefined;
         updated.acceptedSha = undefined;
         updated.summary = 'Требования изменились: повторная маршрутизация и анализ в сохранённой рабочей ветке.';

@@ -7,7 +7,7 @@ import { STAGE_NOTE_LIMITS, StageNotes } from '../../../../shared/automation/sta
 /** A word that only asserts success without naming any artifact. */
 const PLACEHOLDER = /^(?:ok|okay|done|yes|ready|passed|all good|готово|выполнено|сделано|норм)[.!]?$/i;
 /** Repository paths an evidence line may reference. */
-const EVIDENCE_PATH = /[\w./@-]+\.(?:ts|tsx|js|mjs|cjs|json|md|scss|css|html|sql|yml|yaml|png)\b/g;
+const EVIDENCE_PATH = /[\w./@-]+\.(?:ts|tsx|js|mjs|cjs|json|md|scss|css|html|sql|yml|yaml|png|txt)\b/g;
 
 /**
  * Reads the agent's traffic-light marks from the worktree. The file is a mailbox like stage-note.json:

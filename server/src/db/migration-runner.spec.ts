@@ -37,8 +37,8 @@ test('migration 005 upgrades an existing v4 database with improvement tables and
       .run(['legacy-run', 'SAT-1', 'review', JSON.stringify({ id: 'legacy-run', startedAt: '2026-11-01T00:00:00.000Z' }), '2026-11-01T00:00:00.000Z']);
     const upgraded = new MigrationRunner(db, undefined, MIGRATIONS).run();
     assert.equal(upgraded.from, 4);
-    assert.equal(upgraded.to, 6);
-    assert.deepEqual(upgraded.applied, ['005-automation_improvements', '006-stage_audit_records']);
+    assert.equal(upgraded.to, 7);
+    assert.deepEqual(upgraded.applied, ['005-automation_improvements', '006-stage_audit_records', '007-agent-context']);
     const tables = db.prepare(`SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE 'automation_%' ORDER BY name`)
       .all<{ name: string }>().map(r => r.name);
     assert.deepEqual(tables, ['automation_check_executions', 'automation_check_intents', 'automation_improvement_cases', 'automation_occurrences', 'automation_stage_audits']);

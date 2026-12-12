@@ -53,6 +53,11 @@ test('plan review returns feedback to the analyst, waits for answers and publish
             assert.equal(app.taskService.getTaskCard(task.id).plan?.content, approvedPlan);
             assert.equal(order.planProposal, undefined);
             await writeFile(path.join(job.cwd, 'a.txt'), 'blue\n');
+            assert.equal(await readFile(path.join(job.cwd, 'a.txt'), 'utf8'), 'blue\n');
+            await writeFile(path.join(job.cwd, '.sat/milestones.json'), JSON.stringify({ milestones: [
+              { stepId: 'S1', status: 'done', evidence: 'Updated a.txt' },
+              { stepId: 'S2', status: 'done', evidence: 'Read a.txt and confirmed blue' },
+            ] }));
             outcome = { verdict: 'pass', summary: 'Updated the answer', commitMessage: `[#${task.id}] - Обновлён ответ для проверки плана` };
           }
           return { text: JSON.stringify(outcome) };
@@ -82,4 +87,141 @@ test('plan review returns feedback to the analyst, waits for answers and publish
     app.close();
     await fixture.dispose();
   }
+});
+
+import { planReviewPanelPreset } from '../../../../shared/automation/migrations/presets-plan-panel.js';
+
+test('worker runs three distinct planning calls and three critics before write', async () => {
+  const fixture = await gitFixture();
+  const app = createContainer({ config: { dbPath: ':memory:' }, logger: new SilentLogger() });
+  try {
+    const registry = new TrackerToolRegistry(app);
+    const roles = ['developer', 'plan-reviewer'] as const;
+    const settings = {
+      ...DEFAULT_AUTOMATION_SETTINGS, repositoryPath: fixture.repository, baseBranch: 'master',
+      connections: [{ id: 'native', label: 'Native', kind: 'native' as const, supportsImages: false }],
+      agents: roles.map(role => ({ id: role, role, runner: 'antigravity' as const, model: 'fixture', connectionId: 'native', instructions: '' })),
+      pipeline: ['developer'], checks: [{ command: process.execPath, args: ['--version'] }],
+    };
+    const workflowGraph = planReviewPanelPreset.build(settings);
+    const planner = workflowGraph.nodes.find(n => n.id === 'rp-dev-plan')!;
+    if (planner.kind === 'agent') planner.planRounds = 3;
+    app.automationService.configure({ ...settings, workflowGraph });
+    const task = app.taskService.createTask({ title: 'Update the answer' });
+    const run = app.automationService.enqueue(task.id);
+    const calls: string[] = [];
+    const plan = '1. Edit a.txt. Verify: text is blue\n2. Check a.txt. Verify: exact match';
+    class Fixtures extends AgentRunnerRegistry {
+      public override get() {
+        return { id: 'codex' as const, async run(job: AgentJob) {
+          const order = JSON.parse(await readFile(path.join(job.cwd, '.sat/work-order.json'), 'utf8'));
+          const memory = await readFile(path.join(job.cwd, '.sat/memory.md'), 'utf8');
+          if (job.profile.role === 'developer' && calls.length) {
+            assert.match(memory, /Edit a.txt/);
+            assert.match(job.prompt, /\.sat\/memory.md/);
+          } else assert.equal(memory, '');
+          const session = 'a1234567-1234-4123-9123-123456789abc';
+          if (job.profile.role === 'developer') {
+            assert.equal(job.sessionId, calls.length ? session : undefined, 'session after calls: ' + calls.join(','));
+            job.onSession?.(session);
+          } else assert.equal(job.sessionId, undefined);
+          if (job.readOnly) {
+            if (calls.length) assert.equal(order.planProposal.plan, plan);
+            assert.equal(app.taskService.getTaskCard(task.id).plan, null);
+            calls.push(job.profile.role);
+            return { text: JSON.stringify({ verdict: 'pass', summary: 'Verified', plan: job.profile.role === 'developer' ? plan : '' }) };
+          }
+          calls.push('write');
+          assert.equal(app.taskService.getTaskCard(task.id).plan?.content, plan);
+          await writeFile(path.join(job.cwd, 'a.txt'), 'blue\n');
+          assert.equal(await readFile(path.join(job.cwd, 'a.txt'), 'utf8'), 'blue\n');
+          await job.onCheckpoint?.({ summary: 'Verified text', completedSteps: ['S1', 'S2'] }, [
+            { stepId: 'S1', evidence: 'Updated a.txt' }, { stepId: 'S2', evidence: 'Read a.txt and confirmed blue' },
+          ]);
+          return { text: JSON.stringify({ verdict: 'pass', summary: 'Verified', commitMessage: `[#${task.id}] - Обновлён ответ для проверки плана` }) };
+        } };
+      }
+    }
+    const worker = new PipelineWorker({ async call<T>(name: string, args = {}): Promise<T> {
+      const result = await registry.call(name, args);
+      const response = result.content.filter(block => block.type === 'text').map(block => block.text).join('');
+      if (result.isError) throw new Error(response);
+      return JSON.parse(response) as T;
+    } }, 'plan-review-fixture', fixture.executor, new Fixtures());
+
+    await worker.tick();
+
+    const result = app.automationService.detail(run.id).run;
+    assert.equal(result.status, 'review', result.summary);
+    assert.deepEqual(result.planGate?.completedSteps, ['S1', 'S2']);
+    const last = result.usageAttempts!.at(-1)!;
+    assert.equal(last.contextNodeId, 'rp-dev-exec');
+    const snapshot = app.automationService.agentContext(result.id, last.id);
+    assert.equal(snapshot.mode, 'session');
+    assert.match(snapshot.memory, /Edit a.txt/);
+    assert.ok(snapshot.report?.files.includes('a.txt'));
+    assert.deepEqual(snapshot.report?.completed, ['S1', 'S2']);
+    assert.equal(snapshot.report?.note?.summary, 'Verified text');
+    assert.throws(() => app.automationService.agentContext('other', last.id));
+    assert.deepEqual(calls, ['developer','developer','developer','plan-reviewer','plan-reviewer','plan-reviewer','write']);
+  } finally { app.close(); await fixture.dispose(); }
+});
+
+test('source map: analyst hands verified source and only relevant skills to developer', async () => {
+  const fixture = await gitFixture();
+  const app = createContainer({ config: { appRoot: fixture.root, dbPath: ':memory:' }, logger: new SilentLogger() });
+  try {
+    await writeFile(path.join(fixture.repository, 'service.ts'), 'export function refresh() {}\n');
+    await fixture.git(['add','service.ts']);
+    await fixture.git(['commit','-m','source']);
+    const registry = new TrackerToolRegistry(app);
+    const roles = ['analyst', 'developer'] as const;
+    const skills = ['Authentication','Styles'].map(name => app.automationService.skillLibrary.save({
+      name, description: name + ' conventions', content: 'Private instructions for ' + name,
+    }));
+    const settings = {
+      ...DEFAULT_AUTOMATION_SETTINGS, repositoryPath: fixture.repository, baseBranch: 'master',
+      connections: [{ id: 'native', label: 'Native', kind: 'native' as const, supportsImages: false }],
+      agents: roles.map(role => ({ id: role, role, runner: 'codex' as const, model: 'fixture', connectionId: 'native', instructions: '' })),
+      skillBindings: skills.map(s => ({ skillId: s.id, roles: ['developer' as const] })),
+      pipeline: [...roles], checks: [{ command: process.execPath, args: ['--version'] }],
+    };
+    const workflowGraph = planReviewPanelPreset.build(settings);
+    app.automationService.configure({ ...settings, workflowGraph });
+    const task = app.taskService.createTask({ title: 'Refresh token' });
+    const run = app.automationService.enqueue(task.id);
+    const calls: string[] = [];
+    class Fixtures extends AgentRunnerRegistry {
+      public override get() {
+        return { id: 'codex' as const, async run(job: AgentJob) {
+          calls.push(job.profile.role);
+          if (job.profile.role === 'analyst') {
+            assert.equal(job.requireCodeMap, true);
+            assert.match(job.prompt, /Authentication conventions/);
+            assert.doesNotMatch(job.prompt, /Private instructions/);
+            return { text: JSON.stringify({ verdict: 'pass', summary: 'Found refresh', plan: 'Fix token refresh',
+              codeMap: { references: [{ file: 'service.ts', symbol: 'function refresh', kind: 'entry', reason: 'Refresh entry point' }],
+                skills: [{ id: skills[0].id, reason: 'Authentication change' }] } }) };
+          }
+          assert.deepEqual(job.librarySkills?.map(skill => skill.id), [skills[0].id]);
+          assert.match(job.prompt, /Refresh entry point/);
+          return { text: JSON.stringify({ verdict: 'questions', summary: 'Clarify', questions: ['Which timeout?'] }) };
+        } };
+      }
+    }
+    const worker = new PipelineWorker({ async call<T>(name: string, args = {}): Promise<T> {
+      const result = await registry.call(name, args);
+      const response = result.content.filter(block => block.type === 'text').map(block => block.text).join('');
+      if (result.isError) throw new Error(response);
+      return JSON.parse(response) as T;
+    } }, 'plan-review-fixture', fixture.executor, new Fixtures());
+
+    await worker.tick();
+
+    const result = app.automationService.detail(run.id).run;
+    assert.equal(result.status, 'waiting', result.summary);
+    assert.deepEqual(calls, ['analyst', 'developer']);
+    assert.equal(result.codeMap?.references[0].line, 1);
+    assert.equal(result.codeMap?.references[0].indexed, false);
+  } finally { app.close(); await fixture.dispose(); }
 });

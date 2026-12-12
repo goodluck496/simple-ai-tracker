@@ -1,3 +1,4 @@
+import { TASK_PRESETS, taskPresetSummary } from '../../../shared/automation/migrations/task-presets.js';
 import { PipelinePolicy } from '../../../shared/automation/pipeline-policy.js';
 import { WorkflowEngine } from '../../../shared/automation/workflow-engine.js';
 import assert from 'node:assert/strict';
@@ -421,4 +422,42 @@ test('complexity route preset branches on the router decision and stays valid wi
   const flat = preset!.build(withoutRouter as never);
   assert.equal(flat.entryNodeId, 'cx-dev', 'without a router the route starts at the developer');
   assert.deepEqual(WorkflowGraphValidator.validate(flat, withoutRouter as never), []);
+});
+
+test('three user presets keep the source map, planning gate and project checks with or without plan critics', () => {
+  assert.deepEqual(TASK_PRESETS.map(item => item.name), ['Фича', 'Задача', 'Баг']);
+  for (const includeCritics of [true, false]) {
+    const settings = fixtureSettings();
+    if (!includeCritics) settings.agents = settings.agents.filter(a => a.role !== 'plan-reviewer');
+    const original = structuredClone(settings);
+    for (const preset of TASK_PRESETS) {
+      const graph = preset.build(settings);
+      const issues = WorkflowGraphValidator.validate(graph, settings).filter(i => i.severity === 'error');
+      assert.deepEqual(issues, [], preset.name + JSON.stringify(issues));
+      const validated = new AutomationSettingsValidator().validate({ ...settings, workflowGraph: graph });
+      assert.equal(validated.workflowGraph?.id, graph.id);
+      const analyst = graph.nodes.find(n => n.id === graph.entryNodeId);
+      const planner = graph.nodes.find(n => n.id === 'rp-dev-plan');
+      const writer = graph.nodes.find(n => n.id === 'rp-dev-exec');
+      assert.ok(analyst?.kind === 'agent' && analyst.requireCodeMap);
+      assert.ok(planner?.kind === 'agent' && planner.accessMode === 'read-only');
+      assert.ok(writer?.kind === 'agent' && writer.accessMode === 'write' && writer.contextMode === 'continue');
+      assert.equal(planner.profileId, writer.profileId);
+      assert.equal(planner.planRounds, preset.id === 'feature' ? 3 : 2);
+      const count = includeCritics ? ({feature: 3, task: 1, bug: 0})[preset.id as 'feature'|'task'|'bug'] : 0;
+      assert.equal(planner.minPlanReviews, count);
+      if (!count) assert.match(taskPresetSummary(graph), /без внешнего ревью/);
+      const path: string[] = [];
+      let id: string | undefined = graph.entryNodeId;
+      while (id) {
+        assert.ok(!path.includes(id), 'No cycle on success');
+        path.push(id);
+        id = graph.edges.find(e => e.from === id && e.on === 'pass')?.to;
+      }
+      assert.equal(path.filter(n => n.startsWith('rp-critic-')).length, count);
+      assert.deepEqual(path.slice(-3), preset.id === 'bug'
+        ? ['rp-dev-exec', 'rp-check', 'rp-review'] : ['rp-check', 'rp-reviewer', 'rp-review']);
+    }
+    assert.deepEqual(settings, original);
+  }
 });

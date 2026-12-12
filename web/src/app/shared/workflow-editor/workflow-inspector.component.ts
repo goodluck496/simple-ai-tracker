@@ -1,4 +1,5 @@
 import { Component, ElementRef, EventEmitter, HostListener, Input, OnChanges, Output, SimpleChanges, ViewChild, inject } from '@angular/core';
+import { AgentContextComponent } from './agent-context.component';
 import { FormsModule } from '@angular/forms';
 import { ConfirmationService } from 'primeng/api';
 import { ButtonModule } from 'primeng/button';
@@ -12,6 +13,7 @@ import { TextareaModule } from 'primeng/textarea';
 import {
   TEST_WRITABLE_AGENT_ROLES,
   WRITABLE_AGENT_ROLES,
+  type AgentRun,
   type AgentRole,
   type AutomationSettings,
   type CheckCommand,
@@ -57,6 +59,7 @@ import {
   selector: 'sat-workflow-inspector',
   standalone: true,
   imports: [
+    AgentContextComponent,
     FormsModule,
     ButtonModule,
     CheckboxModule,
@@ -80,6 +83,15 @@ import {
           }
         </div>
 
+        @if (node.kind === 'agent' && run) {
+          <div class="context-tabs">
+            <button type="button" [attr.aria-pressed]="!showContext" (click)="showContext = false">Узел</button>
+            <button type="button" [attr.aria-pressed]="showContext" (click)="showContext = true">Контекст агента</button>
+          </div>
+        }
+        @if (showContext && node.kind === 'agent' && run) {
+          <sat-agent-context [run]="run" [nodeId]="node.id" />
+        } @else {
         <label class="field">Название
           <input pInputText type="text" [disabled]="!editable" [ngModel]="node.label"
             (ngModelChange)="updateNode({ label: $event })" />
@@ -148,6 +160,15 @@ import {
             </label>
           }
 
+          @if (node.role === 'analyst' || node.role === 'router') {
+            <div class="key-help-box">
+              <label><input type="checkbox" [disabled]="!editable" [ngModel]="!!node.requireCodeMap"
+                (ngModelChange)="updateNode({ requireCodeMap: $event || undefined })" />
+                <strong>Обязательная карта кода</strong>
+              </label>
+              Разработчик ждёт проверки ссылок на исходники. При наличии индекса воркер сверяет точки изменения с CodeGraph. Доступны только выбранные навыки из разрешённых для разработчика.
+            </div>
+          }
           @if (skillOptions.length) {
             <label class="field">Скилы узла
               <p-multiselect [disabled]="!editable" [options]="skillOptions" optionLabel="label" optionValue="value"
@@ -164,6 +185,25 @@ import {
             </label>
           }
 
+          @if (node.role === 'developer' && node.accessMode === 'read-only') {
+            <div class="key-help-box" data-tone="questions">
+              <strong>Допуск к реализации</strong>
+              <label class="field">Проходы плана, включая черновик (2–6)
+                <input type="number" min="2" max="6" step="1" [disabled]="!editable"
+                  [ngModel]="node.planRounds ?? 2" (ngModelChange)="updateNode({ planRounds: $event })" />
+              </label>
+              <label class="field">Минимум шагов (2–12)
+                <input type="number" min="2" max="12" step="1" [disabled]="!editable"
+                  [ngModel]="node.minPlanSteps ?? 2" (ngModelChange)="updateNode({ minPlanSteps: $event })" />
+              </label>
+              <label class="field">Минимум одобрений разных узлов ревью (0–6)
+                <input type="number" min="0" max="6" step="1" [disabled]="!editable"
+                  [ngModel]="node.minPlanReviews ?? 0" (ngModelChange)="updateNode({ minPlanReviews: $event })" />
+              </label>
+              Каждый шаг требует «Проверка: …». После самопроверки план проходит ревью по связям «Успех».
+              Возврат сбрасывает все проходы. Без одобрения актуального плана запись заблокирована.
+            </div>
+          }
           <label class="field">Контекст относительно предыдущего агента (contextMode)
             <p-select [disabled]="!editable" [options]="contextModeOptions" optionLabel="label" optionValue="value"
               [ngModel]="node.contextMode ?? 'fresh'"
@@ -425,6 +465,7 @@ import {
           <button pButton type="button" size="small" severity="secondary" [outlined]="true"
             label="Сделать стартовым узлом" (click)="setEntry.emit(node.id)"></button>
         }
+        }
       } @else {
         @if (selectedEdge; as edge) {
           <div class="inspector-head">
@@ -509,6 +550,9 @@ import {
       width: 100%;
       box-sizing: border-box;
     }
+    .context-tabs { display:flex; gap:4px; background:#e2e8f0; padding:4px; border-radius:10px }
+    .context-tabs button { flex:1 0 auto; border:0; padding:7px; cursor:pointer; border-radius:7px; font-weight:600; color:#334155; background:transparent }
+    .context-tabs button[aria-pressed=true] { color:white; background:#1e293b }
     .inspector-head {
       display: flex;
       align-items: center;
@@ -712,6 +756,8 @@ export class WorkflowInspectorComponent implements OnChanges {
 
   @Input({ required: true }) public graph!: WorkflowGraph;
   @Input({ required: true }) public settings!: AutomationSettings;
+  @Input() public run?: AgentRun;
+  public showContext = false;
   @Input() public editable = false;
   @Input() public allowDrillDown = true;
   @Input() public selectedNodeId: string | null = null;
@@ -964,14 +1010,14 @@ export class WorkflowInspectorComponent implements OnChanges {
   public onAccessModeChange(role: AgentRole, nextMode: 'read-only' | 'test-write' | 'write'): void {
     const allowed = this.accessModeOptionsForRole(role);
     if (!allowed.some(opt => opt.value === nextMode)) return;
-    this.updateNode({ accessMode: nextMode });
+    this.updateNode({ accessMode: nextMode, minPlanReviews: undefined, planRounds: undefined, minPlanSteps: undefined });
   }
 
   public onProfileChange(profileId: string): void {
     const profile = this.settings.agents.find(a => a.id === profileId);
     if (!profile) return;
     this.updateNode({
-      profileId: profile.id,
+      profileId: profile.id, requireCodeMap: undefined, minPlanReviews: undefined, planRounds: undefined, minPlanSteps: undefined,
       role: profile.role,
       accessMode: WRITABLE_AGENT_ROLES.includes(profile.role)
         ? 'write'

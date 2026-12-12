@@ -425,3 +425,106 @@ test('metrics track two runs of one task before and after user done, both done p
     assert.equal(service.detail(r2.id, earlyEventId).selectedEvent, undefined);
   } finally { app.close(); }
 });
+
+import { continuingThread } from './agent-thread.js';
+import { planReviewPanelPreset } from '../../../shared/automation/migrations/presets-plan-panel.js';
+
+test('plan gate: separate passes, rework, all critics, stale approval', () => {
+  const app = createContainer({ config: { dbPath: ':memory:' }, logger: new SilentLogger() });
+  try {
+    const service = app.automationService;
+    const settings = exampleSettings();
+    settings.agents.push({ ...settings.agents[0], id: 'plan-reviewer', role: 'plan-reviewer' });
+    settings.workflowGraph = planReviewPanelPreset.build(settings);
+    const planner = settings.workflowGraph.nodes.find(n => n.id === 'rp-dev-plan')!;
+    if (planner.kind !== 'agent') throw new Error('Expected planner');
+    planner.minPlanReviews = 3;
+    planner.planRounds = 1;
+    assert.throws(() => service.configure(settings), /проходов/);
+    planner.planRounds = 2;
+    service.configure(settings);
+    const task = app.taskService.createTask({ title: 'Review before implementation', type: 'task', description: 'Test' });
+    service.enqueue(task.id);
+    const run = service.claim('fixture')!;
+    const begin = () => service.beginStage(run.id, run.leaseToken!);
+    const finish = (plan = '', verdict: 'pass' | 'changes_requested' = 'pass') =>
+      service.completeStage(run.id, run.leaseToken!, { verdict, summary: 'Checked requirements', plan }, `sat/${run.id}`, 'a'.repeat(40));
+    const plan = '1. Edit a.ts. Verify: typecheck\n2. Add test. Verify: npm test';
+    begin();
+    assert.throws(() => finish('Requirements'), /проверенной карты/);
+    const analysis = service.completeStage(run.id, run.leaseToken!, { verdict: 'pass', summary: 'Checked', plan: 'Requirements',
+      verifiedMap: { sha: 'a'.repeat(40), skills: [], references: [{ kind: 'entry', file: 'src/main.ts', symbol: 'main',
+        line: 1, reason: 'Entry', indexed: false, digest: 'b'.repeat(64) }] } }, `sat/${run.id}`, 'a'.repeat(40));
+    assert.equal(analysis.workflowState?.activeNodeId, 'rp-dev-plan');
+    begin();
+    assert.throws(() => finish('1. Missing checks'), /нумерованных/);
+    assert.equal(finish(plan).planGate?.rounds, 1);
+    assert.throws(() => finish(plan), /новый проход/);
+    begin();
+    assert.equal(finish(plan).workflowState?.activeNodeId, 'rp-critic-code');
+    begin();
+    assert.equal(finish().planProposal?.plan, plan);
+    begin();
+    assert.equal(finish('', 'changes_requested').workflowState?.activeNodeId, 'rp-dev-plan');
+    begin();
+    assert.equal(finish(plan).planGate?.rounds, 1);
+    begin();
+    finish(plan);
+    for (const count of [1, 2]) {
+      begin();
+      assert.equal(finish().planGate?.reviews.length, count);
+      assert.equal(app.taskService.getTaskCard(task.id).plan?.content, 'Requirements');
+    }
+    begin();
+    const approved = finish();
+    assert.equal(approved.workflowState?.activeNodeId, 'rp-dev-exec');
+    assert.equal(approved.planGate?.reviews.length, 3);
+    const developer = settings.agents.find(p => p.role === 'developer')!;
+    const history = continuingThread(approved, task.id, developer);
+    assert.equal(history?.turns.length, 4, 'Both planning cycles survive the independent critics');
+    assert.ok(history?.turns.every(turn => turn.plan === plan));
+    assert.equal(continuingThread(approved, 'another-task', developer), undefined);
+    assert.equal(continuingThread(approved, task.id, { ...developer, model: 'different' }), undefined);
+    assert.equal(continuingThread({ ...approved, id: 'other-run' }, task.id, developer), undefined);
+    const isolated = structuredClone(approved);
+    const executor = isolated.settings.workflowGraph?.nodes.find(n => n.id === 'rp-dev-exec');
+    if (executor?.kind !== 'agent') throw new Error('Expected executor');
+    for (const mode of ['fresh', 'blind'] as const) {
+      executor.contextMode = mode;
+      assert.equal(continuingThread(isolated, task.id, developer), undefined);
+    }
+    assert.equal(app.taskService.getTaskCard(task.id).plan?.content, plan);
+    begin();
+    assert.throws(() => finish(), /не подтвердил/);
+    app.taskService.attachPlan({ id: task.id, planContent: 'Changed', statusMode: 'none', actor: 'user' });
+    assert.throws(begin, /Запись заблокирована/);
+    assert.throws(() => finish(), /Запись заблокирована/);
+  } finally { app.close(); }
+});
+
+test('plan gate: minimum approvals cannot be skipped by routing directly to a writer', () => {
+  const app = createContainer({ config: { dbPath: ':memory:' }, logger: new SilentLogger() });
+  try {
+    const service = app.automationService;
+    const settings = exampleSettings();
+    settings.workflowGraph = planReviewPanelPreset.build(settings);
+    const node = settings.workflowGraph.nodes.find(n => n.id === 'rp-dev-plan');
+    if (node?.kind !== 'agent') throw new Error('Missing planner');
+    node.minPlanReviews = 1;
+    const analyst = settings.workflowGraph.nodes.find(n => n.id === 'rp-analyst');
+    if (analyst?.kind === 'agent') analyst.requireCodeMap = false;
+    service.configure(settings);
+    const task = app.taskService.createTask({ title: 'Missing reviewer' });
+    service.enqueue(task.id);
+    const run = service.claim('fixture')!;
+    const step = (plan: string) => {
+      service.beginStage(run.id, run.leaseToken!);
+      return service.completeStage(run.id, run.leaseToken!, { verdict: 'pass', summary: 'Checked', plan }, `sat/${run.id}`, 'a'.repeat(40));
+    };
+    step('Requirements');
+    const draft = '1. Edit a.txt. Verify: text is blue\n2. Check a.txt. Verify: exact match';
+    step(draft);
+    assert.throws(() => step(draft), /Нужно одобрений/);
+    assert.equal(app.taskService.getTaskCard(task.id).plan?.content, 'Requirements');
+  } finally { app.close(); }
+});

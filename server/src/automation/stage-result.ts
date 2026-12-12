@@ -16,11 +16,15 @@ import { Decomposition, type TaskDagNode } from '../../../shared/automation/deco
 import { PipelinePolicy } from '../../../shared/automation/pipeline-policy.js';
 import { TaskSize } from '../../../shared/automation/task-size.js';
 import { TaskRouting, type AcceptanceResult } from '../../../shared/automation/task-routing.js';
+import { WorkflowEngine } from '../../../shared/automation/workflow-engine.js';
+import { stageConditions } from './stage-workflow-transition.js';
 import { WorkflowEdgeTrigger, WorkflowNodeKind } from '../../../shared/automation/workflow-graph.js';
 import { TaskStatus } from '../../../shared/tasks/status.js';
 import { TrackerError } from '../core/errors.js';
 import type { TaskService } from '../services/task-service.js';
-import { hasActiveWorkflowGate, planReviewKey } from './automation-shared.js';
+import { validateVerifiedMap } from '../../../shared/automation/code-map.js';
+import { codeRequirements, hasActiveWorkflowGate, planReviewKey } from './automation-shared.js';
+import { activeAgent, guardMap, guardPlan, isPlanner, planSteps } from './plan-gate.js';
 import { FeaturePlanning } from './feature-planning.js';
 import { verifyRefs } from './improvement-metrics.js';
 import type { AgentRunRepository } from './run-repository.js';
@@ -47,6 +51,8 @@ export interface StageOutcomeInput {
 }
 
 export interface StageOutcomeResult {
+  readonly repeatPlan?: boolean;
+  readonly planContext?: ReturnType<typeof stageConditions>;
   readonly updated: AgentRun;
   readonly outcome: AgentOutcome;
   readonly profile: AgentRun['settings']['agents'][number];
@@ -74,16 +80,32 @@ export function processStageOutcome(deps: StageOutcomeDeps, input: StageOutcomeI
   const taskId = child?.taskId ?? run.taskId;
   const roles = PipelinePolicy.roles(run.settings);
   const explicitGraph = run.settings.workflowGraph;
-  const passEdge = explicitGraph?.edges.find(edge => edge.from === run.workflowState?.activeNodeId
-    && edge.on === WorkflowEdgeTrigger.Pass && !edge.conditionExpr);
+  const node = activeAgent(run);
+  const planner = isPlanner(node);
+  const cardBefore = deps.tasks.getTaskCard(taskId);
+  const taskKey = planReviewKey(cardBefore);
+  guardPlan(run, taskKey);
+  guardMap(run, codeRequirements(cardBefore));
+  if ((planner || (node && run.planGate?.nextReviewer === node.id))
+    && (run.planAttempt?.nodeId !== node?.id || run.planAttempt?.taskKey !== taskKey)) {
+    throw new TrackerError('CONFLICT', 'Начните новый проход плана по актуальной карточке.');
+  }
+  // Pick the review branch before publication. Attaching the plan changes the hasPlan condition.
+  const planContext = explicitGraph && (planner || profile.role === AgentRole.PlanReviewer || profile.role === AgentRole.Analyst)
+    ? stageConditions(cardBefore, run, outcome) : undefined;
+  const passEdge = explicitGraph && WorkflowEngine.selectEdge(
+    explicitGraph.edges.filter(edge => edge.from === run.workflowState?.activeNodeId), WorkflowEdgeTrigger.Pass, planContext,
+  );
   const successor = passEdge && explicitGraph?.nodes.find(node => node.id === passEdge.to);
   // Any planning role may submit a plan for review: the analyst when it leads the route, otherwise
   // the developer that expands the requirements into an executable work order.
-  const planningRole = profile.role === AgentRole.Analyst
+  const planningRole = planner || profile.role === AgentRole.Analyst
     || (profile.role === AgentRole.Developer && !roles.slice(0, run.stage).includes(AgentRole.Analyst));
   const submitsProposal = planningRole && (explicitGraph
     ? successor?.kind === WorkflowNodeKind.Agent && successor.role === AgentRole.PlanReviewer
     : roles[run.stage + 1] === AgentRole.PlanReviewer);
+  const nextCritic = successor?.kind === WorkflowNodeKind.Agent && successor.role === AgentRole.PlanReviewer
+    ? successor.id : undefined;
   const reviewingPlan = profile.role === AgentRole.PlanReviewer;
   const proposal = reviewingPlan ? run.planProposal : undefined;
 
@@ -97,12 +119,29 @@ export function processStageOutcome(deps: StageOutcomeDeps, input: StageOutcomeI
   }
 
   let updated: AgentRun = {
-    ...run, branch, commitSha, updatedAt: now, summary: outcome.summary,
+    ...run, planAttempt: undefined, branch, commitSha, updatedAt: now, summary: outcome.summary,
     ...(saboteur ? { saboteur } : {}),
     budgetElapsedMs: RunBudget.elapsed(run, Date.parse(now)),
     budgetUpdatedAt: now,
   };
   updated.budgetApproval = undefined;
+  if (node?.requireCodeMap && outcome.verdict === AgentVerdict.Pass) {
+    if (run.planAttempt?.nodeId !== node.id || run.planAttempt.taskKey !== taskKey || !outcome.verifiedMap) {
+      throw new TrackerError('CONFLICT', 'Нет проверенной карты кода для текущей версии задачи.');
+    }
+    try { validateVerifiedMap(outcome.verifiedMap, run, commitSha); }
+    catch (e) { throw new TrackerError('VALIDATION_FAILED', String(e)); }
+    updated.codeMap = { ...outcome.verifiedMap, nodeId: node.id, taskId, requirements: codeRequirements(cardBefore) };
+  }
+  if (node?.accessMode === 'write' && run.planGate?.approvedKey && outcome.verdict === AgentVerdict.Pass) {
+    const proof = outcome.verifiedPlan;
+    const expected = Array.from({ length: run.planGate.steps }, (_, index) => 'S' + (index + 1));
+    if (proof?.key !== run.planGate.approvedKey || !Array.isArray(proof.steps)
+      || expected.some(step => !proof.steps.includes(step))) {
+      throw new TrackerError('CONFLICT', 'Воркер не подтвердил выполнение всех шагов утверждённого плана.');
+    }
+    updated.planGate = { ...run.planGate, completedSteps: expected };
+  }
 
   if (checkIds !== undefined) {
     if (!Array.isArray(checkIds) || !PipelinePolicy.checkAt(run.settings, run.stage, run.feature, Boolean(run.dag))
@@ -143,7 +182,7 @@ export function processStageOutcome(deps: StageOutcomeDeps, input: StageOutcomeI
 
   let writerAcceptanceFailed = false;
   if (run.routing && WRITABLE_AGENT_ROLES.includes(profile.role)) updated.acceptance = undefined;
-  if (run.routing && PipelinePolicy.reportsAcceptance(run.settings, run.stage, run.feature, Boolean(run.dag)) && outcome.verdict === AgentVerdict.Pass) {
+  if (!planner && run.routing && PipelinePolicy.reportsAcceptance(run.settings, run.stage, run.feature, Boolean(run.dag)) && outcome.verdict === AgentVerdict.Pass) {
     try {
       const brief = run.routing.decision.brief;
       const images = Array.isArray(criterionImages) && criterionImages.length ? deps.attachStageScreenshots(taskId, criterionImages, now) : new Map<string, string>();
@@ -190,7 +229,7 @@ export function processStageOutcome(deps: StageOutcomeDeps, input: StageOutcomeI
     } catch (error) { throw new TrackerError('VALIDATION_FAILED', String(error)); }
   }
 
-  if (WRITABLE_AGENT_ROLES.includes(profile.role) && typeof outcome.commitMessage === 'string') {
+  if (!planner && WRITABLE_AGENT_ROLES.includes(profile.role) && typeof outcome.commitMessage === 'string') {
     if (child) {
       if (outcome.verdict === AgentVerdict.Pass) {
         updated.feature = { ...run.feature!, children: run.feature!.children.map(c => c.key === child.key ? { ...c, commitMessage: outcome.commitMessage, sourceSha: commitSha, state: 'review' } : c) };
@@ -198,13 +237,10 @@ export function processStageOutcome(deps: StageOutcomeDeps, input: StageOutcomeI
     } else updated.mergeMessage = outcome.commitMessage;
   }
 
-  // A plan may be reviewed by several critics in a row: the proposal survives until the last one
-  // passes and only then leaves the run snapshot.
-  if (reviewingPlan && outcome.verdict === AgentVerdict.Pass) {
-    const nextIsPlanReviewer = explicitGraph
-      ? Boolean(passEdge && explicitGraph.nodes.find(node => node.id === passEdge.to && node.kind === WorkflowNodeKind.Agent && node.role === AgentRole.PlanReviewer))
-      : roles[run.stage + 1] === AgentRole.PlanReviewer;
-    if (!nextIsPlanReviewer) updated.planProposal = undefined;
+  const intermediateReview = reviewingPlan && (explicitGraph ? !!nextCritic : roles[run.stage + 1] === AgentRole.PlanReviewer);
+  if (planner || (reviewingPlan && outcome.verdict !== AgentVerdict.Pass)) updated.planGate = undefined;
+  if (reviewingPlan && run.planGate && outcome.verdict === AgentVerdict.Pass) {
+    updated.planGate = { ...run.planGate, reviews: [...run.planGate.reviews, node!.id], nextReviewer: nextCritic };
   }
 
   if (EVIDENCE_AGENT_ROLES.includes(profile.role) || PipelinePolicy.checkAt(run.settings, run.stage, run.feature, Boolean(run.dag))) {
@@ -285,7 +321,21 @@ export function processStageOutcome(deps: StageOutcomeDeps, input: StageOutcomeI
     const developerPlans = profile.role === AgentRole.Developer
       && !PipelinePolicy.roles(run.settings).slice(0, run.stage).includes(AgentRole.Analyst)
       && Boolean(outcome.decomposition?.length);
-    if (profile.role === AgentRole.Analyst || proposal || developerPlans) {
+    if (planner && node) {
+      const plan = outcome.plan?.trim() ?? '';
+      const steps = planSteps(plan, node.minPlanSteps ?? 2);
+      const previous = run.planGate?.nodeId === node.id && run.planProposal?.taskKey === taskKey
+        && !run.planGate.nextReviewer ? run.planGate.rounds : 0;
+      const rounds = previous + 1;
+      updated.planGate = { nodeId: node.id, rounds, steps, reviews: [] };
+      if (rounds < (node.planRounds ?? 2)) {
+        updated.planProposal = { plan, taskKey, stage: run.stage, decomposition: outcome.decomposition, feedback: outcome.summary };
+        updated.summary = `План: проход ${rounds}/${node.planRounds ?? 2}, шагов: ${steps}. ${outcome.summary}`;
+        return { updated, outcome, profile, taskId, repeatPlan: true };
+      }
+      updated.planGate.nextReviewer = nextCritic;
+    }
+    if (planner || profile.role === AgentRole.Analyst || (proposal && !intermediateReview) || developerPlans) {
       const analysis = proposal ?? outcome;
       if (!analysis.plan?.trim() && !developerPlans) throw new TrackerError('VALIDATION_FAILED', 'Analyst must return a plan.');
       const parentCard = deps.tasks.getTaskCard(run.taskId);
@@ -308,10 +358,21 @@ export function processStageOutcome(deps: StageOutcomeDeps, input: StageOutcomeI
       } else {
         // A developer-planner may split the task without returning a separate requirements plan;
         // its executable plan already lives in the stage note and becomes the card plan.
+        if (updated.planGate && (planner || reviewingPlan)) {
+          const gate = updated.planGate;
+          const source = explicitGraph?.nodes.find(n => n.id === gate.nodeId);
+          const minimum = source?.kind === WorkflowNodeKind.Agent ? source.minPlanReviews ?? 0 : 0;
+          if (new Set(gate.reviews).size < minimum) {
+            throw new TrackerError('CONFLICT', `План не утверждён. Нужно одобрений разных узлов ревью: ${minimum}. Проверьте связи графа.`);
+          }
+        }
         if (analysis.plan?.trim()) {
           deps.tasks.attachPlan({ id: run.taskId, planContent: analysis.plan, summary: outcome.summary, actor: 'agent' });
         }
         updated.planProposal = undefined;
+        if (updated.planGate && (planner || reviewingPlan)) {
+          updated.planGate.approvedKey = planReviewKey(deps.tasks.getTaskCard(taskId));
+        }
       }
       if (!submitsProposal && parts?.length) {
         if (run.feature || run.dag) throw new TrackerError('CONFLICT', 'Feature or DAG was already decomposed.');
@@ -334,7 +395,7 @@ export function processStageOutcome(deps: StageOutcomeDeps, input: StageOutcomeI
       }
     }
     const dagChildDelivery = Boolean(run.dagParentRunId && run.dagNodeKey);
-    if (dagChildDelivery && WRITABLE_AGENT_ROLES.includes(profile.role)) {
+    if (!planner && dagChildDelivery && WRITABLE_AGENT_ROLES.includes(profile.role)) {
       deps.syncDagNodeState(run.dagParentRunId!, run.dagNodeKey!, { status: 'review', sourceSha: commitSha }, now);
     }
     if (dagChildDelivery && profile.role === AgentRole.Reviewer) {
@@ -402,5 +463,5 @@ export function processStageOutcome(deps: StageOutcomeDeps, input: StageOutcomeI
   if (run.retryCurrentStage === run.stage) updated.retryCurrentStage = undefined;
   if (updated.status === RunStatus.Failed || updated.status === RunStatus.Review) updated = { ...updated, finishedAt: now };
 
-  return { updated, outcome, profile, taskId };
+  return { updated, outcome, profile, taskId, planContext: outcome.verdict === AgentVerdict.Pass ? planContext : undefined };
 }

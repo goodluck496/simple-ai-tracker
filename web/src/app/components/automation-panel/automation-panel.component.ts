@@ -26,7 +26,7 @@ import { TableModule } from 'primeng/table';
 import { ToggleSwitchModule } from 'primeng/toggleswitch';
 import { BATCH_TASK_LIMIT } from '../../../../../shared/automation/batch';
 import { MCP_CATALOG } from '../../../../../shared/automation/mcp-catalog';
-import { WORKFLOW_PRESETS } from '../../../../../shared/automation/workflow-migration';
+import { TASK_PRESETS, taskPresetSummary } from '../../../../../shared/automation/migrations/task-presets';
 import { PipelinePolicy } from '../../../../../shared/automation/pipeline-policy';
 import { AUTOMATION_TABS, AutomationTab } from './automation-panel.types';
 import { PipelineFlowComponent } from './pipeline-flow.component';
@@ -1403,14 +1403,18 @@ export class AutomationPanelComponent implements OnInit {
   public launchGraphChoice = '';
   public launchPreviewBusy = false;
   public launchPreview?: { taskId: string; choice: string; firstNode: string | null; profiles: { id: string; role: string; model: string }[]; problems: string[] };
-  public readonly launchGraphOptions = [
-    { label: 'Граф из настроек', value: '' },
-    ...WORKFLOW_PRESETS.map(preset => ({ label: preset.name, value: preset.id })),
-  ];
+  public readonly launchGraphOptions = TASK_PRESETS.map(preset => ({ label: preset.name, value: preset.id }));
+
+  public get launchGraphSummary(): string {
+    const preset = TASK_PRESETS.find(item => item.id === this.launchGraphChoice);
+    if (!preset) return this.settings.workflowGraph?.name || 'Маршрут из настроек команды';
+    try { return preset.description + ' ' + taskPresetSummary(preset.build(this.settings)); }
+    catch (error) { return error instanceof Error ? error.message : String(error); }
+  }
 
   private settingsForLaunch(): AutomationSettings {
     const settings = structuredClone(this.settings);
-    const preset = WORKFLOW_PRESETS.find(item => item.id === this.launchGraphChoice);
+    const preset = TASK_PRESETS.find(item => item.id === this.launchGraphChoice);
     if (preset) settings.workflowGraph = preset.build(settings);
     return settings;
   }

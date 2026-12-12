@@ -220,7 +220,7 @@ export async function finalizeStageAndComplete(input: FinalizeStageInput): Promi
     && run.routing?.decision.brief.criteria.some(c => c.method === 'browser') && !screenshots.length) {
     throw new Error('Browser acceptance requires a captured screenshot in outcome.screenshots, plus scenario assertions in the criterion report.');
   }
-  if (profile.role === AgentRole.Developer && !pack.plan && outcome.verdict === AgentVerdict.Pass) {
+  if (!isReadOnlyStage && profile.role === AgentRole.Developer && !pack.plan && outcome.verdict === AgentVerdict.Pass) {
     const latest = await channel.call<Record<string, unknown>>('tracker_get_task', { id: stageTaskId, commentsLimit: 1 });
     if (!latest.plan) {
       await checkpoint.invalidate();
@@ -318,7 +318,7 @@ export async function finalizeStageAndComplete(input: FinalizeStageInput): Promi
 
   await closeBrowser();
   await flushPendingProgress();
-  await handoff.save({
+  const evidence = {
     stage: run.stage, revision: run.revision, role: profile.role, sha, requirementsKey,
     verdict: outcome.verdict, summary: outcome.summary,
     screenshotPaths: [...new Set([
@@ -332,19 +332,24 @@ export async function finalizeStageAndComplete(input: FinalizeStageInput): Promi
       ...(await git(['diff', '--relative', '--name-only', '-z', `${baseline}...HEAD`, '--', '.', ':!.sat'], cwd)).split('\0').filter(Boolean),
     ])],
     checks: checksEvidence,
-  });
+  };
+  await handoff.save(evidence);
 
   const delivered = await deliverChildOutcomeIfNeeded({
     run, child, dagParentLocation, profileRole: profile.role, outcome, sha, pack, requirementsKey,
     featureWorktree, worktree, branch, common, token, coordinator, channel, executor, signal: controller.signal, phase, git,
   });
   sha = delivered.sha;
-  outcome = delivered.outcome;
+  outcome = { ...delivered.outcome, workerArtifacts: {
+    files: evidence.changedFiles.slice(0, 150).map(file => redact(file)),
+    screenshots: evidence.screenshotPaths.map(file => redact(file)),
+    checks: checksEvidence.map(c => redact([c.command, ...c.args].join(' ') + ' · exit ' + c.exitCode)),
+  } };
 
   const isPipelineComplete = PipelinePolicy.passStage(run.settings, run.stage) >= run.settings.pipeline.length
     && outcome.verdict === AgentVerdict.Pass && !outcome.questions?.length;
   const hasCodeModifications = changedFiles.length > 0 || (WRITABLE_AGENT_ROLES as readonly string[]).includes(profile.role);
-  if (isPipelineComplete && hasCodeModifications && run.settings.postOperations?.length) {
+  if (!isReadOnlyStage && isPipelineComplete && hasCodeModifications && run.settings.postOperations?.length) {
     for (const op of run.settings.postOperations) {
       await phase(RunPhase.PostOp, `Пост-операция: ${op.command} ${op.args.join(' ')}`);
       await guardGit(worktree, `post-op:${profile.role}`, () => new PostOperationRunner(executor).run(op, cwd, common, controller.signal, progress, relative));

@@ -750,7 +750,7 @@ export class WorkflowEngine {
     }
   }
 
-  private static selectEdge(
+  public static selectEdge(
     outgoing: WorkflowEdge[],
     trigger: WorkflowEdgeTrigger,
     ctx?: WorkflowConditionContext,

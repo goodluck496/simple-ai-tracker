@@ -7,7 +7,7 @@ import { NativeUsageStream, UsageParser } from './usage-parser.js';
 import { CompactProgress } from '../../../../shared/automation/compact-progress.js';
 import { AGENT_TRACKER_READ_TOOLS, AGENT_TRACKER_SERVER } from '../../../../shared/automation/tracker-access.js';
 import { TaskEnvironment } from './task-environment.js';
-import { AGENT_OUTCOME_SCHEMA } from '../../../../shared/automation/outcome-schema.js';
+import { outcomeSchema } from '../../../../shared/automation/outcome-schema.js';
 import { NativeExecutable } from './native-executable.js';
 import { DshCli } from './dsh-cli.js';
 import { AntigravityResult } from './antigravity-result.js';
@@ -20,16 +20,17 @@ import { openNativeProjectMcp } from './native-project-mcp.js';
 import { bridgedMcpRunners, configureNativeProjectMcp } from './native-project-mcp-config.js';
 import { mcpCredential } from './mcp-transport.js';
 
-interface Envelope { type?: string; is_error?: boolean; result?: string; response?: string; status?: string; session_id?: string; conversation_id?: string; item?: { type?: string; text?: string }; part?: { type?: string; text?: string }; }
+interface Envelope { thread_id?: string; sessionID?: string; type?: string; is_error?: boolean; result?: string; response?: string; status?: string; session_id?: string; conversation_id?: string; item?: { type?: string; text?: string }; part?: { type?: string; text?: string }; }
 const NATIVE_SUCCESS_STATUSES = new Set(['SUCCESS', 'success']);
 
 export class NativeAgentRunner implements AgentRunner {
   public constructor(public readonly id: RunnerId, private readonly executor = new ProcessExecutor(),
     private readonly worktreePermissions: Pick<WorktreePermissions, 'verify'> = new WorktreePermissions()) {}
   public async run(job: AgentJob, onProgress: (text: string) => void, { audit = false } = {}): Promise<RunnerResult> {
+    const resume = !audit && job.sessionId ? StageNotes.session(job.sessionId) : undefined;
     if (this.id === RunnerId.Antigravity && !audit) {
       await this.worktreePermissions.verify(job);
-      onProgress('Antigravity: YOLO включён для проверенной отдельной worktree.\n');
+      if (!job.readOnly) onProgress('Antigravity: YOLO включён для проверенной отдельной worktree.\n');
     }
     const promptDir = path.join(job.cwd, '.sat');
     await fs.mkdir(promptDir, { recursive: true });
@@ -39,22 +40,29 @@ export class NativeAgentRunner implements AgentRunner {
     let command = ''; let args: string[] = []; let stdin: string | undefined; let trailing: string | undefined;
     const model = job.profile.model;
     const schemaPath = path.join(promptDir, 'outcome-schema.json');
-    if (this.id === RunnerId.Codex || this.id === RunnerId.Antigravity) await fs.writeFile(schemaPath, JSON.stringify(AGENT_OUTCOME_SCHEMA), 'utf8');
+    if (this.id === RunnerId.Codex || this.id === RunnerId.Antigravity) await fs.writeFile(schemaPath, JSON.stringify(outcomeSchema(job.requireCodeMap)), 'utf8');
     switch (this.id) {
       case RunnerId.Codex:
         command = RunnerId.Codex;
-        args = ['exec', '--json', '--output-schema', schemaPath, '--sandbox', audit ? 'read-only' : 'workspace-write',
+        args = ['exec', '--json', '--output-schema', schemaPath, '--sandbox', audit || job.readOnly ? 'read-only' : 'workspace-write',
           '--model', model, '-c', 'tool_output_token_limit=800'];
         if (audit) args.push('--skip-git-repo-check');
         else args.push('-c', `mcp_servers.${AGENT_TRACKER_SERVER}.enabled_tools=${JSON.stringify(AGENT_TRACKER_READ_TOOLS)}`,
           '-c', `mcp_servers.${AGENT_TRACKER_SERVER}.default_tools_approval_mode="auto"`);
-        args.push('-');
+        if (!resume) args.push('-');
         stdin = job.prompt;
         break;
-      case RunnerId.ClaudeCode: command = 'claude'; args = ['-p', '--output-format', 'json', '--model', model]; stdin = job.prompt; break;
+      case RunnerId.ClaudeCode:
+        command = 'claude';
+        args = ['-p', '--output-format', 'json', '--model', model];
+        if (resume) args.push('--resume', resume);
+        if (audit || job.readOnly) args.push('--permission-mode', 'plan');
+        else if (resume) args.push('--permission-mode', 'default');
+        stdin = job.prompt;
+        break;
       case RunnerId.OpenCode:
         command = RunnerId.OpenCode;
-        args = ['run', '--format', 'json', '--model', model, brief
+        args = ['run', '--format', 'json', '--model', model, ...(resume ? ['--session', resume] : []), brief
           + ' Send it as the final assistant message, never in a file. Required fields: verdict (pass, changes_requested, questions or blocked) and summary (string).'];
         break;
       case RunnerId.DeepSeekHarness: {
@@ -68,9 +76,9 @@ export class NativeAgentRunner implements AgentRunner {
       }
       case RunnerId.Antigravity: {
         command = NativeExecutable.antigravity();
-        args = ['--add-dir', job.cwd, ...(audit ? [] : ['--dangerously-skip-permissions']), '--output-format', 'stream-json', '--json-schema', schemaPath, '--model', model,
+        args = ['--add-dir', job.cwd, ...(audit || job.readOnly ? [] : ['--dangerously-skip-permissions']), '--output-format', 'stream-json', '--json-schema', schemaPath, '--model', model,
           '--print-timeout', job.trustedExecution ? '0' : `${job.settings.timeoutMinutes}m`];
-        if (job.sessionId) args.push('--conversation', StageNotes.session(job.sessionId));
+        if (resume) args.push('--conversation', resume);
         args.push('-p', job.sessionId ? brief + ' Continue the saved stage only. Re-read current instructions, partialCheckpoint and .sat/stage-context.json currentNote: recovered progress and repository files may have changed. Do not repeat completed research.' : brief);
         break;
       }
@@ -157,6 +165,22 @@ export class NativeAgentRunner implements AgentRunner {
     let toolThresholdReported = false;
     const nativeStop = new AbortController();
     let nativeError: string | undefined;
+    let sessionId: string | undefined;
+    const rememberSession = (event: Envelope) => {
+      if (audit || !event || typeof event !== 'object') return;
+      const candidate = this.id === RunnerId.Codex ? (event.type === 'thread.started' ? event.thread_id : undefined)
+        : this.id === RunnerId.ClaudeCode ? event.session_id
+        : this.id === RunnerId.OpenCode ? event.sessionID ?? event.session_id : undefined;
+      if (!candidate || candidate === sessionId) return;
+      if ((resume && candidate !== resume) || (sessionId && candidate !== sessionId)) {
+        nativeError = this.id + ': CLI вернул другую сессию. Продолжение остановлено.';
+        nativeStop.abort();
+        return;
+      }
+      try { sessionId = StageNotes.session(candidate); }
+      catch { nativeError = this.id + ': некорректный идентификатор сессии.'; nativeStop.abort(); return; }
+      job.onSession?.(sessionId);
+    };
     const antigravity = this.id === RunnerId.Antigravity ? new AntigravityStream(onProgress, job.onUsage, id => {
       if (job.sessionId && id !== job.sessionId) { nativeError = 'Antigravity resumed a different conversation; refusing a silent restart.'; nativeStop.abort(); return; }
       job.onSession?.(id);
@@ -168,6 +192,7 @@ export class NativeAgentRunner implements AgentRunner {
     }, job.sessionId ? job.sessionUsage : undefined) : undefined;
     const meter = new NativeUsageStream(this.id, sample => job.onUsage?.(sample, { terminal: true }), (value) => {
       if (antigravity) { antigravity.record(value); return; }
+      rememberSession(value as Envelope);
       for (const line of CompactProgress.record(value)) onProgress(line + '\n');
       const record = value as { type?: string; item?: { id?: string; type?: string } };
       if (!job.trustedExecution && job.maxToolCalls && record.item?.id && ['command_execution', 'mcp_tool_call', 'web_search', 'file_change'].includes(record.item.type ?? '')) {
@@ -202,7 +227,7 @@ export class NativeAgentRunner implements AgentRunner {
         const catalogProblem = DshCli.catalogProblem(job.profile, profile.providers ?? []);
         if (catalogProblem) throw new TerminalAgentError(catalogProblem);
         const capabilities = await DshCli.capabilities(launcher, nativeProfile, this.executor);
-        const mode = READ_ONLY_AGENT_ROLES.includes(job.profile.role) ? 'read-only' : 'workspace-write';
+        const mode = job.readOnly || READ_ONLY_AGENT_ROLES.includes(job.profile.role) ? 'read-only' : 'workspace-write';
         if (capabilities.permissionMode) args.push('--permission-mode', mode);
         if (capabilities.approvalPolicy) args.push('--approval-policy', 'never');
         if (capabilities.addDir) args.push('--add-dir', job.cwd);
@@ -224,6 +249,8 @@ export class NativeAgentRunner implements AgentRunner {
           }
         }
       }
+      // --sandbox belongs to exec, so keep all parent options before the resume subcommand.
+      if (this.id === RunnerId.Codex && resume) args.push('resume', resume, '-');
       if (trailing !== undefined) args.push(trailing);
       const cliExtras: Record<string, string> = {};
       const dshHome = process.env.DSH_HOME?.trim();
@@ -252,7 +279,7 @@ export class NativeAgentRunner implements AgentRunner {
         cliExtras.OPENCODE_PASSWORD = mcpConfig.env.OPENCODE_PASSWORD;
       }
       const cliEnv = TaskEnvironment.extend(TaskEnvironment.forCli(), cliExtras);
-      raw = await this.executor.run({ command, args, cwd: job.cwd, stdin, env: cliEnv, signal: antigravity ? AbortSignal.any([job.signal, nativeStop.signal]) : job.signal, compactProgress: true,
+      raw = await this.executor.run({ command, args, cwd: job.cwd, stdin, env: cliEnv, signal: AbortSignal.any([job.signal, nativeStop.signal]), compactProgress: true,
       ...(this.id === RunnerId.OpenCode ? { progressIntervalMs: 60000, outputIdleWarningMs: 90000, outputIdleTimeoutMs: 600000 } : {}),
       onProgress, onStdout: (text) => meter.push(text),
       onStderr: this.id === RunnerId.Antigravity ? text => { diagnosticTail = (diagnosticTail + text).slice(-8000); } : undefined }); }
@@ -277,7 +304,7 @@ export class NativeAgentRunner implements AgentRunner {
     }
     if (this.id === RunnerId.Custom) return { text: raw.trim() };
     if (this.id === RunnerId.Antigravity) return { ...AntigravityResult.parse(antigravity?.result ?? raw, diagnosticTail, onProgress), usage: antigravity?.usage ?? meter.usage };
-    let answer = ''; let sessionId: string | undefined;
+    let answer = '';
     const records: string[] = [];
     try { JSON.parse(raw); records.push(raw); } catch { records.push(...raw.split(/\r?\n/)); }
     for (const line of records) {
@@ -286,13 +313,15 @@ export class NativeAgentRunner implements AgentRunner {
       if (!envelope || typeof envelope !== 'object' || Array.isArray(envelope)) continue;
       if (envelope.is_error || envelope.type === 'turn.failed' || (envelope.status && !NATIVE_SUCCESS_STATUSES.has(envelope.status)))
         throw new Error(`Native agent failed: ${CompactProgress.record(envelope).join('\n') || CompactProgress.diagnostics(`Error: ${envelope.result ?? envelope.response ?? 'CLI failure'}`)}`);
-      sessionId = envelope.session_id ?? envelope.conversation_id ?? sessionId;
+      rememberSession(envelope);
+      if (nativeError) throw new TerminalAgentError(nativeError);
       if (typeof envelope.result === 'string') answer = envelope.result;
       if (typeof envelope.response === 'string') answer = envelope.response;
       if (envelope.item?.type === 'agent_message' && envelope.item.text) answer = envelope.item.text;
       if (envelope.type === 'text' && envelope.part?.text) answer += envelope.part.text;
     }
     // DeepSeek/custom profiles may use a different event envelope; preserve output for strict outcome parsing.
+    if (resume && !sessionId) throw new TerminalAgentError(this.id + ': CLI не подтвердил продолжение сессии.');
     const finalText = answer || raw.trim();
     return { text: this.id === RunnerId.OpenCode ? openCodeOutcome(finalText) : finalText, sessionId, usage: meter.usage };
   }

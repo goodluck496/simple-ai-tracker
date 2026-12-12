@@ -37,7 +37,7 @@ export const complexityRoutePreset: WorkflowPresetDescriptor = {
     const complexArm = Boolean(router && analyst);
 
     if (router) {
-      nodes.push(agentNode('cx-router', router, AgentRole.Router, 'Роутер', 60, BASE_Y));
+      nodes.push({ ...agentNode('cx-router', router, AgentRole.Router, 'Роутер', 60, BASE_Y), requireCodeMap: true });
     }
     nodes.push(
       agentNode('cx-dev', developer, AgentRole.Developer, 'Разработчик', complexArm ? 700 : 60, 520),

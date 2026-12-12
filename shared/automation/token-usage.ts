@@ -9,6 +9,7 @@ export interface TokenUsage {
   reportedRequests: number; missingRequests: number; source: UsageSource;
 }
 export interface UsageAttempt {
+  contextNodeId?: string;
   nativeSessionId?: string;
   kind?: 'pipeline' | 'resolver';
   id: string; stage: number; revision: number; role: AgentRole; runner: RunnerId; model: string;

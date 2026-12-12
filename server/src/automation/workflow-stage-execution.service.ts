@@ -29,6 +29,11 @@ import { hasActiveWorkflowGate, ownedRun, requireRun, WorkflowNodePending } from
 import { configuredCheckScripts } from './package-manager.js';
 import type { ProjectRequests } from './project-requests.js';
 import type { AgentRunRepository } from './run-repository.js';
+import { AgentContexts } from './agent-context.js';
+import type { AgentContextInput } from '../../../shared/automation/agent-context.js';
+import { saveThread } from './agent-thread.js';
+import { activeAgent, guardMap, guardPlan, isPlanner } from './plan-gate.js';
+import { codeRequirements, planReviewKey } from './automation-shared.js';
 import { processStageOutcome } from './stage-result.js';
 import { applyStageWorkflowTransition } from './stage-workflow-transition.js';
 import type { WorkflowReceiptHandler } from './workflow-receipt.js';
@@ -47,7 +52,17 @@ export interface WorkflowStageExecutionDeps {
 export class WorkflowStageExecutionService {
   public constructor(private readonly deps: WorkflowStageExecutionDeps) {}
 
-  public beginStage(id: string, token: string, resolver = false): string {
+  public beginWorkerStage(id: string, token: string, resolver: boolean, input?: AgentContextInput) {
+    return this.deps.runs.db.transaction(() => {
+      const attemptId = this.beginStage(id, token, resolver, !!input && !resolver);
+      if (!input || resolver) return { ok: true, attemptId };
+      const run = this.deps.runs.get(id)!;
+      const taskId = Decomposition.child(run)?.taskId ?? run.taskId;
+      return { ok: true, attemptId, ...new AgentContexts(this.deps.runs).start(run, taskId, attemptId, input) };
+    });
+  }
+
+  public beginStage(id: string, token: string, resolver = false, capture = false): string {
     return this.deps.runs.db.transaction(() => {
       const now = this.deps.clock.now();
       const run = ownedRun(this.deps.runs, this.deps.projects(), this.deps.tasks, now, id, token);
@@ -71,10 +86,15 @@ export class WorkflowStageExecutionService {
         }
       }
       const task = this.deps.tasks.getTaskCard(Decomposition.child(run)?.taskId ?? run.taskId);
+      const node = activeAgent(run);
+      if (!resolver) {
+        guardPlan(run, planReviewKey(task));
+        guardMap(run, codeRequirements(task));
+      }
       if (task.openQuestionsCount) throw new TrackerError('CONFLICT', 'Task has unanswered questions.');
       if (agent.role === AgentRole.Analyst) this.deps.tasks.setStatus({ id: task.id, status: TaskStatus.Planning, actor: 'agent' });
       if (WRITABLE_AGENT_ROLES.includes(agent.role) && !resolver) {
-        this.deps.tasks.setStatus({ id: task.id, status: agent.role === AgentRole.Developer && !task.plan ? TaskStatus.Planning : TaskStatus.InProgress, actor: 'agent' });
+        this.deps.tasks.setStatus({ id: task.id, status: agent.role === AgentRole.Developer && (!task.plan || isPlanner(node)) ? TaskStatus.Planning : TaskStatus.InProgress, actor: 'agent' });
       }
       if (agent.role === AgentRole.Tester && task.status === TaskStatus.InProgress) {
         this.deps.tasks.setStatus({ id: task.id, status: TaskStatus.Testing, actor: 'agent' });
@@ -87,6 +107,7 @@ export class WorkflowStageExecutionService {
       const graph = WorkflowEngine.resolveGraph(run.settings);
       const prevWf = run.workflowState ?? WorkflowEngine.initialState(graph, now);
       const activeNodeId = run.settings.workflowGraph ? prevWf.activeNodeId : WorkflowEngine.resolveStageNodeId(graph, run.stage, RunPhase.Agent);
+      if (capture && activeNodeId) attempt.contextNodeId = activeNodeId;
       const activeNodeObj = activeNodeId ? graph.nodes.find(n => n.id === activeNodeId) : undefined;
       const baseSubGraph = activeNodeObj?.kind === WorkflowNodeKind.Agent && activeNodeObj.subGraph
         ? activeNodeObj.subGraph : AgentPlaybooks.defaultForRole(agent.role, agent.id);
@@ -106,7 +127,9 @@ export class WorkflowStageExecutionService {
         subTrace: initialSubExpanded.state?.trace ?? [],
       };
       this.deps.runs.save({
-        ...run, ...(agent.role === AgentRole.Router ? { routingInputDescription: task.description ?? '' } : {}),
+        ...run, planAttempt: node && (node.requireCodeMap || isPlanner(node) || run.planGate?.nextReviewer === node.id)
+          ? { nodeId: node.id, taskKey: planReviewKey(task) } : undefined,
+        ...(agent.role === AgentRole.Router ? { routingInputDescription: task.description ?? '' } : {}),
         phase: RunPhase.Agent, phaseStartedAt: now, updatedAt: now, lastMessage: '',
         workflowVersion: run.workflowVersion ?? WorkflowEngine.version(graph), workflowState,
         budgetElapsedMs: RunBudget.elapsed(run, Date.parse(now)), budgetUpdatedAt: now,
@@ -146,7 +169,7 @@ export class WorkflowStageExecutionService {
       const memory: StageMemory = { key: input.key, taskId, stage: run.stage, revision: run.revision, updatedAt: now, note, conversationId };
       let workPlan = run.workPlan;
       const plan = note ? StageNotes.plan(note) : undefined;
-      if (attempt.role === AgentRole.Developer && plan && !this.deps.tasks.getTaskCard(taskId).plan) {
+      if (!isPlanner(activeAgent(run)) && attempt.role === AgentRole.Developer && plan && !this.deps.tasks.getTaskCard(taskId).plan) {
         this.deps.tasks.attachPlan({ id: taskId, planContent: plan, summary: note!.summary, statusMode: 'none', actor: 'agent' });
         const saved = this.deps.tasks.getTaskCard(taskId).plan!;
         workPlan = { taskId, version: saved.version, contentHash: createHash('sha256').update(JSON.stringify(saved.content)).digest('hex'), stage: run.stage, revision: run.revision };
@@ -177,6 +200,7 @@ export class WorkflowStageExecutionService {
         usageAttempts: run.usageAttempts?.map(item => item.id === attemptId ? { ...item, nativeSessionId: conversationId } : item),
       });
       if (changed && note) {
+        if (attempt.contextNodeId) new AgentContexts(this.deps.runs).checkpoint(attempt.id, note);
         this.deps.tasks.addComment({ id: taskId, text: `[CHECKPOINT ${attempt.role} · ${id.slice(0, 8)} · этап ${run.stage + 1}]\n${StageNotes.format(note)}`, kind: 'note', actor: 'agent' });
         this.deps.runs.event(id, 'checkpoint', `Промежуточный результат ${attempt.role} сохранён в карточке ${taskId}.`, now);
       }
@@ -246,11 +270,14 @@ export class WorkflowStageExecutionService {
         },
         { run, outcome, branch, commitSha, now, checkFailed, checkIds, criterionImages, saboteur },
       );
-      const updated = applyStageWorkflowTransition({
+      new AgentContexts(this.deps.runs).finish(run, processed.outcome, commitSha, now);
+      processed.updated.agentThreads = saveThread(run, processed.taskId, processed.outcome);
+      const updated = processed.repeatPlan ? processed.updated : applyStageWorkflowTransition({
         runs: this.deps.runs,
         tasks: this.deps.tasks,
         run,
         updated: processed.updated,
+        planContext: processed.planContext,
         outcome: processed.outcome,
         profile: processed.profile,
         taskId: processed.taskId,

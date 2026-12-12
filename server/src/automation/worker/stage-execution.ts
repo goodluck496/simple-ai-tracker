@@ -5,6 +5,9 @@ import {
   type AgentOutcome,
   type AgentRun,
 } from '../../../../shared/automation/contracts.js';
+import { MEMORY_FILE, PROMPT_PREVIEW_LIMIT } from '../../../../shared/automation/agent-context.js';
+import { developerSkills } from '../../../../shared/automation/code-map.js';
+import { checkSourceDrift, verifySources } from './code-map.js';
 import { RunBudget } from '../../../../shared/automation/budget.js';
 import { Milestones, type Milestone } from '../../../../shared/automation/milestones.js';
 import { AutomationTool } from '../../../../shared/automation/protocol.js';
@@ -20,6 +23,8 @@ import { GitIntegrityError } from './git-integrity.js';
 import type { TrackerChannel } from './mcp-client.js';
 import { RunWorkspace } from './run-workspace.js';
 import type { StageCheckpoint, StageResult } from './stage-checkpoint.js';
+import { continuingThread, supportsSession } from '../agent-thread.js';
+import { activeAgent, isPlanner, planSteps } from '../plan-gate.js';
 import { StageJournal } from './stage-journal.js';
 import { StageMilestones } from './stage-milestones.js';
 import { parseAgentOutcome } from './stage-prompt.js';
@@ -106,7 +111,41 @@ export async function executeGuardedAgentAttempt(input: GuardedAgentAttemptInput
   if (reason) throw new Error(reason);
   await RunWorkspace.atomic(path.join(cwd, '.sat', 'work-order.json'), { workOrderKey: requirementsKey, ...JSON.parse(packet) });
   await phase(RunPhase.Preparing, `Роль ${profile.role}: выполнение текущего плана.`);
-  const started = await channel.call<{ attemptId?: string }>(AutomationTool.BeginStage, { id: run.id, leaseToken: token });
+  const thread = continuingThread(run, stageTaskId, profile);
+  const sessionId = supportsSession(profile.runner) && !run.summary?.startsWith('Execution blocked')
+    ? memory?.conversationId : undefined;
+  const mapNode = activeAgent(run);
+  const captureMap = !!mapNode?.requireCodeMap;
+  const map = profile.role === 'developer' && run.codeMap?.taskId === stageTaskId ? run.codeMap : undefined;
+  let guidance = '';
+  if (captureMap) {
+    const catalog = developerSkills(run);
+    guidance = '\nSOURCE DISCOVERY REQUIRED. Current source is authoritative. Use CodeGraph first when indexed, then verify exact references in this worktree. Trace entry points, callers, likely edits, tests and ONLY relevant existing implementation examples. Never use memory or docs as proof. '
+      + 'In addition to the normal outcome, return top-level codeMap: {"references":[{"kind":"entry","file":"src/file.ts","symbol":"exact unique source fragment","reason":"what to inspect and why"}],"skills":[{"id":"approved id","reason":"why needed"}]}. '
+      + 'Kinds: entry, change, caller, test, pattern. Include at least one entry or change. Use existing tracked source files, forward slashes, unique non-secret source fragments. For new code reference its integration point. Select only necessary skills or []. If evidence is insufficient return questions or blocked with empty arrays. Developer skill catalog: '
+      + JSON.stringify(catalog);
+  } else if (map) {
+    const changed = await checkSourceDrift(map, cwd);
+    if (changed.length && !run.planGate?.completedSteps?.length) {
+      throw new Error('Ссылки устарели. Повторите анализ исходников: ' + changed.join(', '));
+    }
+    guidance = '\nVerified code references for this task. Open these source locations first. Use current source as truth. Historical plans, patterns and memory are leads only. Recheck changed files and dependencies. '
+      + JSON.stringify({ sha: map.sha, references: map.references.map(({digest, ...ref}) => ref), skills: map.skills, changed });
+  }
+  const stagePrompt = prompt + guidance;
+  const preview = redact(stagePrompt);
+  const turns = sessionId ? undefined : profile.runner === 'model-api' ? thread?.turns : JSON.parse(packet).previousTurns;
+  const started = await channel.call<{ attemptId?: string; memory?: string; instruction?: string }>(AutomationTool.BeginStage, {
+    id: run.id, leaseToken: token, result: {
+      prompt: preview.slice(0, PROMPT_PREVIEW_LIMIT), promptChars: preview.length,
+      mode: activeAgent(run)?.contextMode === 'blind' ? 'blind' : sessionId ? 'session' : turns?.length ? 'history' : 'fresh',
+      turns, images: reviewImageData.length + (visualArtifactData?.length ?? 0),
+    },
+  });
+  await RunWorkspace.atomicText(path.join(cwd, MEMORY_FILE), started.memory ?? '');
+  if (!isReadOnlyStage && run.planGate?.approvedKey && !hasRecovery && !memory?.note) {
+    await RunWorkspace.atomic(StageMilestones.file(cwd), { milestones: [] });
+  }
   setMetering(started.attemptId ? { attemptId: started.attemptId } : undefined);
   let usageComplete = false;
   let recoveringAgentCall = false;
@@ -115,7 +154,11 @@ export async function executeGuardedAgentAttempt(input: GuardedAgentAttemptInput
     const result = JSON.parse(redact(JSON.stringify(update)));
     await channel.call(AutomationTool.Checkpoint, { id: run.id, leaseToken: token, attemptId: started.attemptId, result });
   }, progress, () => controller.abort());
-  await journal.start(memory);
+  // Register a resumed conversation against this attempt too, even when the provider
+  // repeats the same id and the journal correctly deduplicates session events.
+  const carriedSession = memory?.conversationId && run.stageMemory?.key !== sessionKey;
+  await journal.start(carriedSession ? undefined : memory);
+  if (carriedSession && memory?.conversationId) journal.session(memory.conversationId);
 
   let outcome: AgentOutcome;
   try {
@@ -149,18 +192,24 @@ export async function executeGuardedAgentAttempt(input: GuardedAgentAttemptInput
       run = await channel.call<AgentRun>(AutomationTool.Heartbeat, { id: run.id, leaseToken: token });
       setRun(run);
       armBudget();
-      const librarySkills = run.skillVersions?.length && run.settings.skillBindings?.some(binding => binding.roles.includes(profile.role))
+      const librarySkills = run.skillVersions?.length && (mapNode?.skillIds?.length || run.settings.skillBindings?.some(binding => binding.roles.includes(profile.role)))
         ? await channel.call<LibrarySkill[]>(AutomationTool.StageSkills, { id: run.id, leaseToken: token })
         : undefined;
       recoveringAgentCall = true;
+
+      if (sessionId) progress(`Контекст: продолжение сессии ${profile.runner} для профиля ${profile.id}.\n`);
+      else if (turns?.length) progress(`Контекст: восстановлена история профиля ${profile.id}, этапов: ${turns.length}.\n`);
       const agentResult = await registry.get(profile.runner).run({
         runId: run.id,
         cwd,
         worktreeRoot: worktree,
-        prompt,
+        requireCodeMap: captureMap,
+        prompt: stagePrompt + (started.instruction ?? ''),
+        implementationMemory: started.memory,
         profile,
         connection,
         settings: stageSettings,
+        readOnly: isReadOnlyStage,
         librarySkills,
         trustedExecution: run.trustedExecution,
         signal: controller.signal,
@@ -174,11 +223,17 @@ export async function executeGuardedAgentAttempt(input: GuardedAgentAttemptInput
         } : undefined,
         onAudit: async record => { await channel.call(AutomationTool.StageAudit, { id: run.id, leaseToken: token, record }).catch(() => {}); },
         baseSha: baseline,
-        onCheckpoint: note => journal.checkpoint(note),
+        onCheckpoint: async (note, marks) => {
+          await journal.checkpoint(note);
+          if (marks !== undefined && !isReadOnlyStage && WRITABLE_AGENT_ROLES.includes(profile.role)) {
+            await RunWorkspace.atomic(StageMilestones.file(cwd), { milestones: Milestones.parse(marks) });
+          }
+        },
         waitForPreparation,
         reviewImageData,
         visualArtifactData,
-        sessionId: profile.runner === 'antigravity' && !run.summary?.startsWith('Execution blocked') ? memory?.conversationId : undefined,
+        priorTurns: profile.runner === 'model-api' ? thread?.turns : undefined,
+        sessionId,
         sessionUsage: memory?.conversationId && !run.summary?.startsWith('Execution blocked')
           ? (run.usageAttempts ?? [])
               .filter(attempt => attempt.nativeSessionId === memory.conversationId && attempt.usage?.source === 'antigravity-json')
@@ -232,6 +287,17 @@ export async function executeGuardedAgentAttempt(input: GuardedAgentAttemptInput
         : '';
       throw new Error('Agent returned an invalid JSON verdict.' + detail);
     }
+    delete outcome.verifiedPlan;
+    delete outcome.verifiedMap;
+    if (captureMap && outcome.verdict === AgentVerdict.Pass && !outcome.questions?.length) {
+      const draft = JSON.parse(redact(JSON.stringify(outcome.codeMap ?? null)));
+      outcome.verifiedMap = await verifySources(draft, run, cwd, priorSha, git, controller.signal);
+    }
+    delete outcome.codeMap;
+    const active = activeAgent(run);
+    if (isPlanner(active) && outcome.verdict === AgentVerdict.Pass && !outcome.questions?.length) {
+      planSteps(outcome.plan ?? '', active?.minPlanSteps ?? 2);
+    }
     if (writerReportsAcceptance && outcome.verdict === AgentVerdict.Pass && !outcome.questions?.length) {
       TaskRouting.acceptance(outcome.plan ?? '', run.routing!.decision.brief);
     }
@@ -253,6 +319,9 @@ export async function executeGuardedAgentAttempt(input: GuardedAgentAttemptInput
       // the checklist must come from there, otherwise the gate silently has nothing to verify.
       const checklist = fromPacket.length >= 2 ? fromPacket : await StageMilestones.checklist(cwd, undefined);
       const milestones = await StageMilestones.verifyMarks(cwd, checklist, stageSettings.checks ?? []);
+      if (run.planGate?.approvedKey && milestones.ok) {
+        outcome.verifiedPlan = { key: run.planGate.approvedKey, steps: milestones.closed };
+      }
       if (milestones.milestones.length && !milestones.ok) {
         const feedback = Milestones.feedback(milestones);
         if (!hasRecovery) {

@@ -241,12 +241,15 @@ export class WorkflowReceiptHandler {
     if (!run.settings.pipeline[run.stage]) return [];
     const role = TaskRouting.profile(run.settings, run.stage, run.routing).role;
     const wfNode = WorkflowNodeContext.resolveForStage(run);
+    const versions = role === 'developer' && run.codeMap
+      ? (run.skillVersions ?? []).filter(ref => run.codeMap!.skills.some(skill => skill.id === ref.id))
+      : run.skillVersions ?? [];
     if (wfNode?.skillIds?.length) {
       const allowed = new Set(wfNode.skillIds);
-      return (run.skillVersions ?? []).filter(ref => allowed.has(ref.id)).map(ref => this.deps.skillLibrary.read(ref));
+      return versions.filter(ref => allowed.has(ref.id)).map(ref => this.deps.skillLibrary.read(ref));
     }
     const bindings = run.settings.skillBindings ?? [];
-    return (run.skillVersions ?? [])
+    return versions
       .filter(ref => bindings.some(b => b.skillId === ref.id && b.roles.includes(role)))
       .map(ref => this.deps.skillLibrary.read(ref));
   }

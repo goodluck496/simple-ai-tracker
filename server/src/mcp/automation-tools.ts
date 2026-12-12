@@ -60,7 +60,7 @@ export function dispatchAutomationTool(app: AppContainer, name: string, args: Ar
     case AutomationTool.Claim: return json(service.claim(requireString(args, 'workerId')));
     case AutomationTool.Heartbeat: return json(service.heartbeat(id(), token(), args['phase'] === 'recovery', args['phase'] === 'publish'));
     case AutomationTool.Progress: service.progress(id(), token(), requireString(args, 'text'), asString(args, 'phase') as RunPhase | undefined); return json({ ok: true });
-    case AutomationTool.BeginStage: return json({ ok: true, attemptId: service.beginStage(id(), token(), args['phase'] === 'resolver') });
+    case AutomationTool.BeginStage: return json(service.beginWorkerStage(id(), token(), args['phase'] === 'resolver', args['result'] as import('../../../shared/automation/agent-context.js').AgentContextInput | undefined));
     case AutomationTool.Checkout: service.checkout(id(), token(), args['result']); return json({ ok: true });
     case AutomationTool.ReviewEvidence: return json(service.reviewEvidence(id(), token()));
     case AutomationTool.StageSkills: return json(service.stageSkills(id(), token()));

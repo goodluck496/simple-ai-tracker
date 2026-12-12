@@ -148,8 +148,10 @@
           @if (!batchMode) {
             <div class="panel-card">
               <label class="field">Граф этого запуска
-                <p-select [(ngModel)]="launchGraphChoice" [options]="launchGraphOptions" optionLabel="label"
-                  optionValue="value" appendTo="body" ariaLabel="Граф этого запуска" (ngModelChange)="launchPreview = undefined" />
+                <p-select [ngModel]="launchGraphChoice || null" [options]="launchGraphOptions" optionLabel="label"
+                  optionValue="value" appendTo="body" ariaLabel="Граф этого запуска" placeholder="Граф из настроек"
+                  [showClear]="!!launchGraphChoice" (ngModelChange)="launchGraphChoice = $event ?? ''; launchPreview = undefined" />
+                <small>{{ launchGraphSummary }}</small>
               </label>
               <button pButton type="button" size="small" severity="secondary" [outlined]="true"
                 label="Проверить маршрут" [disabled]="!selectedTask || !taskTeamReady || launchPreviewBusy"

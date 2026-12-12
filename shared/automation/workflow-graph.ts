@@ -158,6 +158,7 @@ export interface AgentWorkflowNode extends WorkflowNodeBase {
   role: AgentRole;
   accessMode: WorkflowAccessMode;
   skillIds?: string[];
+  requireCodeMap?: boolean;
   mcpServers?: string[];
   /** Task card fields/artifacts this agent should focus on (e.g. screenshots, design_mockup, plan, attachments). */
   contextInputs?: WorkflowContextInput[];
@@ -168,6 +169,9 @@ export interface AgentWorkflowNode extends WorkflowNodeBase {
    * bounded summary; `blind` sees only the task and its acceptance criteria (adversarial checks).
    */
   contextMode?: AgentContextMode;
+  planRounds?: number;
+  minPlanSteps?: number;
+  minPlanReviews?: number;
   /** Optional nested step-by-step micro-graph (playbook) executed inside this agent. */
   subGraph?: WorkflowGraph;
 }
