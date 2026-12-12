@@ -12,6 +12,7 @@
     "migration-api-plan",
     "saboteur-adversarial",
     "complexity-route",
+    "router-branch",
     "requirements-plan-gate",
     "plan-review-panel"
   ],
@@ -2086,6 +2087,235 @@
         }
       },
       "version": "wf-92c953d423b87658"
+    },
+    "router-branch": {
+      "graph": {
+        "version": 1,
+        "id": "preset-router-branch",
+        "name": "Умное ветвление от роутера (UI / архитектура / правка)",
+        "entryNodeId": "rb-router",
+        "nodes": [
+          {
+            "id": "rb-router",
+            "kind": "agent",
+            "label": "Роутер",
+            "profileId": "router",
+            "role": "router",
+            "accessMode": "read-only",
+            "position": {
+              "x": 60,
+              "y": 90
+            },
+            "requireCodeMap": true
+          },
+          {
+            "id": "rb-dev",
+            "kind": "agent",
+            "label": "Разработчик",
+            "profileId": "developer",
+            "role": "developer",
+            "accessMode": "write",
+            "position": {
+              "x": 1180,
+              "y": 520
+            }
+          },
+          {
+            "id": "rb-check",
+            "kind": "check",
+            "label": "Проверки проекта",
+            "requireCleanTree": true,
+            "position": {
+              "x": 1520,
+              "y": 520
+            }
+          },
+          {
+            "id": "rb-accept",
+            "kind": "human",
+            "label": "Ручная приёмка",
+            "humanKind": "review",
+            "position": {
+              "x": 2200,
+              "y": 520
+            }
+          },
+          {
+            "id": "rb-needs-ui",
+            "kind": "condition",
+            "label": "Нужен дизайн?",
+            "description": "needsDesign = true из решения роутера: задача меняет интерфейс.",
+            "condition": {
+              "field": "needsDesign",
+              "op": "truthy"
+            },
+            "position": {
+              "x": 340,
+              "y": 90
+            }
+          },
+          {
+            "id": "rb-needs-arch",
+            "kind": "condition",
+            "label": "Нужна архитектура?",
+            "description": "needsArchitecture = true из решения роутера: новая архитектура, контракты или рефакторинг.",
+            "condition": {
+              "field": "needsArchitecture",
+              "op": "truthy"
+            },
+            "position": {
+              "x": 340,
+              "y": 330
+            }
+          },
+          {
+            "id": "rb-analyst",
+            "kind": "agent",
+            "label": "Аналитик",
+            "profileId": "analyst",
+            "role": "analyst",
+            "accessMode": "read-only",
+            "position": {
+              "x": 680,
+              "y": 90
+            }
+          },
+          {
+            "id": "rb-designer",
+            "kind": "agent",
+            "label": "Дизайнер",
+            "profileId": "designer",
+            "role": "designer",
+            "accessMode": "read-only",
+            "position": {
+              "x": 1020,
+              "y": 90
+            }
+          },
+          {
+            "id": "rb-reviewer",
+            "kind": "agent",
+            "label": "Ревьюер",
+            "profileId": "reviewer",
+            "role": "reviewer",
+            "accessMode": "read-only",
+            "position": {
+              "x": 1860,
+              "y": 520
+            }
+          }
+        ],
+        "edges": [
+          {
+            "id": "rb-e-router-ui",
+            "from": "rb-router",
+            "to": "rb-needs-ui",
+            "on": "pass",
+            "label": "Решение роутера"
+          },
+          {
+            "id": "rb-e-ui-yes",
+            "from": "rb-needs-ui",
+            "to": "rb-analyst",
+            "on": "true",
+            "label": "Да (UI)"
+          },
+          {
+            "id": "rb-e-ui-no",
+            "from": "rb-needs-ui",
+            "to": "rb-needs-arch",
+            "on": "false",
+            "label": "Нет (без UI)"
+          },
+          {
+            "id": "rb-e-analyst-designer",
+            "from": "rb-analyst",
+            "to": "rb-designer",
+            "on": "expr",
+            "label": "Нужен макет",
+            "conditionExpr": {
+              "field": "needsDesign",
+              "op": "truthy"
+            }
+          },
+          {
+            "id": "rb-e-analyst-dev",
+            "from": "rb-analyst",
+            "to": "rb-dev",
+            "on": "expr",
+            "label": "Без макета",
+            "conditionExpr": {
+              "field": "needsDesign",
+              "op": "falsy"
+            }
+          },
+          {
+            "id": "rb-e-designer-dev",
+            "from": "rb-designer",
+            "to": "rb-dev",
+            "on": "pass",
+            "label": "К разработке"
+          },
+          {
+            "id": "rb-e-arch-yes",
+            "from": "rb-needs-arch",
+            "to": "rb-analyst",
+            "on": "true",
+            "label": "Да (архитектура)"
+          },
+          {
+            "id": "rb-e-arch-no",
+            "from": "rb-needs-arch",
+            "to": "rb-dev",
+            "on": "false",
+            "label": "Нет (правка)"
+          },
+          {
+            "id": "rb-e-dev-check",
+            "from": "rb-dev",
+            "to": "rb-check",
+            "on": "pass",
+            "label": "Проверить"
+          },
+          {
+            "id": "rb-e-check-retry",
+            "from": "rb-check",
+            "to": "rb-dev",
+            "on": "check_failed",
+            "label": "Исправить",
+            "maxTraversals": 1,
+            "onExhausted": "stop"
+          },
+          {
+            "id": "rb-e-check-review",
+            "from": "rb-check",
+            "to": "rb-reviewer",
+            "on": "pass",
+            "label": "Проверки пройдены"
+          },
+          {
+            "id": "rb-e-review-dev",
+            "from": "rb-reviewer",
+            "to": "rb-dev",
+            "on": "changes_requested",
+            "label": "На доработку",
+            "maxTraversals": 1,
+            "onExhausted": "ask"
+          },
+          {
+            "id": "rb-e-review-accept",
+            "from": "rb-reviewer",
+            "to": "rb-accept",
+            "on": "pass",
+            "label": "Одобрено"
+          }
+        ],
+        "policies": {
+          "requireCheckAfterWrite": true,
+          "requireCycleLimits": true
+        }
+      },
+      "version": "wf-8c18a7f2f22fcfbe"
     }
   },
   "legacyCases": {

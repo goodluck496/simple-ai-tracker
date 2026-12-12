@@ -213,6 +213,22 @@ export const CONDITION_FIELD_META: Record<WorkflowConditionField, ConditionField
     exampleValues: 'Не требует значения при операторе «Истинно / Ложно».',
     recommendedOp: WorkflowConditionOp.Truthy,
   },
+  [WorkflowConditionField.NeedsArchitecture]: {
+    value: WorkflowConditionField.NeedsArchitecture,
+    label: 'Нужна архитектура (needsArchitecture)',
+    shortLabel: 'Нужна архитектура',
+    description: 'Сигнал роутера: задача вводит новую архитектуру, контракты или сквозной рефакторинг и требует этапа аналитика. Неизвестное значение читается как ИСТИНА, чтобы старые запуски не пропускали этап.',
+    exampleValues: 'Не требует значения при операторе «Истинно / Ложно».',
+    recommendedOp: WorkflowConditionOp.Truthy,
+  },
+  [WorkflowConditionField.NeedsDesign]: {
+    value: WorkflowConditionField.NeedsDesign,
+    label: 'Нужен дизайн (needsDesign)',
+    shortLabel: 'Нужен дизайн',
+    description: 'Сигнал роутера: задача меняет интерфейс и требует этапа дизайнера. Неизвестное значение читается как ИСТИНА, чтобы старые запуски не пропускали этап.',
+    exampleValues: 'Не требует значения при операторе «Истинно / Ложно».',
+    recommendedOp: WorkflowConditionOp.Truthy,
+  },
   [WorkflowConditionField.HasPlan]: {
     value: WorkflowConditionField.HasPlan,
     label: 'Есть план реализации (hasPlan)',

@@ -5,6 +5,7 @@ import { regressionBeforeAfterPreset, regressionDiagnosisPreset, selfImprovement
 import { planReviewPanelPreset } from './presets-plan-panel.js';
 import { requirementsToPlanPreset } from './presets-plan-gate.js';
 import { complexityRoutePreset } from './presets-routing.js';
+import { routerBranchPreset } from './presets-router-branch.js';
 import { smartUiSplitPreset, uiVisualTaskPreset } from './presets-ui.js';
 
 export const WORKFLOW_PRESETS: readonly WorkflowPresetDescriptor[] = [
@@ -20,6 +21,7 @@ export const WORKFLOW_PRESETS: readonly WorkflowPresetDescriptor[] = [
   migrationApiPlanPreset,
   saboteurAdversarialPreset,
   complexityRoutePreset,
+  routerBranchPreset,
   requirementsToPlanPreset,
   planReviewPanelPreset,
 ];

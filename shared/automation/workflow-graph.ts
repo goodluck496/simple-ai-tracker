@@ -97,6 +97,10 @@ export const WorkflowConditionField = {
   Verdict: 'verdict',
   RequiresManualTest: 'requiresManualTest',
   TouchesUi: 'touchesUi',
+  /** Router signal: the task introduces or changes architecture/contracts (needs the analyst stage). */
+  NeedsArchitecture: 'needsArchitecture',
+  /** Router signal: the task changes UI (needs the designer stage). */
+  NeedsDesign: 'needsDesign',
 } as const;
 export type WorkflowConditionField = typeof WorkflowConditionField[keyof typeof WorkflowConditionField];
 export const WORKFLOW_CONDITION_FIELDS = Object.values(WorkflowConditionField);

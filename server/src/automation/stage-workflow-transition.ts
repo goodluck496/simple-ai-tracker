@@ -26,6 +26,10 @@ export function stageConditions(wfTask: ReturnType<TaskService['getTaskCard']>, 
     hasPlan: !!wfTask.plan,
     verdict: outcome.verdict,
     requiresManualTest: wfTask.requiresManualTest,
+    // Router branch signals (SAT-131): an old snapshot without flags keeps the full route.
+    needsArchitecture: updated.routing?.decision.needsArchitecture ?? true,
+    needsDesign: updated.routing?.decision.needsDesign ?? true,
+
     touchesUi: WorkflowEngine.detectTouchesUi({
       tags: wfTask.tags,
       planContent: outcome.plan ?? wfTask.plan?.content,

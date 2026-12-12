@@ -38,6 +38,9 @@ export interface WorkflowConditionContext {
   verdict?: AgentVerdict;
   requiresManualTest?: boolean;
   touchesUi?: boolean;
+  /** Router decision flags that let a graph skip analyst/designer for small non-UI work. */
+  needsArchitecture?: boolean;
+  needsDesign?: boolean;
 }
 
 export interface WorkflowStepInput {
@@ -777,6 +780,9 @@ export class WorkflowEngine {
       case WorkflowConditionField.Verdict: return ctx.verdict;
       case WorkflowConditionField.RequiresManualTest: return ctx.requiresManualTest;
       case WorkflowConditionField.TouchesUi: return ctx.touchesUi;
+      // Unknown routing flags keep the full route: an unset flag must never skip a stage.
+      case WorkflowConditionField.NeedsArchitecture: return ctx.needsArchitecture ?? true;
+      case WorkflowConditionField.NeedsDesign: return ctx.needsDesign ?? true;
     }
   }
 
