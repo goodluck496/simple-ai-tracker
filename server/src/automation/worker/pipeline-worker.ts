@@ -1,5 +1,6 @@
 import path from 'node:path';
 import { RunBudget } from '../../../../shared/automation/budget.js';
+import { StageBudget } from '../../../../shared/automation/stage-budget.js';
 import {
   AgentRole,
   AUTOMATION_TIMING,
@@ -105,17 +106,28 @@ export class PipelineWorker {
     let preparationError: unknown;
     let budgetError: string | undefined;
     const recoveryOnly = run.stage >= run.settings.pipeline.length && run.settings.mergePolicy === MergePolicy.Local && !!RunBudget.reason(run, Date.now());
-    let timeout: ReturnType<typeof setTimeout> | undefined;
-    const clearBudget = () => clearTimeout(timeout);
+    let softTimer: ReturnType<typeof setTimeout> | undefined;
+    let hardTimer: ReturnType<typeof setTimeout> | undefined;
+    // Last emitted agent output: a silent stage past the hard limit is a hang, not slow work.
+    let lastOutputAt = Date.now();
+    const clearBudget = () => { clearTimeout(softTimer); clearTimeout(hardTimer); };
+    /** Soft limit warns and asks for finalization; only the hard limit kills the stage. */
     const armBudget = () => {
-      clearTimeout(timeout);
+      clearBudget();
       if (run.trustedExecution) return;
-      const remainingMs = RunBudget.limits(run).minutes * 60000 - RunBudget.elapsed(run, Date.now());
-      const stageMs = run.settings.timeoutMinutes * 60_000;
-      const message = remainingMs <= stageMs
-        ? 'Run budget exhausted: active time limit ' + RunBudget.limits(run).minutes + ' min.'
-        : 'Run stopped: stage time limit ' + run.settings.timeoutMinutes + ' min.';
-      timeout = setTimeout(() => { budgetError = message; controller.abort(); }, Math.max(0, Math.min(stageMs, remainingMs)));
+      lastOutputAt = Date.now();
+      const timing = StageBudget.timing({
+        windowMs: run.settings.timeoutMinutes * 60_000,
+        remainingMs: RunBudget.limits(run).minutes * 60_000 - RunBudget.elapsed(run, Date.now()),
+        stageMinutes: run.settings.timeoutMinutes,
+        runMinutes: RunBudget.limits(run).minutes,
+      });
+      softTimer = setTimeout(() => { pending.append(StageBudget.softNotice()); }, timing.softMs);
+      hardTimer = setTimeout(() => {
+        budgetError = StageBudget.isHung(lastOutputAt, Date.now())
+          ? timing.hardMessage + StageBudget.hungNotice() : timing.hardMessage;
+        controller.abort();
+      }, timing.hardMs);
     };
     let recovery: { stage: string; error: string } | undefined;
     const pending = new ProgressBuffer();
@@ -165,7 +177,7 @@ export class PipelineWorker {
       }).finally(() => { heartbeatBusy = false; });
     }, AUTOMATION_TIMING.heartbeatMs);
 
-    const progress = (text: string) => { pending.append(text); };
+    const progress = (text: string) => { lastOutputAt = Date.now(); pending.append(text); };
     const phase = async (value: RunPhase, text: string) => {
       await this.channel.call(AutomationTool.Progress, { id: run.id, leaseToken: token, phase: value, text });
     };
@@ -430,7 +442,7 @@ export class PipelineWorker {
     } finally {
       finished = true;
       this.activeController = undefined;
-      clearTimeout(timeout);
+      clearBudget();
       clearInterval(heartbeat);
       for (const lease of leases.reverse()) lease.release();
       await browser?.close();

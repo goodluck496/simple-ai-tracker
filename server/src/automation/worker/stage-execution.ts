@@ -9,6 +9,7 @@ import { MEMORY_FILE, PROMPT_PREVIEW_LIMIT } from '../../../../shared/automation
 import { developerSkills } from '../../../../shared/automation/code-map.js';
 import { checkSourceDrift, verifySources } from './code-map.js';
 import { RunBudget } from '../../../../shared/automation/budget.js';
+import { StageBudget } from '../../../../shared/automation/stage-budget.js';
 import { Milestones, type Milestone } from '../../../../shared/automation/milestones.js';
 import { AutomationTool } from '../../../../shared/automation/protocol.js';
 import { RunPhase } from '../../../../shared/automation/queue.js';
@@ -133,6 +134,8 @@ export async function executeGuardedAgentAttempt(input: GuardedAgentAttemptInput
       + JSON.stringify({ sha: map.sha, references: map.references.map(({digest, ...ref}) => ref), skills: map.skills, changed });
   }
   const stagePrompt = prompt + guidance;
+  // Soft ceiling asks the agent to finalize; the hard ceiling (with grace) stops the runner.
+  const toolCallLimits = StageBudget.toolCalls(effectiveMaxToolCalls);
   const preview = redact(stagePrompt);
   const turns = sessionId ? undefined : profile.runner === 'model-api' ? thread?.turns : JSON.parse(packet).previousTurns;
   const started = await channel.call<{ attemptId?: string; memory?: string; instruction?: string }>(AutomationTool.BeginStage, {
@@ -240,7 +243,8 @@ export async function executeGuardedAgentAttempt(input: GuardedAgentAttemptInput
               .reduce<TokenUsage | undefined>((total, attempt) => attempt.usage ? TokenMeter.add(total, attempt.usage) : total, undefined)
           : undefined,
         onSession: id => (run.summary?.startsWith('Execution blocked') && memory?.conversationId ? Promise.resolve() : journal.session(id)),
-        maxToolCalls: effectiveMaxToolCalls,
+        maxToolCalls: toolCallLimits.hard,
+        softMaxToolCalls: toolCallLimits.soft,
         onUsage: (usage, state) => {
           const currentMetering = getMetering();
           if (currentMetering) {

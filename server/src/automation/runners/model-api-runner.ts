@@ -178,17 +178,20 @@ export class ModelApiRunner implements AgentRunner {
       for (const call of message.tool_calls) {
         const isActionTool = call.function.name !== ModelTool.Finish && call.function.name !== ModelTool.Checkpoint;
         if (isActionTool && !job.trustedExecution) {
-          const limit = job.maxToolCalls ?? MAX_TURNS;
-          if (++calls > limit) {
-            if (calls > limit + 1) throw new Error('Model tool-call limit exceeded.');
+          const hardLimit = job.maxToolCalls ?? MAX_TURNS;
+          const softLimit = job.softMaxToolCalls ?? hardLimit;
+          if (++calls > softLimit) {
+            // Over the soft ceiling the call is rejected with a finalize instruction, which keeps the
+            // historical one-call tolerance; the runner stops only past both ceilings.
+            if (calls > softLimit + 1 && calls > hardLimit) throw new Error('Model tool-call limit exceeded.');
             messages.push({
               role: 'tool',
               tool_call_id: call.id,
               content: JSON.stringify({
-                error: `Превышен лимит вызовов инструментов (${limit}). Действие ${call.function.name} отклонено. Сохраните прогресс с помощью save_progress при необходимости и вызовите finish_task для завершения этапа с текущими результатами.`
+                error: `Превышен лимит вызовов инструментов (мягкий предел ${softLimit}). Действие ${call.function.name} отклонено. Сохраните прогресс с помощью save_progress при необходимости и вызовите finish_task для завершения этапа с текущими результатами.`
               })
             });
-            onProgress(`Превышен лимит вызовов инструментов (${limit}). Действие ${call.function.name} отклонено; модели предложено завершить этап через finish_task.\n`);
+            onProgress(`Превышен лимит вызовов инструментов (мягкий предел ${softLimit}). Действие ${call.function.name} отклонено; модели предложено завершить этап через finish_task.\n`);
             continue;
           }
         }

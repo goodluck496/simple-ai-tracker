@@ -368,6 +368,12 @@ export interface AgentJob {
   onSession?: (sessionId: string) => void;
   projectMcp?: import('./project-mcp.js').ProjectMcp[];
   maxToolCalls?: number;
+  /**
+   * Soft ceiling for observed tool calls: the runner asks the agent to finalize instead of
+   * stopping it. `maxToolCalls` stays the hard ceiling. Without this field the soft ceiling
+   * equals `maxToolCalls` and the previous behaviour is preserved.
+   */
+  softMaxToolCalls?: number;
   onUsage?: (usage: import('./token-usage.js').TokenUsage, state?: { terminal: boolean }) => void;
   runId: string;
   cwd: string;

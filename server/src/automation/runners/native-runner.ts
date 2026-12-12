@@ -197,9 +197,11 @@ export class NativeAgentRunner implements AgentRunner {
       const record = value as { type?: string; item?: { id?: string; type?: string } };
       if (!job.trustedExecution && job.maxToolCalls && record.item?.id && ['command_execution', 'mcp_tool_call', 'web_search', 'file_change'].includes(record.item.type ?? '')) {
         toolIds.add(record.item.id);
-        if (toolIds.size > job.maxToolCalls && !toolThresholdReported) {
+        const softMaxToolCalls = job.softMaxToolCalls ?? job.maxToolCalls;
+        if (toolIds.size > softMaxToolCalls && !toolThresholdReported) {
           toolThresholdReported = true;
-          onProgress(`Предупреждение: выполнено более ${job.maxToolCalls} действий. Агент продолжает работу; ограничения времени и общего бюджета сохраняются.\n`);
+          onProgress(`Предупреждение: выполнено более ${softMaxToolCalls} действий (мягкий лимит). Перейдите к финализации: `
+            + `завершите текущую проверку и сохраните результат. Жёсткий предел — ${job.maxToolCalls} действий.\n`);
         }
       }
     });
