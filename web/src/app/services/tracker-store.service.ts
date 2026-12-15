@@ -97,10 +97,18 @@ export class TrackerStore {
   public readonly idPrefix = computed(() => this.metaSignal()?.app.idPrefix ?? 'SAT');
   public readonly statuses = computed<readonly StatusMeta[]>(() => this.metaSignal()?.statuses ?? FALLBACK_STATUSES);
 
+  public readonly includeParked = signal(false);
+  public readonly parkedIds = computed(() => new Set(this.tasksSignal()
+    .filter(task => task.status === 'backlog' && task.tags.some(tag => tag.name === 'вне-очереди'))
+    .map(task => task.id)));
+
   /** Задачи с учётом фильтра по фиче (сама фича и её подзадачи). */
   public readonly visibleTasks = computed<readonly TaskSummary[]>(() => {
     const filter = this.featureFilterSignal();
     const tasks = this.tasksSignal();
+    if (!this.filtersActive() && !this.includeParked() && this.parkedIds().size) {
+      return tasks.filter(task => !this.parkedIds().has(task.id));
+    }
     if (!filter) return tasks;
     return tasks.filter((task) => task.id === filter || task.parentId === filter);
   });
@@ -400,6 +408,7 @@ export class TrackerStore {
   }
 
   public clearFilters(): void {
+    this.includeParked.set(false);
     this.querySignal.set('');
     this.statusFilterSignal.set(null);
     this.typeFilterSignal.set(null);

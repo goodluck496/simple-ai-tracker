@@ -97,6 +97,13 @@
       filterBy="label"
     ></p-select>
 
+    @if (store.parkedIds().size && !store.filtersActive()) {
+      <button pButton type="button" severity="secondary" [outlined]="!store.includeParked()"
+        [attr.aria-pressed]="store.includeParked()" (click)="store.includeParked.set(!store.includeParked())"
+        pTooltip="Карточки бэклога с тегом «вне-очереди». Поиск и фильтры всегда учитывают их.">
+        {{ store.includeParked() ? 'Скрыть отложенные' : 'Показать отложенные' }} ({{ store.parkedIds().size }})
+      </button>
+    }
     @if (store.filtersActive()) {
       <button pButton severity="secondary" type="button" class="reset-btn" pTooltip="Сбросить фильтры" tooltipPosition="bottom" (click)="resetFilters()">
         <i class="pi pi-filter-slash"></i>

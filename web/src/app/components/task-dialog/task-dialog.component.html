@@ -640,6 +640,10 @@
 
           <div class="field">
             <label class="field-label" for="sat-description">Описание и критерии приёмки</label>
+            @if (isCreate() && !description().includes('## Вклад в цель')) {
+              <button pButton type="button" size="small" severity="secondary" [text]="true"
+                (click)="addEvaluationTemplate()">Добавить шаблон оценки задачи</button>
+            }
             <textarea
               id="sat-description"
               pTextarea

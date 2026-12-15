@@ -163,6 +163,17 @@ export class TaskDialogComponent {
 
   public readonly title = signal('');
   public readonly description = signal('');
+  public addEvaluationTemplate(): void {
+    const original = this.description();
+    if (original.includes('## Вклад в цель')) return;
+    this.description.set((original ? original + '\n\n' : '') + [
+      '## Проблема\nКому и что мешает?',
+      '## Свидетельство\nКак повторить? Есть ли похожая задача или готовое решение?',
+      '## Вклад в цель\nКакое вмешательство исчезнет и как часто оно требуется?',
+      '## Минимальное изменение\nЧто достаточно сделать сейчас?',
+      '## Приёмка\nКак проверить результат и что должно остаться безопасным?',
+    ].join('\n\n'));
+  }
   public readonly type = signal<TaskType>('task');
   public readonly status = signal<TaskStatus>('backlog');
   public readonly requiresManualTest = signal(false);
