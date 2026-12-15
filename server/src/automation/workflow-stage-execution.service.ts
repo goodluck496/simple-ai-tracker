@@ -310,7 +310,11 @@ export class WorkflowStageExecutionService {
         this.deps.receipts.recordFailure(
           run, failedCheck?.eventId ?? eventId, now,
           failedCheck ? 'Обязательная проверка завершилась отказом.' : 'Этап потребовал исправления по итогам проверки.',
-          processed.outcome.verdict === AgentVerdict.ChangesRequested, commitSha, failedCheck?.attempt,
+          processed.outcome.verdict === AgentVerdict.ChangesRequested, commitSha, failedCheck?.attempt, undefined,
+          {
+            diagnostic: updated.summary,
+            routine: processed.outcome.verdict === AgentVerdict.ChangesRequested && !failedCheck,
+          },
         );
       }
       this.deps.tasks.addComment({ id: processed.taskId, text: `[AGENT ${processed.profile.role}] ${processed.outcome.summary}\nBranch: ${branch}\nCommit: ${commitSha}`, kind: 'note', actor: 'agent' });
@@ -356,7 +360,7 @@ export class WorkflowStageExecutionService {
       this.deps.receipts.recordFailure(
         run, cause ? eventId : check?.eventId ?? eventId, now,
         cause ? 'Проверка наличия обязательных скриптов остановила запуск.' : check ? 'Обязательная проверка завершилась отказом.' : 'Выполнение остановлено с ошибкой.',
-        !!check || !!cause, check?.sha ?? sha, check?.attempt ?? run.integration?.attempt, cause || undefined,
+        !!check || !!cause, check?.sha ?? sha, check?.attempt ?? run.integration?.attempt, cause || undefined, { diagnostic: message },
       );
       this.deps.tasks.addComment({ id: run.taskId, text: `[AUTOMATION FAILED] ${message}`, actor: 'agent' });
       if (run.dagParentRunId && run.dagNodeKey) {

@@ -47,7 +47,7 @@ export function collectMetrics(runs: AgentRunRepository, period: ImprovementPeri
       return e;
     });
     const occurrences = runs.occurrences(run.id);
-    wfEntry.failures += occurrences.length;
+    wfEntry.failures += occurrences.filter(item => !item.journalOnly).length;
     metrics.occurrences.push(...occurrences);
     if (ACTIVE_RUN_STATUSES.includes(run.status)) { metrics.active++; continue; }
     if (run.status === RunStatus.Cancelled && (run.userCancelledAt || !run.proposedFix)) { metrics.stopped++; continue; }

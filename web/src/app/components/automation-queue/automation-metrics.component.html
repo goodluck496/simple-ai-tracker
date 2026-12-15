@@ -54,6 +54,7 @@
             <td><strong>{{ occurrence.taskId }}</strong><span class="cell-line">{{ occurrence.at | date:'dd.MM.yyyy HH:mm' }}</span><span class="cell-line">{{ occurrence.phase }}@if (occurrence.role) { · {{ occurrence.role }} }</span></td>
             <td>
               <span>{{ occurrence.fact }}</span>
+              @if (occurrence.journalOnly) { <small class="cell-line">Только в журнале</small> }
               @if (occurrence.reviewState !== 'new') {
                 <span class="cell-line">{{ reviewLabel(occurrence.reviewState) }}</span>
               }

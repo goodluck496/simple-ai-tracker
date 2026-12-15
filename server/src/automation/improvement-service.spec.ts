@@ -66,7 +66,7 @@ test('ImprovementService creates SAT-55 subtask on first failure, deduplicates r
   } finally { app.close(); }
 });
 
-test('ImprovementService does not merge unknown causes with identical error text', () => {
+test('ImprovementService keeps unclassified observations in the journal', () => {
   const { app, service, task, run1, run2, event1, event2 } = setup();
   try {
     const a = service.recordOccurrence({
@@ -77,8 +77,9 @@ test('ImprovementService does not merge unknown causes with identical error text
       runId: run2.id, eventId: event2, taskId: task.id, at: '2026-11-19T11:00:00.000Z',
       phase: 'developer', fact: 'CLI exited with code 1',
     });
-    assert.ok(a.improvementTaskId && b.improvementTaskId);
-    assert.notEqual(a.improvementTaskId, b.improvementTaskId);
+    assert.equal(a.improvementTaskId, undefined);
+    assert.equal(b.improvementTaskId, undefined);
+    assert.equal(ImprovementService.generateProposals([a, b]).length, 0);
     assert.equal(a.confirmedCause, undefined);
     assert.equal(b.confirmedCause, undefined);
   } finally { app.close(); }
@@ -142,4 +143,48 @@ test('ImprovementService prevents recursion on SAT-55 and its subtasks and isola
     });
     assert.equal(occ.improvementTaskId, undefined);
   } finally { other.app.close(); }
+});
+
+test('SAT-155: routine events remain in history and never feed proposals or cards', () => {
+  const { app, runs, service, task, run1, run2 } = setup();
+  try {
+    for (const diagnostic of ['Run budget exhausted: active time limit 60 min.', 'Worker остановлен; checkpoints сохранены.', 'review']) {
+      for (const run of [run1, run2]) {
+        const at = '2026-11-19T11:00:00.000Z';
+        const eventId = runs.event(run.id, 'failed', diagnostic, at);
+        const item = service.recordOccurrence({ runId: run.id, eventId, at, taskId: task.id, phase: 'agent',
+          fact: 'Выполнение остановлено с ошибкой.', diagnostic, cluster: true, journalOnly: diagnostic === 'review' });
+        assert.ok(item.journalOnly);
+        assert.equal(item.improvementTaskId, undefined);
+      }
+    }
+    const history = [...runs.occurrences(run1.id), ...runs.occurrences(run2.id)];
+    assert.equal(history.length, 6);
+    assert.deepEqual(ImprovementService.generateProposals(history), []);
+    assert.equal(app.taskService.listTasks({ parentId: 'SAT-55' }).length, 0);
+  } finally { app.close(); }
+});
+
+test('SAT-155: independent runs, distinct failures of one role, immediate integrity signal and private diagnostics', () => {
+  const { app, runs, service, task, run1, run2 } = setup();
+  try {
+    const record = (runId: string, diagnostic: string) => {
+      const at = '2026-11-19T11:00:00.000Z';
+      return service.recordOccurrence({ runId, eventId: runs.event(runId, 'failed', diagnostic, at), at,
+        taskId: task.id, phase: 'agent', role: 'developer', fact: 'Выполнение остановлено с ошибкой.', diagnostic, cluster: true });
+    };
+    const first = record(run1.id, 'private diagnostic 401');
+    assert.equal(record(run1.id, 'private diagnostic 401').improvementTaskId, undefined);
+    assert.equal(record(run2.id, 'private diagnostic 403').improvementTaskId, undefined);
+    const repeat = record(run2.id, 'private diagnostic 401');
+    assert.ok(repeat.improvementTaskId);
+    assert.ok(!JSON.stringify(repeat).includes('private diagnostic'));
+    const card = app.taskService.getTaskCard(repeat.improvementTaskId);
+    assert.ok(card.description.includes(first.runId) && !card.description.includes('private diagnostic'));
+    const git = record(run1.id, 'Тревога безопасности Git [resume/unverified]');
+    assert.ok(git.improvementTaskId && git.improvementTaskId !== repeat.improvementTaskId);
+    const proposals = ImprovementService.generateProposals([...runs.occurrences(run1.id), ...runs.occurrences(run2.id)]);
+    assert.equal(proposals.length, 1);
+    assert.equal(proposals[0].targetId, repeat.improvementTaskId);
+  } finally { app.close(); }
 });

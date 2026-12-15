@@ -59,6 +59,9 @@ export interface ImprovementOccurrence {
   improvementTaskId?: string;
   reviewState: 'new' | 'repeated' | 'repeated_after_done';
   technicalRejection?: boolean;
+  /** Only a fingerprint is retained, never the raw CLI diagnostic. */
+  signalKey?: string;
+  journalOnly?: boolean;
 }
 
 export interface StageAuditFinding {

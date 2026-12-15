@@ -299,11 +299,12 @@ export class WorkflowReceiptHandler {
     sha?: string,
     attempt?: number,
     cause?: { key: string; description: string },
+    evidence: { diagnostic?: string; routine?: boolean } = {},
   ): void {
     const profile = run.settings.agents.find(agent => agent.id === run.settings.pipeline[run.stage]);
     const attempts = run.usageAttempts ?? [];
     const taskId = Decomposition.child(run)?.taskId ?? run.taskId;
-    this.deps.improvements.recordOccurrence({
+    const occurrence = this.deps.improvements.recordOccurrence({
       runId: run.id, eventId, taskId, at, fact, sha,
       attempt: attempt ?? (attempts.length || undefined),
       revision: run.revision,
@@ -313,8 +314,11 @@ export class WorkflowReceiptHandler {
       technicalRejection,
       cause,
       cluster: !cause,
+      diagnostic: evidence.diagnostic ?? this.deps.runs.eventById(run.id, eventId)?.text,
+      journalOnly: evidence.routine,
+      node: run.workflowState?.activeNodeId ?? undefined,
       recommendation: cause && 'Согласовать имена обязательных команд в настройках с текущим package.json.',
     });
-    this.deps.evaluateSelfImprovement(taskId);
+    if (!occurrence.journalOnly) this.deps.evaluateSelfImprovement(taskId);
   }
 }

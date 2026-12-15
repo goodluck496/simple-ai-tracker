@@ -5,6 +5,10 @@ import type { ImprovementOccurrence } from '../../../shared/automation/improveme
 import type { TaskService } from '../services/task-service.js';
 import type { AgentRunRepository } from './run-repository.js';
 
+const legacyGeneric = new Set([
+  'Этап потребовал исправления по итогам проверки.', 'Выполнение остановлено с ошибкой.',
+  'Обязательная проверка завершилась отказом.', 'Интеграция остановлена.',
+]);
 const LEGACY_TRACKER_FEATURE_ID = 'SAT-55';
 const SECTION_START = '<!-- automation-improvement:start -->';
 const SECTION_END = '<!-- automation-improvement:end -->';
@@ -12,6 +16,8 @@ const SECTION_END = '<!-- automation-improvement:end -->';
 interface OccurrenceInput extends Omit<ImprovementOccurrence, 'id' | 'reviewState' | 'improvementTaskId' | 'confirmedCause'> {
   cause?: { key: string; description: string };
   cluster?: boolean;
+  diagnostic?: string;
+  node?: string;
 }
 
 export class ImprovementService {
@@ -97,22 +103,24 @@ export class ImprovementService {
     const proposals: import('../../../shared/automation/improvement-metrics.js').ImprovementProposal[] = [];
     const clusters = new Map<string, ImprovementOccurrence[]>();
     for (const item of occurrences) {
-      const key = this.clusterKey({ phase: item.phase, role: item.role, fact: item.fact });
+      if (item.journalOnly || (!item.signalKey && !item.confirmedCause && legacyGeneric.has(item.fact))) continue;
+      const key = item.signalKey ?? (item.confirmedCause ? 'legacy:' + item.confirmedCause : this.clusterKey(item));
       const list = clusters.get(key) ?? [];
       list.push(item);
       clusters.set(key, list);
     }
 
     for (const [causeKey, list] of clusters.entries()) {
-      if (list.length < minRepeats) continue;
-      const sample = list[0];
+      const repeats = new Set(list.map(item => item.runId)).size;
+      if (repeats < Math.max(2, minRepeats)) continue;
+      const sample = list.find(item => item.improvementTaskId) ?? list[0];
       const isCheckOrReview = sample.technicalRejection || sample.phase === 'checks' || sample.role === 'reviewer' || sample.role === 'tester';
       if (isCheckOrReview) {
         proposals.push({
           kind: 'workflow_tweak',
           causeKey,
-          occurrences: list.length,
-          title: `Усилить маршрут для этапа «${sample.role ?? sample.phase}» (${list.length} повторов)`,
+          occurrences: repeats,
+          title: `Усилить маршрут для этапа «${sample.role ?? sample.phase}» (${repeats} запусков)`,
           rationale: `Повторяющийся отказ: ${sample.fact.slice(0, 220)}. Рекомендуется добавить ранний check-узел или fallback-модель на ребро onExhausted.`,
           targetId: sample.improvementTaskId,
         });
@@ -120,8 +128,8 @@ export class ImprovementService {
         proposals.push({
           kind: 'code_fix',
           causeKey,
-          occurrences: list.length,
-          title: `Устранить системный сбой в фазе «${sample.phase}» (${list.length} повторов)`,
+          occurrences: repeats,
+          title: `Устранить системный сбой в фазе «${sample.phase}» (${repeats} запусков)`,
           rationale: `Повторяющееся падение: ${sample.fact.slice(0, 220)}. Создать/прогнать задачу правки кода трекера или проекта.`,
           targetId: sample.improvementTaskId,
         });
@@ -148,17 +156,32 @@ export class ImprovementService {
     return this.runs.db.transaction(() => {
       const existing = this.runs.occurrence(input.runId, input.eventId);
       if (existing) return existing;
-      const { cause, ...source } = input;
+      const { cause, diagnostic, node, cluster, ...source } = input;
+      const detail = (diagnostic ?? input.fact).trim();
+      const integrity = /Тревога безопасности Git|Git integrity (?:alert|violation)/i.test(detail);
+      const routine = !cause && !integrity && (input.journalOnly ||
+        /Run budget exhausted:|Worker остановлен|cancelled by (?:the )?user|отмен[её]н пользователем/i.test(detail));
+      const fingerprint = createHash('sha256').update(JSON.stringify([
+        input.phase, input.role, node, input.executor,
+        detail.replace(/\b[0-9a-f]{8}-[0-9a-f-]{27}\b/gi, '<uuid>').replace(/\s+/g, ' '),
+      ])).digest('hex');
+      const key = cause ? 'cause:' + cause.key : cluster || integrity ? 'signal:' + fingerprint : 'event:' + input.runId + ':' + input.eventId;
       const occurrence: ImprovementOccurrence = {
         ...source,
         id: `${input.runId}:${input.eventId}`,
         confirmedCause: cause?.description,
+        journalOnly: routine || (!cause && !integrity && (!cluster || !detail || legacyGeneric.has(detail))),
+        fact: integrity ? 'Тревога проверки целостности Git.' : input.fact,
+        signalKey: key,
         reviewState: 'new',
       };
-      const key = cause ? `cause:${cause.key}` : input.cluster ? ImprovementService.clusterKey(input) : `event:${occurrence.id}`;
       const featureId = this.targetFeatureId();
-      if (featureId && this.canCreateCard(input.taskId, featureId)) {
-        this.updateCard(occurrence, key, featureId);
+      const previous = !occurrence.journalOnly && !cause && !integrity
+        ? this.runs.db.prepare('SELECT run_id, event_id FROM automation_occurrences WHERE cause_key = ? AND run_id <> ? AND at BETWEEN ? AND ? ORDER BY at DESC LIMIT 1')
+          .get<{ run_id: string; event_id: number }>([key, input.runId, new Date(Date.parse(input.at) - 30 * 86400000).toISOString(), input.at])
+        : undefined;
+      if (!occurrence.journalOnly && (cause || integrity || previous) && featureId && this.canCreateCard(input.taskId, featureId)) {
+        this.updateCard(occurrence, key, featureId, previous);
       }
       this.runs.db.prepare(`INSERT INTO automation_occurrences(event_id, run_id, task_id, at, cause_key, improvement_task_id, payload)
         VALUES (?, ?, ?, ?, ?, ?, ?)`).run([
@@ -166,7 +189,7 @@ export class ImprovementService {
         input.runId,
         input.taskId,
         input.at,
-        cause?.key ?? key,
+        occurrence.journalOnly ? null : cause?.key ?? key,
         occurrence.improvementTaskId ?? null,
         JSON.stringify(occurrence),
       ]);
@@ -191,7 +214,7 @@ export class ImprovementService {
     return !!task && taskId !== featureId && task.parent_id !== featureId && feature?.type === 'feature';
   }
 
-  private updateCard(occurrence: ImprovementOccurrence, key: string, featureId: string): void {
+  private updateCard(occurrence: ImprovementOccurrence, key: string, featureId: string, previous?: { run_id: string; event_id: number }): void {
     const link = this.runs.db.prepare(`SELECT c.improvement_task_id AS id FROM automation_improvement_cases c
       JOIN tasks t ON t.id = c.improvement_task_id WHERE c.cause_key = ?`).get<{ id: string }>([key]);
     const card = link ? this.tasks.getTaskCard(link.id) : undefined;
@@ -200,6 +223,7 @@ export class ImprovementService {
       SECTION_START,
       card?.status === TaskStatus.Done ? 'Сбой повторился после исправления. Предлагается повторное ознакомление.' : 'Предлагается ознакомиться со случаем.',
       evidence,
+      ...(previous ? [`Предыдущее наблюдение — запуск ${previous.run_id}, событие ${previous.event_id}.`] : []),
       `Наблюдение: ${occurrence.fact}`,
       occurrence.confirmedCause ? `Установленная причина: ${occurrence.confirmedCause}` : 'Открытый вопрос: что вызвало этот отказ?',
       `Предлагаемое изменение: ${occurrence.recommendation ?? 'установить причину по журналу и устранить её в месте возникновения'}.`,
@@ -217,7 +241,7 @@ export class ImprovementService {
       this.tasks.addComment({ id: card.id, text: `Новое свидетельство отказа. ${evidence}\n\n${occurrence.fact}`, actor: 'agent' });
     } else {
       const created = this.tasks.createTask({
-        title: `Исследовать сбой автоматизации (${occurrence.role ?? occurrence.phase})`,
+        title: `${occurrence.taskId} · ${occurrence.role ?? occurrence.phase} · ${occurrence.confirmedCause ?? occurrence.fact}`.slice(0, 200),
         parentId: featureId,
         status: TaskStatus.Backlog,
         description: body,

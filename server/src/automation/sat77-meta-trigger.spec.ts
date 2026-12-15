@@ -29,7 +29,7 @@ test('SAT-77: auto-trigger enqueues self-improvement meta-graph on K-th repeated
       selfImprovement: { enabled: true, minRepeats: 2, autoEnqueueMeta: true },
     });
 
-    // 1st failure -> creates improvement card, below minRepeats=2 -> no meta run yet
+    // 1st failure -> journal only, below minRepeats=2
     const t1 = app.taskService.createTask({ title: 'Fail 1' });
     app.taskService.attachPlan({ id: t1.id, planContent: '# Plan 1', actor: 'agent' });
     const r1 = app.automationService.enqueue(t1.id, { ...settings, pipeline: ['developer'] }, false);
@@ -38,9 +38,7 @@ test('SAT-77: auto-trigger enqueues self-improvement meta-graph on K-th repeated
     app.automationService.fail(r1.id, o1.leaseToken!, 'Worktree lock failure');
 
     const cardsAfter1 = app.taskService.listTasks({ parentId: feature.id });
-    assert.equal(cardsAfter1.length, 1);
-    const improvementTaskId = cardsAfter1[0].id;
-    assert.equal(app.automationService.list(improvementTaskId).length, 0);
+    assert.equal(cardsAfter1.length, 0);
 
     // 2nd identical failure -> reaches minRepeats=2 -> auto-enqueues meta-graph run!
     const t2 = app.taskService.createTask({ title: 'Fail 2' });
@@ -50,6 +48,9 @@ test('SAT-77: auto-trigger enqueues self-improvement meta-graph on K-th repeated
     app.automationService.beginStage(r2.id, o2.leaseToken!);
     app.automationService.fail(r2.id, o2.leaseToken!, 'Worktree lock failure');
 
+    const cards = app.taskService.listTasks({ parentId: feature.id });
+    assert.equal(cards.length, 1);
+    const improvementTaskId = cards[0].id;
     const metaRuns = app.automationService.list(improvementTaskId);
     assert.equal(metaRuns.length, 1, 'Meta-graph run must be auto-enqueued on K-th repeat');
     assert.equal(metaRuns[0].status, RunStatus.Queued);
