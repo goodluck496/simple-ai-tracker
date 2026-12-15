@@ -349,7 +349,7 @@ export function processStageOutcome(deps: StageOutcomeDeps, input: StageOutcomeI
       // затем предложение эксперимента. Декомпозиция здесь запрещена: нужна одна карточка.
       if (explicitGraph?.id === 'preset-market-research') {
         if (analysis.decomposition?.length) throw new TrackerError('VALIDATION_FAILED', 'Исследование предполагает одно предложение для ручного согласования.');
-        const research = parseResearchPlan(analysis.plan);
+        const research = parseResearchPlan(analysis.plan ?? '');
         if (run.workflowState?.activeNodeId === 'market-researcher') ImprovementService.researchEvidence(research);
         else ImprovementService.reviewMarketResearch(research);
       }

@@ -14,7 +14,8 @@
     "complexity-route",
     "router-branch",
     "requirements-plan-gate",
-    "plan-review-panel"
+    "plan-review-panel",
+    "market-research"
   ],
   "presets": {
     "clarify-task": {
@@ -2316,6 +2317,75 @@
         }
       },
       "version": "wf-8c18a7f2f22fcfbe"
+    },
+    "market-research": {
+      "graph": {
+        "version": 1,
+        "id": "preset-market-research",
+        "name": "Исследование рынка",
+        "entryNodeId": "market-researcher",
+        "nodes": [
+          {
+            "id": "market-researcher",
+            "kind": "agent",
+            "label": "Исследователь рынка",
+            "profileId": "analyst",
+            "role": "analyst",
+            "accessMode": "read-only",
+            "position": {
+              "x": 70,
+              "y": 90
+            },
+            "description": "Изучи актуальный продукт или подход. Верни в plan JSON с полями process (процесс), problem (проблема), source (URL первоисточника), date (дата наблюдения YYYY-MM-DD), observation, comparison (сравнение с проектом), uncertainty."
+          },
+          {
+            "id": "market-analyst",
+            "kind": "agent",
+            "label": "Аналитик эксперимента",
+            "profileId": "analyst",
+            "role": "analyst",
+            "accessMode": "read-only",
+            "position": {
+              "x": 410,
+              "y": 90
+            },
+            "contextInputs": [
+              "plan",
+              "description"
+            ],
+            "description": "Сопоставь исследование с проектом. Верни в plan только JSON с текстовыми полями process, problem, source (HTTP URL), date (YYYY-MM-DD), observation, comparison, uncertainty, solution (самостоятельное решение), experiment, metric и cost."
+          },
+          {
+            "id": "market-approval",
+            "kind": "human",
+            "label": "Согласовать создание задачи",
+            "humanKind": "plan_approval",
+            "position": {
+              "x": 750,
+              "y": 90
+            }
+          }
+        ],
+        "edges": [
+          {
+            "id": "market-analysis",
+            "from": "market-researcher",
+            "to": "market-analyst",
+            "on": "pass"
+          },
+          {
+            "id": "market-review",
+            "from": "market-analyst",
+            "to": "market-approval",
+            "on": "pass"
+          }
+        ],
+        "policies": {
+          "requireCheckAfterWrite": true,
+          "requireCycleLimits": true
+        }
+      },
+      "version": "wf-ba9e163be06f47df"
     }
   },
   "legacyCases": {

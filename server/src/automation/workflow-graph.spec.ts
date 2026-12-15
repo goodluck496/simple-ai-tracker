@@ -337,8 +337,8 @@ test('S1: WORKFLOW_PRESETS order, graphs, versions, legacy fromSettings and expl
     saboteurTestRun: { command: 'node', args: ['test.mjs', '{files}'] },
   });
 
-  // SAT-131 added the `router-branch` preset, so the pinned catalog has 15 entries.
-  assert.equal(WORKFLOW_PRESETS.length, 15);
+  // SAT-131 added `router-branch`, SAT-99 added `market-research`: the pinned catalog has 16 entries.
+  assert.equal(WORKFLOW_PRESETS.length, 16);
   assert.deepEqual(WORKFLOW_PRESETS.map((p) => p.id), baseline.presetIds);
 
   for (const preset of WORKFLOW_PRESETS) {
