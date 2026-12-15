@@ -21,6 +21,7 @@ import { stageConditions } from './stage-workflow-transition.js';
 import { WorkflowEdgeTrigger, WorkflowNodeKind } from '../../../shared/automation/workflow-graph.js';
 import { TaskStatus } from '../../../shared/tasks/status.js';
 import { TrackerError } from '../core/errors.js';
+import { ImprovementService } from './improvement-service.js';
 import type { TaskService } from '../services/task-service.js';
 import { validateVerifiedMap } from '../../../shared/automation/code-map.js';
 import { codeRequirements, hasActiveWorkflowGate, planReviewKey } from './automation-shared.js';
@@ -28,6 +29,12 @@ import { activeAgent, guardMap, guardPlan, isPlanner, planSteps } from './plan-g
 import { FeaturePlanning } from './feature-planning.js';
 import { verifyRefs } from './improvement-metrics.js';
 import type { AgentRunRepository } from './run-repository.js';
+
+/** SAT-99: план маршрута исследования рынка — это JSON, а не текст. */
+function parseResearchPlan(plan: string): unknown {
+  try { return JSON.parse(plan); }
+  catch { throw new TrackerError('VALIDATION_FAILED', 'Предложение должно содержать JSON эксперимента.'); }
+}
 
 export interface StageOutcomeDeps {
   readonly runs: AgentRunRepository;
@@ -338,6 +345,14 @@ export function processStageOutcome(deps: StageOutcomeDeps, input: StageOutcomeI
     if (planner || profile.role === AgentRole.Analyst || (proposal && !intermediateReview) || developerPlans) {
       const analysis = proposal ?? outcome;
       if (!analysis.plan?.trim() && !developerPlans) throw new TrackerError('VALIDATION_FAILED', 'Analyst must return a plan.');
+      // SAT-99: маршрут исследования рынка отдаёт в plan строго JSON — сначала доказательства,
+      // затем предложение эксперимента. Декомпозиция здесь запрещена: нужна одна карточка.
+      if (explicitGraph?.id === 'preset-market-research') {
+        if (analysis.decomposition?.length) throw new TrackerError('VALIDATION_FAILED', 'Исследование предполагает одно предложение для ручного согласования.');
+        const research = parseResearchPlan(analysis.plan);
+        if (run.workflowState?.activeNodeId === 'market-researcher') ImprovementService.researchEvidence(research);
+        else ImprovementService.reviewMarketResearch(research);
+      }
       const parentCard = deps.tasks.getTaskCard(run.taskId);
       const decompPolicy = PipelinePolicy.decompositionMode({
         settings: run.settings, taskType: parentCard.type, routing: updated.routing ?? run.routing, isChildRun: Boolean(run.dagParentRunId),

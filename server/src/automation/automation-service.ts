@@ -24,7 +24,7 @@ import { AutomationConfigurationService } from './automation-configuration.servi
 import { AutonomyWatchdogService } from './autonomy-watchdog.service.js';
 import type { ProjectTeamSettings } from './base-team.js';
 import { DoctorRepairService } from './doctor-repair.service.js';
-import type { ImprovementService } from './improvement-service.js';
+import { ImprovementService } from './improvement-service.js';
 import type { PreflightReport } from './preflight.js';
 import { ProjectRequests } from './project-requests.js';
 import { RunCleanupService } from './run-cleanup.service.js';
@@ -126,6 +126,8 @@ export class AutomationService {
       cleanup: (id, discard) => this.cleanupService.cleanup(id, discard),
       recordFailure: (run, eventId, at, fact, tech, sha, attempt) =>
         this.receipts.recordFailure(run, eventId, at, fact, tech, sha, attempt),
+      reviewMarketResearch: (input) => this.reviewMarketResearch(input),
+      approveMarketResearch: (input, reviewKey) => this.approveMarketResearch(input, reviewKey),
     });
   }
 
@@ -333,6 +335,15 @@ export class AutomationService {
     return this.reviewAcceptance.requestPreviewPatch(taskId, rollback, deploy, runId);
   }
   public taskReviewState(taskId: string): TaskReviewState { return this.reviewAcceptance.taskReviewState(taskId); }
+
+  /** SAT-99: исследование рынка проверяется и подтверждается как ровно одна карточка-эксперимент. */
+  public reviewMarketResearch(input: unknown) { return ImprovementService.reviewMarketResearch(input); }
+  public approveMarketResearch(input: unknown, reviewKey: unknown) {
+    return this.improvements.approveMarketResearch(input, reviewKey, (title, rationale) => {
+      const { taskId } = this.applyImprovementProposal({ title, rationale, kind: 'market-research' });
+      return { taskId };
+    });
+  }
 
   public cleanup(id: string, discard = false) { return this.cleanupService.cleanup(id, discard); }
   public completeHost(id: string, token: string, result?: ProjectResult, error?: string): void { this.cleanupService.completeHost(id, token, result, error); }

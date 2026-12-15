@@ -142,6 +142,8 @@ export class DoctorRepairService {
     const settings = this.deps.settings();
     const policy = settings.selfImprovement;
     if (!policy?.enabled) return { triggered: [] };
+    // SAT-99: карточка-эксперимент исследования рынка не запускает мета-улучшение сама по себе.
+    if (sourceTaskId && this.deps.improvements.isMarketExperiment(sourceTaskId)) return { triggered: [] };
     const featureId = settings.improvementFeatureId?.trim() || (this.deps.workspace === 'simple-ai-tracker' ? 'SAT-55' : undefined);
     if (sourceTaskId && featureId) {
       const source = this.deps.repos.tasks.findById(sourceTaskId);

@@ -18,6 +18,8 @@ export function registerAutomationRoutes(router: Router, app: AppContainer): voi
   router.get('/api/automation/metrics', ({ query, res }) => sendJson(res, 200, app.automationService.metrics({
     from: query.get('from') ?? undefined, to: query.get('to') ?? undefined,
   })));
+  router.post('/api/automation/improvements/research/review', ({ body, res }) =>
+    sendJson(res, 200, app.automationService.reviewMarketResearch(bodyField(body, 'proposal'))));
   router.post('/api/automation/improvements/apply', ({ body, res }) => sendJson(res, 201, app.automationService.applyImprovementProposal({
     kind: requireBodyField<string>(body, 'kind'),
     causeKey: bodyField<string>(body, 'causeKey'),

@@ -13,6 +13,7 @@ import { PipelinePolicy } from '../../../shared/automation/pipeline-policy.js';
 import { ProjectAction, type PreviewPatchState, type TaskReviewState } from '../../../shared/automation/project.js';
 import { RunPhase } from '../../../shared/automation/queue.js';
 import { WorkflowNodeStatus } from '../../../shared/automation/workflow-graph.js';
+import { WorkflowEngine } from '../../../shared/automation/workflow-engine.js';
 import { TaskStatus } from '../../../shared/tasks/status.js';
 import { TrackerError } from '../core/errors.js';
 import type { Clock, TaskService } from '../services/task-service.js';
@@ -40,10 +41,19 @@ export interface TaskReviewAcceptanceDeps {
     sha?: string,
     attempt?: number,
   ) => void;
+  /** SAT-99: подтверждение предложения исследования рынка при ручной приёмке плана. */
+  readonly approveMarketResearch?: (input: unknown, reviewKey: unknown) => { taskId: string };
+  readonly reviewMarketResearch?: (input: unknown) => { proposal: unknown; reviewKey: string };
 }
 
 export class TaskReviewAcceptanceService {
   public constructor(private readonly deps: TaskReviewAcceptanceDeps) {}
+
+  /** SAT-99: план исследования рынка приходит как JSON, а не как текст. */
+  private static parseResearchPlan(plan: string): unknown {
+    try { return JSON.parse(plan); }
+    catch { throw new TrackerError('VALIDATION_FAILED', 'Предложение должно содержать JSON эксперимента.'); }
+  }
 
   public integration(id: string, token: string, input: unknown): void {
     this.deps.runs.db.transaction(() => {
@@ -119,6 +129,12 @@ export class TaskReviewAcceptanceService {
       }
       const planApproval = isAwaitingPlanApproval(run);
       if (planApproval && !task.plan) throw new TrackerError('CONFLICT', 'В карточке нет плана для согласования.');
+      // SAT-99: согласование плана маршрута исследования рынка создаёт ровно одну карточку-эксперимент.
+      if (planApproval && task.plan && WorkflowEngine.resolveGraph(run.settings).id === 'preset-market-research') {
+        const reviewed = this.deps.reviewMarketResearch!(TaskReviewAcceptanceService.parseResearchPlan(task.plan.content));
+        const card = this.deps.approveMarketResearch!(reviewed.proposal, reviewed.reviewKey);
+        this.deps.tasks.addComment({ id: task.id, text: `Согласованный эксперимент: ${card.taskId}`, actor: 'user' });
+      }
       if (planApproval && task.status !== TaskStatus.Ready) {
         this.deps.tasks.setStatus({ id: task.id, status: TaskStatus.Ready, actor: 'user' });
       }
