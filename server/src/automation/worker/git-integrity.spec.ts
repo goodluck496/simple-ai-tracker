@@ -153,11 +153,24 @@ test('GitIntegrity.guard detects hook, config, loose ref, packed ref tampering e
     );
     await fs.writeFile(packedPath, originalPacked, 'utf8');
 
-    // 6. Pending marker blocks resume as unverified
+    // 6. Pending marker without verifyOptions blocks resume as unverified
     await assert.rejects(
       GitIntegrity.assertNoPendingMarker(common, 'run-1', 'resume'),
       (err: unknown) => err instanceof GitIntegrityError && err.category === 'unverified',
     );
+
+    // 7. SAT-135: Pending marker with baseline and tampered .git/hooks still blocks resume
+    const hookFile = path.join(common, 'hooks', 'pre-commit');
+    await fs.writeFile(hookFile, '#!/bin/sh\necho tampered\n', 'utf8');
+    await assert.rejects(
+      GitIntegrity.assertNoPendingMarker(common, 'run-1', 'resume', { executor, worktree }),
+      (err: unknown) => err instanceof GitIntegrityError && err.category === 'hooks',
+    );
+    await fs.rm(hookFile, { force: true });
+
+    // 8. SAT-135: Pending marker with baseline and intact .git recovers safely and clears marker
+    await GitIntegrity.assertNoPendingMarker(common, 'run-1', 'resume', { executor, worktree });
+    await GitIntegrity.assertNoPendingMarker(common, 'run-1', 'resume');
   } finally {
     await fs.rm(root, { recursive: true, force: true });
   }

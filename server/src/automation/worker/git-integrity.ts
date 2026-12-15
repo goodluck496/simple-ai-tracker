@@ -275,11 +275,26 @@ export class GitIntegrity {
     }
   }
 
-  public static async assertNoPendingMarker(commonDir: string, markerKey: string, stage: string): Promise<void> {
+  public static async assertNoPendingMarker(
+    commonDir: string,
+    markerKey: string,
+    stage: string,
+    verifyOptions?: { executor: ProcessExecutor; worktree: string },
+  ): Promise<void> {
     const file = markerPath(commonDir, markerKey);
     try {
       const raw = await fs.readFile(file, 'utf8');
-      const parsed = JSON.parse(raw) as { stage?: string; baseBranch?: string };
+      const parsed = JSON.parse(raw) as { stage?: string; baseBranch?: string; baseline?: GitIntegritySnapshot };
+      if (verifyOptions && parsed.baseline && parsed.baseline.commonDir && parsed.baseline.baseBranch) {
+        await this.verify(parsed.baseline, {
+          executor: verifyOptions.executor,
+          worktree: verifyOptions.worktree,
+          baseBranch: parsed.baseline.baseBranch,
+          stage,
+        });
+        await fs.rm(file, { force: true });
+        return;
+      }
       throw new GitIntegrityError(
         'unverified',
         stage,
@@ -300,7 +315,12 @@ export class GitIntegrity {
     const baseline = await this.capture(options, AbortSignal.timeout(VERIFY_TIMEOUT_MS));
     const pendingFile = options.markerKey ? markerPath(baseline.commonDir, options.markerKey) : undefined;
     if (pendingFile) {
-      await RunWorkspace.atomic(pendingFile, { stage: options.stage, baseBranch: options.baseBranch, startedAt: new Date().toISOString() });
+      await RunWorkspace.atomic(pendingFile, {
+        stage: options.stage,
+        baseBranch: options.baseBranch,
+        startedAt: new Date().toISOString(),
+        baseline,
+      });
     }
     let result!: T;
     let fnError: unknown;

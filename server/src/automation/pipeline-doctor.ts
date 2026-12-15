@@ -28,7 +28,7 @@ export class PipelineDoctor {
     };
     const accessEvidence = /подробности доступны у исполнителя/i.test(run.summary)
       ? run.summary + '\n' + errorLogs.slice(-3).join('\n') : run.summary;
-    if (/usage limit|insufficient_quota|quota exceeded|you.ve hit your|rate.limit|too many requests/i.test(accessEvidence)) return {
+    if (/usage limit|insufficient_quota|quota exceeded|individual quota reached|исчерпана квота провайдера|you.ve hit your|rate.limit|too many requests/i.test(accessEvidence)) return {
       id: randomUUID(), title: 'Исполнитель ограничен лимитом провайдера',
       explanation: 'Провайдер отказал в доступе к модели из-за лимита использования. Проверьте срок восстановления доступа или выберите доступный профиль для оставшихся этапов этого запуска.',
       diff:'', files:[], createdAt:new Date().toISOString(), scope:'worktree', action:'retry_stage', applyLabel:'Повторить после восстановления доступа',
@@ -69,6 +69,7 @@ export class PipelineDoctor {
     const isCleanCheckoutError = /clean target checkout|dirty target|requires a clean/i.test(combinedLog) ||
       (run.settings?.mergePolicy === 'local' && Boolean(repoStatus) && !wtCwd);
     const isUncommittedChecksError = /Checks changed the tested commit|left uncommitted files/i.test(combinedLog);
+    const isSandboxBlockedError = /Execution blocked|verdict["']?\s*[:=]\s*["']?blocked|taskkill.*Access denied|EPERM|EACCES|sandbox|песочниц/i.test(combinedLog);
     const isBranchError = /target branch must be checked out|not on target branch/i.test(combinedLog);
     const isBuildError = /build|compile|syntax|typescript|ts\(\d+\)/i.test(combinedLog);
     const isTestError = /test|jest|vitest|playwright|assert/i.test(combinedLog);
@@ -106,6 +107,26 @@ export class PipelineDoctor {
         diff = repoUntracked.map(f => `+ ${f} (новый неотслеживаемый файл)`).join('\n');
       } else {
         diff = `(Несохранённые локальные файлы в рабочем репозитории: ${files.join(', ')})`;
+      }
+    } else if (isSandboxBlockedError) {
+      scope = 'worktree';
+      action = 'retry_stage';
+      applyLabel = 'Проверить на хосте и продолжить';
+      title = 'Ограничение среды / песочницы (blocked)';
+      files = wtAllFiles.length > 0 ? wtAllFiles : [];
+      const wtStat = wtCwd ? await git(wtCwd, ['diff', '--stat', 'HEAD']) : '';
+      const fileListStr = files.slice(0, 15).map(f => `  • ${f}`).join('\n');
+      explanation = `Этап остановлен из-за ограничения среды или песочницы (например, EPERM / Access denied / недоступность браузерной проверки).`
+        + (files.length
+          ? `\n\nНезакоммиченные файлы в worktree (${files.length} шт.):\n${fileListStr}${files.length > 15 ? '\n  • ...' : ''}`
+          : '\n\nНезакоммиченных изменений в worktree не обнаружено.')
+        + '\n\nВы можете выполнить проверки на хосте вне песочницы агента и продолжить выполнение в сохранённой рабочей ветке.';
+      if (wtDiff) {
+        diff = wtDiff;
+      } else if (wtStat) {
+        diff = wtStat;
+      } else if (wtUntracked.length > 0) {
+        diff = wtUntracked.map(f => `+ ${f} (новый неотслеживаемый файл)`).join('\n');
       }
     } else if (isUncommittedChecksError) {
       scope = 'worktree';

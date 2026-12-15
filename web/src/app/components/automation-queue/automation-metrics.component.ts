@@ -15,6 +15,30 @@ import { WorkspaceService } from '../../services/workspace.service';
 
 type MetricsState = { loading: boolean; data: ImprovementMetrics | null; error: string };
 
+interface SkillUsageRow {
+  skillId: string;
+  name: string;
+  description: string;
+  uses: number;
+  uniqueRuns: number;
+  roles: string[];
+  lastUsedAt: string | null;
+  unused: boolean;
+}
+
+interface McpUsageRow {
+  serverName: string;
+  toolName: string;
+  calls: number;
+  errors: number;
+  errorRate: number;
+  avgDurationMs: number;
+  uniqueRuns: number;
+  roles: string[];
+  lastCalledAt: string | null;
+  unused: boolean;
+}
+
 @Component({
   selector: 'sat-automation-metrics', standalone: true,
   imports: [DatePipe, DecimalPipe, FormsModule, ButtonModule, DatePickerModule, MessageModule, PanelModule, SkeletonModule, TableModule],
@@ -45,6 +69,39 @@ export class AutomationMetricsComponent {
     catchError(() => of({ loading: false, data: null, error: 'Не удалось загрузить метрики. Повторите попытку.' })),
     startWith({ loading: true, data: null, error: '' }),
   ))), { initialValue: { loading: true, data: null, error: '' } as MetricsState });
+
+  public readonly skillMetrics = toSignal(combineLatest([
+    toObservable(this.workspace.current), toObservable(this.refresh),
+  ]).pipe(switchMap(() => this.http.get<SkillUsageRow[]>('/api/automation/skills/metrics').pipe(
+    catchError(() => of([] as SkillUsageRow[])),
+  ))), { initialValue: [] as SkillUsageRow[] });
+
+  public readonly mcpMetrics = toSignal(combineLatest([
+    toObservable(this.workspace.current), toObservable(this.refresh),
+  ]).pipe(switchMap(() => this.http.get<McpUsageRow[]>('/api/automation/mcp/metrics').pipe(
+    catchError(() => of([] as McpUsageRow[])),
+  ))), { initialValue: [] as McpUsageRow[] });
+
+  public maxSkillUses(): number {
+    return Math.max(1, ...this.skillMetrics().map(s => s.uses));
+  }
+
+  public maxMcpCalls(): number {
+    return Math.max(1, ...this.mcpMetrics().map(m => m.calls));
+  }
+
+  public unusedSkillCount(): number {
+    return this.skillMetrics().filter(s => s.unused).length;
+  }
+
+  public totalMcpCalls(): number {
+    return this.mcpMetrics().reduce((sum, m) => sum + m.calls, 0);
+  }
+
+  public barWidth(value: number, max: number): number {
+    if (value <= 0 || max <= 0) return 0;
+    return Math.max(4, Math.round((value / max) * 100));
+  }
 
   constructor() { afterNextRender(() => this.element.nativeElement.querySelector<HTMLElement>('#metrics-heading')?.focus()); }
 

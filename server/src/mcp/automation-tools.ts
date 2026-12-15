@@ -27,7 +27,7 @@ export function automationToolDefinitions(): McpToolDefinition[] {
   }));
 }
 
-export function dispatchAutomationTool(app: AppContainer, name: string, args: Args): McpTextResult | undefined {
+export function dispatchAutomationTool(app: AppContainer, name: string, args: Args): McpTextResult | Promise<McpTextResult> | undefined {
   const service = app.automationService;
   const id = () => requireString(args, 'id');
   const token = () => requireString(args, 'leaseToken');
@@ -54,8 +54,8 @@ export function dispatchAutomationTool(app: AppContainer, name: string, args: Ar
     case AutomationTool.Archive: service.hide(id()); return json({ ok: true });
     case AutomationTool.Cleanup: return json(service.cleanup(id(), (args['result'] as { discard?: boolean } | undefined)?.discard === true));
     case AutomationTool.Delete: service.deleteRun(id(), asBoolean(args, 'force')); return json({ ok: true });
-    case AutomationTool.Enqueue: return json(service.enqueue(requireString(args, 'taskId'), args['settings'], false));
-    case AutomationTool.EnqueueBatch: return json({ runs: service.enqueueBatch(args['taskIds'], args['settings'], args['requestId']) });
+    case AutomationTool.Enqueue: return service.enqueueWithPreflight(requireString(args, 'taskId'), args['settings'], false).then(json);
+    case AutomationTool.EnqueueBatch: return service.enqueueBatchWithPreflight(args['taskIds'], args['settings'], args['requestId']).then(runs => json({ runs }));
     case AutomationTool.ExtendBudget: return json(service.extendBudget(id(), args['settings']));
     case AutomationTool.Claim: return json(service.claim(requireString(args, 'workerId')));
     case AutomationTool.Heartbeat: return json(service.heartbeat(id(), token(), args['phase'] === 'recovery', args['phase'] === 'publish'));

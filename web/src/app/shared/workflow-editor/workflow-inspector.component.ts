@@ -1,4 +1,6 @@
-import { Component, ElementRef, EventEmitter, HostListener, Input, OnChanges, Output, SimpleChanges, ViewChild, inject } from '@angular/core';
+import { Component, DestroyRef, ElementRef, EventEmitter, HostListener, Input, OnChanges, OnInit, Output, SimpleChanges, ViewChild, inject } from '@angular/core';
+import { HttpClient } from '@angular/common/http';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { AgentContextComponent } from './agent-context.component';
 import { FormsModule } from '@angular/forms';
 import { ConfirmationService } from 'primeng/api';
@@ -10,6 +12,7 @@ import { InputTextModule } from 'primeng/inputtext';
 import { MultiSelectModule } from 'primeng/multiselect';
 import { SelectModule } from 'primeng/select';
 import { TextareaModule } from 'primeng/textarea';
+import type { SkillSummary } from '../../../../../shared/automation/skills';
 import {
   TEST_WRITABLE_AGENT_ROLES,
   WRITABLE_AGENT_ROLES,
@@ -174,7 +177,16 @@ import {
               <p-multiselect [disabled]="!editable" [options]="skillOptions" optionLabel="label" optionValue="value"
                 [ngModel]="node.skillIds ?? []" (ngModelChange)="updateNode({ skillIds: $event })"
                 [maxSelectedLabels]="2" selectedItemsLabel="Выбрано: {0}"
-                placeholder="Скилы по роли" appendTo="body" [fluid]="true" />
+                placeholder="Скилы по роли" appendTo="body" [fluid]="true">
+                <ng-template #item let-opt>
+                  <div class="skill-opt">
+                    <span class="skill-opt-name">{{ opt.label }}</span>
+                    @if (opt.description) {
+                      <small class="skill-opt-desc">{{ opt.description }}</small>
+                    }
+                  </div>
+                </ng-template>
+              </p-multiselect>
             </label>
           } @else {
             <label class="field">Скилы (ID через запятую)
@@ -727,6 +739,22 @@ import {
       font-size: 11px;
       opacity: 0.78;
     }
+    .skill-opt {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      max-width: 320px;
+      white-space: normal;
+    }
+    .skill-opt-name {
+      font-weight: 600;
+      font-size: 13px;
+    }
+    .skill-opt-desc {
+      font-size: 11px;
+      opacity: 0.75;
+      line-height: 1.3;
+    }
     .opt-pill {
       display: inline-grid;
       place-items: center;
@@ -963,8 +991,30 @@ export class WorkflowInspectorComponent implements OnChanges {
     return (this.settings.mcpServers ?? []).map(m => ({ label: m.name, value: m.name }));
   }
 
+  private readonly http = inject(HttpClient);
+  private readonly destroyRef = inject(DestroyRef);
+  private skillCatalog = new Map<string, SkillSummary>();
+
+  public ngOnInit(): void {
+    this.http.get<SkillSummary[]>('/api/automation/skills')
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe({
+        next: (skills) => {
+          this.skillCatalog = new Map(skills.map(s => [s.id, s]));
+        },
+        error: () => { /* fallback to skillId */ },
+      });
+  }
+
   public get skillOptions() {
-    return (this.settings.skillBindings ?? []).map(s => ({ label: s.skillId, value: s.skillId }));
+    return (this.settings.skillBindings ?? []).map(s => {
+      const meta = this.skillCatalog.get(s.skillId);
+      return {
+        label: meta?.name || s.skillId,
+        description: meta?.description || '',
+        value: s.skillId,
+      };
+    });
   }
 
   public get nodeOptions() {

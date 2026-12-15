@@ -4,6 +4,7 @@ import {
   type AutomationSettings,
   type AutonomySafetyStatus,
 } from '../../../shared/automation/contracts.js';
+import { detectQuotaExhausted } from './runners/terminal-agent-error.js';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -30,8 +31,14 @@ export class AutonomyGuard {
       .sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt));
     let consecutiveFailures = 0;
     for (const run of terminal) {
-      if (run.status === RunStatus.Failed) consecutiveFailures++;
-      else break;
+      if (run.status === RunStatus.Failed) {
+        if (detectQuotaExhausted(run.summary ?? '').matched || /исчерпана квота провайдера/i.test(run.summary ?? '')) {
+          continue;
+        }
+        consecutiveFailures++;
+      } else {
+        break;
+      }
     }
 
     // 2. Daily runs & input tokens in sliding 24h window

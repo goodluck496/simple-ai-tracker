@@ -56,7 +56,15 @@ function auditDbFile(filePath) {
   let recentFailed = 0;
   let totalRuns = 0;
 
-  const db = new DatabaseSync(filePath, { readOnly: true });
+  let db;
+  try {
+    db = new DatabaseSync(filePath, { readOnly: true });
+    db.prepare('SELECT 1').get();
+  } catch {
+    try { db?.close(); } catch { /* ignore */ }
+    db = new DatabaseSync(filePath);
+    db.exec('PRAGMA query_only = ON');
+  }
   try {
     const tables = db.prepare("SELECT name FROM sqlite_master WHERE type='table'").all().map(r => r.name);
     if (tables.includes('tracker_meta')) {

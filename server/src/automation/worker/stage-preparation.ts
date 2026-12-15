@@ -62,7 +62,7 @@ export async function ensureFeatureWorktree(input: {
   }
   await RunWorkspace.ignoreRuntime(common, relative);
   await GitIntegrity.configureWorktree(executor, repository, common, featureWorktree, signal);
-  await GitIntegrity.assertNoPendingMarker(common, run.id, 'resume');
+  await GitIntegrity.assertNoPendingMarker(common, run.id, 'resume', { executor, worktree: featureWorktree });
 
   const descriptor = path.join(featureWorktree, '.sat', 'checkout.json');
   let baseSha: string;

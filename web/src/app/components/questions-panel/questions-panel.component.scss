@@ -39,10 +39,20 @@
   white-space: pre-wrap;
 }
 
-.question-answer {
+.question-answer textarea {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  min-height: calc(2lh + 18px); // Две строки, отступы и рамка .p-textarea
+  resize: vertical;
+}
+
+.question-actions {
   display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  margin-top: 8px;
   gap: 8px;
-  align-items: flex-end;
 }
 
 .question-reply {

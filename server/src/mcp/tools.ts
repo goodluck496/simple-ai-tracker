@@ -52,7 +52,7 @@ export class TrackerToolRegistry {
         return dispatchWorkspaceTool(this.app, name, this.workspace)!;
       }
       const target = asString(args, 'workspace') ?? this.workspace;
-      return this.app.workspaceManager.within(target, () => this.dispatch(name, args, target));
+      return await this.app.workspaceManager.within(target, () => this.dispatch(name, args, target));
     } catch (error) {
       if (isTrackerError(error)) {
         return text(`Ошибка (${error.code}): ${error.message}`, true);
@@ -61,7 +61,7 @@ export class TrackerToolRegistry {
     }
   }
 
-  private dispatch(name: string, args: Args, workspace = this.workspace): McpTextResult {
+  private dispatch(name: string, args: Args, workspace = this.workspace): McpTextResult | Promise<McpTextResult> {
     if (name.startsWith(AUTOMATION_TOOL_PREFIX)) {
       const result = dispatchAutomationTool(this.app, name, args);
       if (result) return result;

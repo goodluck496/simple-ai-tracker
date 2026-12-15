@@ -105,90 +105,12 @@
               [attr.aria-pressed]="batchMode" (click)="changeBatchMode(true)">Группа задач</button>
           </div>
 
-          @if (launchConfigurationProblems.length) {
-            <div class="panel-card warning-card" role="status">
-              <div class="panel-card-header">
-                <h4>Требуется настройка</h4>
-              </div>
-              <div class="card-body">
-                @for (problem of launchConfigurationProblems; track problem) { <p class="error-line">{{ problem }}</p> }
-                <p-button label="Настроить проект" severity="secondary" size="small" [disabled]="busy || !taskTeamReady" (onClick)="configureLaunchProject()" />
-              </div>
-            </div>
-          }
-
-          <!-- Этапы этого запуска -->
-          <div class="panel-card">
-            <div class="panel-card-header">
-              <div class="card-title-row">
-                <h4>Кто выполнит этот запуск</h4>
-                <span class="badge-count">Выбрано этапов: {{ settings.pipeline.length }}</span>
-              </div>
-              <p class="card-hint">Источник: {{ settingsScope === 'task' ? 'команда выбранной задачи' : 'настройки проекта' }}. При выборе пресета маршрут задаёт его граф.</p>
-              <button pButton type="button" severity="secondary" size="small" [text]="true"
-                [disabled]="busy || !taskTeamReady" (click)="selectTab(tab.Pipeline)">Настроить маршрут</button>
-            </div>
-            <div class="card-body">
-              <div class="launch-agent-list">
-                @for (agent of launchAgents; track agent.id) {
-                  @let stageIndex = settings.pipeline.indexOf(agent.id);
-                  <div class="launch-agent-row" [class.stage-enabled]="stageIndex >= 0" [attr.data-agent-id]="agent.id">
-                    <p-checkbox [inputId]="'run-stage-' + agent.id" [binary]="true" [ngModel]="stageIndex >= 0" (ngModelChange)="toggleStage(agent.id, $event)" [disabled]="busy || !taskTeamReady" />
-                    <span class="stage-number" aria-hidden="true">{{ stageIndex >= 0 ? stageIndex + 1 : '—' }}</span>
-                    <label class="stage-identity" [for]="'run-stage-' + agent.id" [title]="agentLabel(agent.id)">
-                      <strong class="stage-role-name">{{ profileName(agent) }}</strong>
-                      <span class="stage-runner-meta">{{ agent.runner }} · {{ agent.model || 'модель не выбрана' }}</span>
-                    </label>
-                  </div>
-                }
-              </div>
-            </div>
-          </div>
-
-          @if (!batchMode) {
-            <div class="panel-card">
-              <label class="field">Граф этого запуска
-                <p-select [ngModel]="launchGraphChoice || null" [options]="launchGraphOptions" optionLabel="label"
-                  optionValue="value" appendTo="body" ariaLabel="Граф этого запуска" placeholder="Граф из настроек"
-                  [showClear]="!!launchGraphChoice" (ngModelChange)="launchGraphChoice = $event ?? ''; launchPreview = undefined" />
-                <small>{{ launchGraphSummary }}</small>
-              </label>
-              <button pButton type="button" size="small" severity="secondary" [outlined]="true"
-                label="Проверить маршрут" [disabled]="!selectedTask || !taskTeamReady || launchPreviewBusy"
-                (click)="checkLaunchGraph()"></button>
-              @if (launchPreview?.taskId === selectedTask && launchPreview?.choice === launchGraphChoice) {
-                @if (launchPreview; as preview) {
-                  <div role="status">
-                    @if (preview.firstNode) { <p>Первый узел · {{ preview.firstNode }}</p> }
-                    @if (preview.profiles.length) {
-                      <ul>@for (profile of preview.profiles; track profile.id) {
-                        <li>{{ profile.role }} · {{ profile.model }}</li>
-                      }</ul>
-                    }
-                    @if (preview.problems.length) {
-                      <ul>@for (problem of preview.problems; track $index) { <li>{{ problem }}</li> }</ul>
-                    } @else {
-                      <p>Конфигурация маршрута прошла проверку.</p>
-                    }
-                    <small>Подключения на воркере проверяются при исполнении.</small>
-                  </div>
-                }
-              }
-            </div>
-          }
-
-          @if (batchMode || !launchGraphChoice) {
-            <p-panel header="Схема запуска и критерии проверок" [toggleable]="true" [collapsed]="true">
-              <sat-pipeline-flow [settings]="settings" />
-            </p-panel>
-          }
-
           <!-- Группа задач (Batch launch) -->
           @if (batchMode && settingsScope === 'project') {
             <div class="panel-card">
               <div class="panel-card-header">
                 <h4>Группа задач</h4>
-                <p class="card-hint">Все выбранные задачи получат показанные выше этапы. Лимит группы: {{ batchLimit }}.</p>
+                <p class="card-hint">Один граф для всех задач. Лимит группы — {{ batchLimit }}.</p>
               </div>
               <div class="card-body batch-launch">
                 @if (taskListLimited) { <p class="hint">Показаны первые {{ taskSelectionLimit }} задач пространства.</p> }
@@ -202,7 +124,7 @@
                   <p-button label="Выбрать доступные" severity="secondary" size="small" [disabled]="starting" (onClick)="selectAvailableTasks()" />
                   <p-button label="Очистить выбор" severity="secondary" size="small" [disabled]="starting || !batchTaskIds.length" (onClick)="batchTaskIds = []" />
                 </div>
-                <p class="hint">Выбрано задач: {{ batchTaskIds.length }}. Для каждой будет создан отдельный запуск с {{ settings.pipeline.length }} этапами.</p>
+                <p class="hint">Выбрано задач: {{ batchTaskIds.length }}. Для каждой будет создан отдельный запуск.</p>
                 <ul class="batch-task-list">
                   @for (row of batchRows; track row.id) {
                     <li>
@@ -214,30 +136,11 @@
                     </li>
                   }
                 </ul>
-                <p class="hint" role="status">{{ launchOutcomeHint }}</p>
-                <div class="budget-summary-banner">
-                  <div class="budget-summary-info">
-                    <i class="pi pi-sliders-h"></i>
-                    <div>
-                      <strong>Бюджет выполнения:</strong>
-                      <span>до {{ settings.maxStageToolCalls }} инструментов на этап · таймаут {{ settings.timeoutMinutes }} мин · лимит {{ settings.maxRunMinutes }} мин</span>
-                    </div>
-                  </div>
-                  <button pButton severity="secondary" [text]="true" size="small" icon="pi pi-pencil" (click)="selectTab(tab.Budgets)" title="Изменить лимиты и бюджет">Настроить</button>
-                </div>
-
-                <div class="launch-action-bar">
-                  <p-button [label]="'Поставить группу в очередь (' + batchTaskIds.length + ')'" [loading]="starting" icon="pi pi-send"
-                    [disabled]="busy || starting || !batchTaskIds.length || batchBlocked || !settings.pipeline.length" (onClick)="startBatch()" />
-                </div>
               </div>
             </div>
           } @else {
             <!-- Запуск отдельной задачи -->
             <div class="panel-card">
-              <div class="panel-card-header">
-                <h4>Выбор задачи для запуска</h4>
-              </div>
               <div class="card-body">
                 @if (settingsScope === 'project') {
                   <label class="field-label-block">
@@ -254,7 +157,7 @@
                     </p-select>
                   </label>
                 } @else {
-                  <p><strong>Задача:</strong> {{ selectedTask || 'выберите задачу в левом сайдбаре' }}</p>
+                  <strong>{{ selectedLaunchTask?.title || selectedTask || 'Выберите задачу в боковой панели' }}</strong>
                 }
 
                 @if (selectedEligibility; as eligibility) {
@@ -263,30 +166,95 @@
                       <i [class]="eligibility.canStart ? 'pi pi-check-circle' : 'pi pi-exclamation-triangle'"></i>
                       <strong>{{ selectedTask }} · {{ eligibility.summary }}</strong>
                     </div>
-                    @if (!eligibility.dorReady) { <p class="feedback-dor">До DoR: {{ eligibility.dorReasons.join(' ') }}</p> }
+                    @if (!eligibility.dorReady) { <p class="feedback-dor">{{ eligibility.dorReasons.join(' ') }}</p> }
                     @for (reason of eligibility.reasons; track reason) { <p class="error">{{ reason }}</p> }
                   </div>
                 }
 
-                <div class="budget-summary-banner">
-                  <div class="budget-summary-info">
-                    <i class="pi pi-sliders-h"></i>
-                    <div>
-                      <strong>Бюджет выполнения:</strong>
-                      <span>до {{ settings.maxStageToolCalls }} инструментов на этап · таймаут {{ settings.timeoutMinutes }} мин · лимит {{ settings.maxRunMinutes }} мин</span>
-                    </div>
-                  </div>
-                  <button pButton severity="secondary" [text]="true" size="small" icon="pi pi-pencil" (click)="selectTab(tab.Budgets)" title="Изменить лимиты и бюджет">Настроить</button>
-                </div>
-
-                <div class="launch-action-bar">
-                  <p-button [label]="executorReady ? 'Запустить задачу' : 'Поставить в очередь'" [loading]="starting" icon="pi pi-play"
-                    [disabled]="busy || starting || !selectedTask || !taskTeamReady || !settings.pipeline.length || !selectedEligibility?.canStart" (onClick)="start()" />
-                </div>
-                <p class="hint">Разработчик может начать без готового плана: он сохранит короткий план в карточку и продолжит реализацию. Открытые вопросы блокируют запуск. Флаг «Без лимитов» включается отдельно в карточке задачи.</p>
               </div>
             </div>
           }
+
+          <section class="panel-card launch-graph" aria-label="Граф запуска">
+            <div class="card-body">
+              <div class="launch-graph-controls">
+                <label class="field-label-block">
+                  <span>Граф запуска</span>
+                  <p-select [ngModel]="launchGraphChoice" [options]="launchGraphOptions" optionLabel="label"
+                    optionValue="value" appendTo="body" ariaLabel="Граф запуска"
+                    [disabled]="busy || starting || !taskTeamReady"
+                    (ngModelChange)="launchGraphChoice = $event; launchPreview = undefined; startError = ''" />
+                </label>
+                <p-button label="Проверить маршрут" icon="pi pi-check-circle" severity="secondary" [outlined]="true"
+                  [loading]="launchPreviewBusy" [disabled]="busy || starting || !launchTaskIds.length || !taskTeamReady"
+                  (onClick)="checkLaunchGraph()" />
+              </div>
+              @if (launchGraphChoice) {
+                <small class="hint">Выбор действует только для этого запуска.</small>
+              }
+              @if (launchPreview; as preview) {
+                @if (preview.key === previewKey) {
+                  <div role="status" class="launch-report">
+                    @for (report of preview.reports; track report.taskId) {
+                      <div>
+                        <strong>{{ report.taskId }} · {{ report.status === 'error' || report.problems.length ? 'Требуется настройка' : report.status === 'warning' ? 'Есть предупреждения' : 'Маршрут проверен' }}</strong>
+                        @if (report.firstNode) { <p>Первый узел — {{ report.firstNode }}</p> }
+                        @for (issue of report.issues; track $index) {
+                          @if (issue.severity === 'error') {
+                            <p class="error">{{ issue.message }}@if (issue.action) { <span> {{ issue.action }}</span> }</p>
+                          } @else {
+                            <p class="hint">{{ issue.message }}@if (issue.action) { <span> {{ issue.action }}</span> }</p>
+                          }
+                        }
+                        @if (!report.issues.length && report.problems.length) {
+                          @for (problem of report.problems; track $index) { <p class="error">{{ problem }}</p> }
+                        }
+                        @if (report.profiles.length) {
+                          <details>
+                            <summary>Профили маршрута ({{ report.profiles.length }})</summary>
+                            @for (profile of report.profiles; track profile.id) {
+                              <p>{{ agentLabel(profile.id) }}@if (profile.status === 'unverified') { <small class="hint"> (не подтверждено)</small> }</p>
+                            }
+                          </details>
+                        }
+                        @if (report.requiredMcps.length) {
+                          <details>
+                            <summary>Обязательные MCP ({{ report.requiredMcps.length }})</summary>
+                            @for (mcp of report.requiredMcps; track mcp.name) {
+                              <p>{{ mcp.name }} — {{ mcp.nodeLabels.join(', ') }}@if (mcp.status === 'unverified') { <small class="hint"> (не подтверждено)</small> } @else if (mcp.status === 'error' && mcp.reason) { <small class="error"> ({{ mcp.reason }})</small> }</p>
+                            }
+                          </details>
+                        }
+                      </div>
+                    }
+                    <small>{{ preview.reports.length && preview.reports[0].workerOnline ? 'Каталоги моделей и обязательные MCP проверены на воркере.' : 'Воркер отключён — каталоги моделей и MCP будут проверены после подключения.' }}</small>
+                  </div>
+                }
+              }
+            </div>
+          </section>
+
+          @if (launchConfigurationProblems.length) {
+            <div class="panel-card warning-card" role="status">
+              <div class="panel-card-header">
+                <h4>Требуется настройка</h4>
+              </div>
+              <div class="card-body">
+                @for (problem of launchConfigurationProblems; track problem) { <p class="error-line">{{ problem }}</p> }
+                <p-button label="Настроить проект" severity="secondary" size="small" [disabled]="busy || !taskTeamReady" (onClick)="configureLaunchProject()" />
+              </div>
+            </div>
+          }
+
+          <div class="launch-action-bar">
+            @if (batchMode) {
+              <p-button [label]="'Поставить группу в очередь (' + batchTaskIds.length + ')'" [loading]="starting" icon="pi pi-send"
+                [disabled]="busy || starting || launchPreviewBusy || !batchTaskIds.length || batchBlocked || !!launchConfigurationProblems.length" (onClick)="startBatch()" />
+            } @else {
+              <p-button [label]="executorReady ? 'Запустить задачу' : 'Поставить в очередь'" [loading]="starting" icon="pi pi-play"
+                [disabled]="busy || starting || launchPreviewBusy || !selectedTask || !taskTeamReady || !!launchConfigurationProblems.length || !selectedEligibility?.canStart" (onClick)="start()" />
+            }
+          </div>
 
           @if (submittedRun; as run) {
             <div class="panel-card info-card" role="status">
@@ -294,7 +262,7 @@
                 <h4>Последний созданный запуск: {{ run.taskId }} · {{ run.status }}</h4>
               </div>
               <div class="card-body">
-                <p>ID: <code>{{ run.id }}</code> · этап {{ stageNumber(run) }} / {{ run.settings.pipeline.length }}</p>
+                <p>ID: <code>{{ run.id }}</code> · {{ run.settings.workflowGraph?.name || 'Маршрут из настроек' }}</p>
                 <p>{{ run.summary }}</p>
                 <p-button label="Открыть в очереди" severity="secondary" size="small" icon="pi pi-external-link" (onClick)="openQueue(run.id)" />
               </div>

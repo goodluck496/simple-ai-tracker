@@ -596,59 +596,25 @@
   }
 }
 
-/* Launch stages list */
-.launch-agent-list {
-  display: flex;
-  flex-direction: column;
-  gap: 0.45rem;
+.launch-graph-controls {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+  gap: .75rem;
+
+  label, p-select { min-width: 0; width: 100%; }
+  @media (max-width: 720px) { grid-template-columns: minmax(0, 1fr); }
 }
 
-.launch-agent-row {
+.launch-report {
   display: grid;
-  grid-template-columns: auto 2.5rem minmax(0, 1fr);
-  align-items: center;
-  gap: 0.75rem;
-  padding: 0.6rem 0.85rem;
-  border: 1px solid var(--p-content-border-color, #334155);
-  border-radius: 0.45rem;
-  background: rgba(0, 0, 0, 0.2);
-  transition: all 0.15s ease;
+  gap: .75rem;
+  padding-top: .75rem;
+  border-top: 1px solid var(--p-content-border-color);
+  overflow-wrap: anywhere;
 
-  &.stage-enabled {
-    background: rgba(56, 189, 248, 0.08);
-    border-color: rgba(56, 189, 248, 0.3);
-  }
-
-  .stage-number {
-    font-weight: 700;
-    font-size: 0.9rem;
-    color: #94a3b8;
-    text-align: center;
-    background: rgba(255, 255, 255, 0.05);
-    padding: 0.15rem 0.35rem;
-    border-radius: 0.25rem;
-  }
-
-  .stage-identity {
-    display: flex;
-    align-items: baseline;
-    gap: 0.65rem;
-    min-width: 0;
-    cursor: pointer;
-
-    .stage-role-name {
-      font-size: 0.85rem;
-      color: #f8fafc;
-    }
-
-    .stage-runner-meta {
-      font-size: 0.75rem;
-      color: #94a3b8;
-      overflow: hidden;
-      text-overflow: ellipsis;
-      white-space: nowrap;
-    }
-  }
+  summary { cursor: pointer; color: var(--p-primary-color); }
+  p { margin: .35rem 0; }
 }
 
 /* Batch launch */

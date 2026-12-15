@@ -1,16 +1,13 @@
 import type { AutomationSettings } from '../../../shared/automation/contracts.js';
-import { PipelinePolicy } from '../../../shared/automation/pipeline-policy.js';
+import type { LaunchPreflightReport } from '../../../shared/automation/launch-preflight.js';
 import { isProjectScript, ProjectAction } from '../../../shared/automation/project.js';
-import { supportsProjectMcp } from '../../../shared/automation/project-mcp.js';
-import { WorkflowEngine } from '../../../shared/automation/workflow-engine.js';
-import { isExecutableWorkflowNode } from '../../../shared/automation/workflow-execution.js';
-import { WorkflowNodeKind } from '../../../shared/automation/workflow-graph.js';
 import { WorkflowNodeContext } from '../../../shared/automation/workflow-prompt.js';
 import { TrackerError } from '../core/errors.js';
 import type { Repositories } from '../domain/ports.js';
 import type { Clock, TaskService } from '../services/task-service.js';
-import { isTerminalPlanGate, requireRun } from './automation-shared.js';
+import { requireRun } from './automation-shared.js';
 import type { ProjectTeamSettings } from './base-team.js';
+import { runLaunchPreflight } from './launch-preflight.js';
 import { PreflightChecker, type PreflightReport } from './preflight.js';
 import type { ProjectRequests } from './project-requests.js';
 import type { AgentRunRepository } from './run-repository.js';
@@ -128,60 +125,18 @@ export class AutomationConfigurationService {
     });
   }
 
-  public async launchPreflight(taskId: string, draft: unknown) {
+  public async launchPreflight(taskId: string, draft: unknown, options?: { probeTimeoutMs?: number; pollIntervalMs?: number; skipWorkerProbes?: boolean }): Promise<LaunchPreflightReport> {
     if (typeof taskId !== 'string' || !taskId.trim()) throw new TrackerError('VALIDATION_FAILED', 'Выберите задачу.');
     const task = this.deps.tasks.getTaskCard(taskId);
     const settings = new AutomationSettingsValidator().validate(draft ?? this.taskTeam(taskId).settings);
-    const graph = WorkflowEngine.resolveGraph(settings);
-    const initial = WorkflowEngine.start(graph, this.deps.clock.now(), {
-      taskType: task.type,
-      hasPlan: !!task.plan,
-      requiresManualTest: task.requiresManualTest,
-      touchesUi: WorkflowEngine.detectTouchesUi({ tags: task.tags, planContent: task.plan?.content }),
+    return runLaunchPreflight({
+      task,
+      settings,
+      now: this.deps.clock.now(),
+      projects: this.deps.projects(),
+      probeTimeoutMs: options?.probeTimeoutMs,
+      pollIntervalMs: options?.pollIntervalMs,
+      skipWorkerProbes: options?.skipWorkerProbes,
     });
-    const pending = initial.activeNodeId ? [initial.activeNodeId] : [];
-    for (const fork of Object.values(initial.parallelBranches ?? {})) pending.push(...fork.branchNodeIds);
-    const reachable = new Set<string>();
-    for (const id of pending) {
-      if (reachable.has(id)) continue;
-      reachable.add(id);
-      const node = graph.nodes.find(item => item.id === id);
-      if (node?.kind === WorkflowNodeKind.Parallel) pending.push(...node.branchNodeIds, ...(node.joinNodeId ? [node.joinNodeId] : []));
-      for (const edge of graph.edges.filter(item => item.from === id)) {
-        pending.push(edge.to);
-        if (edge.fallbackNodeId) pending.push(edge.fallbackNodeId);
-      }
-    }
-    const problems = PipelinePolicy.configurationProblems(settings);
-    if (task.openQuestionsCount) problems.push('В карточке есть открытые вопросы.');
-    if (PipelinePolicy.needsPlan(settings, !!task.plan)) problems.push('Для выбранного маршрута нужен план.');
-    const nodes = graph.nodes.filter(node => node.kind === WorkflowNodeKind.Agent && reachable.has(node.id));
-    const entry = graph.nodes.find(node => node.id === initial.activeNodeId);
-    if (
-      settings.workflowGraph
-      && entry?.kind !== WorkflowNodeKind.Agent
-      && !isExecutableWorkflowNode(entry)
-      && !isTerminalPlanGate(graph, entry)
-    ) {
-      problems.push('Стартовый узел должен быть агентом, проверкой, действием воркера или финальным согласованием плана.');
-    }
-    const profiles = settings.agents.filter(agent => nodes.some(node => node.kind === WorkflowNodeKind.Agent && agent.id === node.profileId));
-    const report = await PreflightChecker.check({ agents: profiles });
-    problems.push(...report.issues.map(issue => issue.message));
-    for (const node of nodes) {
-      if (node.kind !== WorkflowNodeKind.Agent) continue;
-      const profile = profiles.find(agent => agent.id === node.profileId);
-      if (!profile) continue;
-      const required = (WorkflowNodeContext.filterMcp(settings.mcpServers, node.mcpServers) ?? [])
-        .filter(server => server.required !== false && (!server.roles || server.roles.includes(node.role)));
-      if (required.length && !supportsProjectMcp(profile.runner)) {
-        problems.push(`«${node.label}»: исполнитель ${profile.runner} не поддерживает обязательные MCP (${required.map(server => server.name).join(', ')}).`);
-      }
-    }
-    return {
-      firstNode: graph.nodes.find(node => node.id === initial.activeNodeId)?.label ?? null,
-      profiles: profiles.map(profile => ({ id: profile.id, role: profile.role, model: profile.model })),
-      problems,
-    };
   }
 }

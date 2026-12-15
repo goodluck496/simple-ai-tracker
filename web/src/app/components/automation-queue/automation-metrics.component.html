@@ -138,5 +138,75 @@
         </ul>
       </section>
     }
+
+    <section class="metrics-section usage-charts" aria-label="Использование скилов и MCP">
+      <div class="usage-grid">
+        <p-panel header="Использование скилов">
+          @let skills = skillMetrics();
+          <p class="hint">
+            Всего: {{ skills.length }} · Активных: {{ skills.length - unusedSkillCount() }} · Не использовались: {{ unusedSkillCount() }}
+          </p>
+          @if (!skills.length) {
+            <p class="hint">Скилы в библиотеке не найдены.</p>
+          } @else {
+            <div class="bar-list">
+              @for (item of skills; track item.skillId) {
+                <div class="bar-row">
+                  <div class="bar-head">
+                    <span class="bar-title">{{ item.name }}</span>
+                    <span class="bar-stat">
+                      @if (item.unused) {
+                        <span class="badge badge-muted">не используется</span>
+                      } @else {
+                        {{ item.uses }}× ({{ item.uniqueRuns }} зап.)
+                      }
+                    </span>
+                  </div>
+                  @if (item.description) {
+                    <div class="bar-sub">{{ item.description }}</div>
+                  }
+                  <div class="bar-track">
+                    <div class="bar-fill" [class.bar-fill-empty]="item.unused" [style.width.%]="barWidth(item.uses, maxSkillUses())"></div>
+                  </div>
+                </div>
+              }
+            </div>
+          }
+        </p-panel>
+
+        <p-panel header="Вызовы MCP-инструментов">
+          @let mcps = mcpMetrics();
+          <p class="hint">
+            Инструментов/серверов: {{ mcps.length }} · Всего вызовов: {{ totalMcpCalls() }}
+          </p>
+          @if (!mcps.length) {
+            <p class="hint">Пока нет записанных вызовов MCP и настроенных MCP-серверов.</p>
+          } @else {
+            <div class="bar-list">
+              @for (item of mcps; track item.serverName + ':' + item.toolName) {
+                <div class="bar-row">
+                  <div class="bar-head">
+                    <span class="bar-title">{{ item.serverName }} / <code>{{ item.toolName }}</code></span>
+                    <span class="bar-stat">
+                      @if (item.unused) {
+                        <span class="badge badge-muted">не используется</span>
+                      } @else {
+                        {{ item.calls }}× · {{ item.avgDurationMs }}мс
+                        @if (item.errors > 0) {
+                          <span class="badge badge-err">ошибок {{ item.errorRate }}%</span>
+                        }
+                      }
+                    </span>
+                  </div>
+                  <div class="bar-track">
+                    <div class="bar-fill bar-fill-mcp" [class.bar-fill-empty]="item.unused" [class.bar-fill-err]="item.errorRate >= 50" [style.width.%]="barWidth(item.calls, maxMcpCalls())"></div>
+                  </div>
+                </div>
+              }
+            </div>
+          }
+        </p-panel>
+      </div>
+    </section>
   }
 </section>

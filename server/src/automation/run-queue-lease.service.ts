@@ -27,6 +27,7 @@ import type { ProjectTeamSettings } from './base-team.js';
 import type { ProjectRequests } from './project-requests.js';
 import type { AgentRunRepository } from './run-repository.js';
 import { AutomationSettingsValidator } from './settings.js';
+import { computeLaunchSnapshotId, validateStaticLaunchGraph } from './launch-preflight.js';
 import type { SkillLibrary } from './skill-library.js';
 
 export interface RunQueueLeaseDeps {
@@ -48,11 +49,24 @@ export interface RunQueueLeaseDeps {
 export class RunQueueLeaseService {
   public constructor(private readonly deps: RunQueueLeaseDeps) {}
 
-  public enqueue(taskId: string, draft?: unknown, persistSettings = true): AgentRun {
-    return this.createRun(taskId, draft, undefined, persistSettings);
+  public enqueue(taskId: string, draft?: unknown, persistSettings = true, expectedSnapshotId?: string): AgentRun {
+    return this.createRun(taskId, draft, undefined, persistSettings, expectedSnapshotId);
   }
 
-  public enqueueBatch(taskIds: unknown, draft?: unknown, requestId?: unknown): AgentRun[] {
+  public findBatchReceipt(taskIds: unknown, draft?: unknown, requestId?: unknown): AgentRun[] | null {
+    if (requestId === undefined || typeof requestId !== 'string' || !/^[a-f0-9-]{36}$/i.test(requestId)) return null;
+    const key = 'automation_batch_' + requestId;
+    const receipt = this.deps.repos.meta.get(key);
+    if (!receipt) return null;
+    const fingerprint = createHash('sha256').update(JSON.stringify({ taskIds, draft })).digest('hex');
+    const saved = JSON.parse(receipt) as { fingerprint: string; ids: string[] };
+    if (saved.fingerprint !== fingerprint) {
+      throw new TrackerError('CONFLICT', 'Этот идентификатор группы уже использован с другим составом или настройками.');
+    }
+    return saved.ids.map(id => publicRun(requireRun(this.deps.runs, this.deps.projects(), id)));
+  }
+
+  public enqueueBatch(taskIds: unknown, draft?: unknown, requestId?: unknown, expectedSnapshotIds?: Record<string, string>): AgentRun[] {
     if (
       !Array.isArray(taskIds)
       || !taskIds.length
@@ -78,7 +92,7 @@ export class RunQueueLeaseService {
       }
       const runs = taskIds.map((id: string) => {
         try {
-          return this.createRun(id, draft, undefined, false);
+          return this.createRun(id, draft, undefined, false, expectedSnapshotIds?.[id]);
         } catch (error) {
           if (error instanceof TrackerError) {
             throw new TrackerError(error.code, `${id}: ${error.message} Ни одна задача из группы не добавлена в очередь.`);
@@ -91,7 +105,7 @@ export class RunQueueLeaseService {
     });
   }
 
-  public createRun(taskId: string, draft?: unknown, previous?: AgentRun, persistSettings = true): AgentRun {
+  public createRun(taskId: string, draft?: unknown, previous?: AgentRun, persistSettings = true, expectedSnapshotId?: string): AgentRun {
     return this.deps.runs.db.transaction(() => {
       const task = this.deps.tasks.getTaskCard(taskId);
       if (task.openQuestionsCount || task.status === TaskStatus.Done) {
@@ -139,6 +153,22 @@ export class RunQueueLeaseService {
         const entry = graph.nodes.find(node => node.id === initialWfState.activeNodeId);
         if (entry?.kind !== WorkflowNodeKind.Agent && !isExecutableWorkflowNode(entry) && !isTerminalPlanGate(graph, entry)) {
           throw new TrackerError('VALIDATION_FAILED', 'Стартовый узел должен быть агентом, проверкой, действием воркера или финальным согласованием плана.');
+        }
+      }
+      if (!integrationRestart) {
+        const staticIssues = validateStaticLaunchGraph(settings, graph, initialWfState);
+        if (staticIssues.length) {
+          throw new TrackerError('VALIDATION_FAILED', staticIssues.map(i => i.message).join(' '));
+        }
+      }
+      if (expectedSnapshotId) {
+        const currentSnapshotId = computeLaunchSnapshotId({
+          task,
+          settings,
+          workerId: this.deps.projects().status().workerId,
+        });
+        if (currentSnapshotId !== expectedSnapshotId) {
+          throw new TrackerError('CONFLICT', 'Настройки, граф, задача или состояние воркера изменились во время предпроверки. Повторите запуск.');
         }
       }
       let initialStage = 0;

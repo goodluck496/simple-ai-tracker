@@ -331,6 +331,13 @@ export interface SaboteurRunState {
   /** Candidate SHA verified by the latest Saboteur run. */
   verifiedSha?: string;
 }
+export interface McpCallRecord {
+  serverName: string;
+  toolName: string;
+  ok: boolean;
+  durationMs?: number;
+}
+
 export interface AgentOutcome {
   codeMap?: import('./code-map.js').CodeMapDraft;
   verifiedMap?: import('./code-map.js').CodeMap;
@@ -345,6 +352,10 @@ export interface AgentOutcome {
   summary: string;
   questions?: string[];
   plan?: string;
+  /** Skill IDs that the agent actually applied during this stage (for usage metrics). */
+  usedSkills?: string[];
+  /** MCP tool calls observed by the worker stream during this stage. */
+  mcpCalls?: McpCallRecord[];
 }
 
 export interface AgentJob {
@@ -383,7 +394,7 @@ export interface AgentJob {
   settings: AutomationSettings;
   signal: AbortSignal;
 }
-export interface RunnerResult { text: string; sessionId?: string; usage?: import('./token-usage.js').TokenUsage; }
+export interface RunnerResult { text: string; sessionId?: string; usage?: import('./token-usage.js').TokenUsage; mcpCalls?: McpCallRecord[]; }
 export interface AgentRunner {
   readonly id: RunnerId;
   run(job: AgentJob, onProgress: (text: string) => void): Promise<RunnerResult>;

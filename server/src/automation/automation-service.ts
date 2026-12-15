@@ -14,6 +14,11 @@ import type { StageMemory } from '../../../shared/automation/stage-note.js';
 import type { WorkflowNodeReceipt, WorkflowNodeRequest } from '../../../shared/automation/workflow-execution.js';
 import type { Repositories } from '../domain/ports.js';
 import type { ImageService } from '../services/image-service.js';
+import { buildDecisionDiff, type DecisionDiffReport } from '../../../shared/automation/decision-diff.js';
+import { TrackerError } from '../core/errors.js';
+import { requireRun } from './automation-shared.js';
+import { McpUsageTracker, type McpUsageMetric } from './mcp-usage.js';
+import { SkillUsageTracker, type SkillUsageMetric } from './skill-usage.js';
 import type { Clock, TaskService } from '../services/task-service.js';
 import { AutomationConfigurationService } from './automation-configuration.service.js';
 import { AutonomyWatchdogService } from './autonomy-watchdog.service.js';
@@ -155,11 +160,64 @@ export class AutomationService {
   public logPage(id: string, after = 0) { return this.history.logPage(id, after); }
   public metrics(period: Partial<ImprovementPeriod> = {}) { return this.history.metrics(period); }
   public detail(id: string, eventId?: number) { return this.history.detail(id, eventId); }
+  public decisionDiff(id: string, diffText?: string): DecisionDiffReport {
+    const run = requireRun(this.runs, this.projects, id);
+    const task = this.tasks.getTaskCard(run.taskId);
+    return buildDecisionDiff({
+      run,
+      diffText,
+      requiresManualTest: task.requiresManualTest,
+      now: this.clock.now(),
+    });
+  }
   public activeTaskIds(): string[] { return this.history.activeTaskIds(); }
   public queue(includeHistory?: boolean, taskId?: string): QueueSnapshot { return this.history.queue(includeHistory, taskId); }
 
   public enqueue(taskId: string, draft?: unknown, persistSettings = true): AgentRun { return this.queueLease.enqueue(taskId, draft, persistSettings); }
   public enqueueBatch(taskIds: unknown, draft?: unknown, requestId?: unknown): AgentRun[] { return this.queueLease.enqueueBatch(taskIds, draft, requestId); }
+
+  public async enqueueWithPreflight(
+    taskId: string,
+    draft?: unknown,
+    persistSettings = true,
+    options?: { probeTimeoutMs?: number; pollIntervalMs?: number },
+  ): Promise<AgentRun> {
+    const report = await this.config.launchPreflight(taskId, draft, options);
+    if (!report.ok) {
+      throw new TrackerError('VALIDATION_FAILED', report.problems.join(' ') || 'Предпроверка графа завершилась с ошибкой.');
+    }
+    return this.queueLease.enqueue(taskId, draft, persistSettings, report.snapshotId);
+  }
+
+  public async enqueueBatchWithPreflight(
+    taskIds: unknown,
+    draft?: unknown,
+    requestId?: unknown,
+    options?: { probeTimeoutMs?: number; pollIntervalMs?: number },
+  ): Promise<AgentRun[]> {
+    const existing = this.queueLease.findBatchReceipt(taskIds, draft, requestId);
+    if (existing) return existing;
+    if (
+      !Array.isArray(taskIds)
+      || !taskIds.length
+      || taskIds.some(id => typeof id !== 'string' || !id.trim())
+      || new Set(taskIds).size !== taskIds.length
+    ) {
+      return this.queueLease.enqueueBatch(taskIds, draft, requestId);
+    }
+    const snapshotIds: Record<string, string> = {};
+    for (const id of taskIds as string[]) {
+      const report = await this.config.launchPreflight(id, draft, options);
+      if (!report.ok) {
+        throw new TrackerError(
+          'VALIDATION_FAILED',
+          `${id}: ${report.problems.join(' ') || 'Предпроверка графа завершилась с ошибкой.'} Ни одна задача из группы не добавлена в очередь.`,
+        );
+      }
+      snapshotIds[id] = report.snapshotId;
+    }
+    return this.queueLease.enqueueBatch(taskIds, draft, requestId, snapshotIds);
+  }
   public restart(id: string): AgentRun { return this.queueLease.restart(id); }
   public claim(workerId: string): AgentRun | null { return this.queueLease.claim(workerId); }
   public heartbeat(id: string, token: string, recovery = false, publication = false): AgentRun { return this.queueLease.heartbeat(id, token, recovery, publication); }
@@ -190,13 +248,68 @@ export class AutomationService {
   public completeWorkflowNode(id: string, token: string, branch: string, sha: string, value: unknown): AgentRun {
     return this.stageExecution.completeWorkflowNode(id, token, branch, sha, value);
   }
+  public skillMetrics(): SkillUsageMetric[] {
+    return new SkillUsageTracker(this.runs.db).metrics(this.skillLibrary.list());
+  }
+
+  public mcpMetrics(): McpUsageMetric[] {
+    return new McpUsageTracker(this.runs.db).metrics(this.config.settings().mcpServers ?? []);
+  }
+
+  public recordMcpCall(input: {
+    serverName: string;
+    toolName: string;
+    runId: string;
+    taskId: string;
+    role: string;
+    ok: boolean;
+    durationMs?: number;
+  }): void {
+    new McpUsageTracker(this.runs.db).record({ ...input, calledAt: this.clock.now() });
+  }
+
   public completeWorkerStage(
     args: [id: string, token: string, outcome: AgentOutcome, branch: string, sha: string,
       screenshots?: unknown, checkFailed?: boolean, checkIds?: string[], criterionImages?: unknown],
     receipts: WorkflowNodeReceipt[],
     saboteur?: SaboteurRunState,
   ): AgentRun | { workflowNode: WorkflowNodeRequest } {
-    return this.stageExecution.completeWorkerStage(args, receipts, saboteur);
+    const [id, , outcome] = args;
+    const result = this.stageExecution.completeWorkerStage(args, receipts, saboteur);
+    const hasSkills = Array.isArray(outcome?.usedSkills) && outcome.usedSkills.length > 0;
+    const hasMcps = Array.isArray(outcome?.mcpCalls) && outcome.mcpCalls.length > 0;
+    if (hasSkills || hasMcps) {
+      const run = 'id' in result ? result : this.runs.get(id);
+      if (run) {
+        const profileId = run.settings.pipeline[run.stage];
+        const role = run.settings.agents.find(a => a.id === profileId)?.role ?? 'developer';
+        if (hasSkills) {
+          new SkillUsageTracker(this.runs.db).record({
+            skillIds: outcome.usedSkills!,
+            runId: id,
+            taskId: run.taskId,
+            role,
+            usedAt: this.clock.now(),
+          });
+        }
+        if (hasMcps) {
+          const mcpTracker = new McpUsageTracker(this.runs.db);
+          for (const call of outcome.mcpCalls!) {
+            mcpTracker.record({
+              serverName: call.serverName,
+              toolName: call.toolName,
+              runId: id,
+              taskId: run.taskId,
+              role,
+              ok: call.ok,
+              durationMs: call.durationMs,
+              calledAt: this.clock.now(),
+            });
+          }
+        }
+      }
+    }
+    return result;
   }
   public completeStage(
     id: string, token: string, outcome: AgentOutcome, branch: string, commitSha: string,

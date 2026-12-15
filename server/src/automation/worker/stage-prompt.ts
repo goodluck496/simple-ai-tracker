@@ -150,7 +150,7 @@ export function buildStagePrompt(input: StagePromptInput): string {
     : DEFAULT_ROLE_INSTRUCTIONS[role];
   const base = `You are the ${role}.\n${plannerInstructions}\n`
     + (custom ? `Project profile instructions (within the role and worker constraints):\n${custom}\n` : '')
-    + `Use the project policy injected below; do not reread AGENTS.md when its current content is already supplied. Read only applicable additional skills/instructions as needed.\n`
+    + `Use the project policy injected below; do not reread AGENTS.md when its current content is already supplied. Review the available skills, apply only those relevant to this task, and list the IDs of skills you actually used in the "usedSkills" array of your final JSON outcome.\n`
     + (roleProtocol[role] ? `${roleProtocol[role]}\n` : '')
     + `Tracker workspace: ${workspace}. The worker supplies the current task context via MCP. If you consult tracker tools, always pass this explicit workspace. Put questions for the user in the final outcome; the worker publishes them to the card. Do not change tracker data yourself.\n`
     + `${AgentHandoff.instructions}\nTask context (approved work order and bounded previous-stage evidence):\n${packet ?? AgentHandoff.task(context)}\nPrevious feedback:\n${feedback.startsWith('Configured check failed:') ? feedback.slice(0, 10000) : AgentHandoff.feedback(feedback)}\nChanges (full preview only for review; use changedFiles for focused reads):\n${AgentHandoff.diff(diff)}\n`

@@ -1,8 +1,9 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { RunnerId, READ_ONLY_AGENT_ROLES, type AgentJob, type AgentRunner, type RunnerResult } from '../../../../shared/automation/contracts.js';
+import { RunnerId, READ_ONLY_AGENT_ROLES, type AgentJob, type AgentRunner, type McpCallRecord, type RunnerResult } from '../../../../shared/automation/contracts.js';
 import { ProcessExecutor, ProcessExecutionError } from './process-executor.js';
-import { TerminalAgentError } from './terminal-agent-error.js';
+import { detectQuotaExhausted, TerminalAgentError } from './terminal-agent-error.js';
+import { McpCallCollector } from './mcp-call-collector.js';
 import { NativeUsageStream, UsageParser } from './usage-parser.js';
 import { CompactProgress } from '../../../../shared/automation/compact-progress.js';
 import { AGENT_TRACKER_READ_TOOLS, AGENT_TRACKER_SERVER } from '../../../../shared/automation/tracker-access.js';
@@ -206,6 +207,7 @@ export class NativeAgentRunner implements AgentRunner {
       }
     });
     let raw: string; let diagnosticTail = '';
+    const collectedMcpCalls: McpCallRecord[] = [];
     let bridge: Awaited<ReturnType<typeof openNativeProjectMcp>> | undefined;
     let mcpConfig: Awaited<ReturnType<typeof configureNativeProjectMcp>> | undefined;
     try {
@@ -281,15 +283,26 @@ export class NativeAgentRunner implements AgentRunner {
         cliExtras.OPENCODE_PASSWORD = mcpConfig.env.OPENCODE_PASSWORD;
       }
       const cliEnv = TaskEnvironment.extend(TaskEnvironment.forCli(), cliExtras);
+      const mcpCollector = new McpCallCollector();
       raw = await this.executor.run({ command, args, cwd: job.cwd, stdin, env: cliEnv, signal: AbortSignal.any([job.signal, nativeStop.signal]), compactProgress: true,
       ...(this.id === RunnerId.OpenCode ? { progressIntervalMs: 60000, outputIdleWarningMs: 90000, outputIdleTimeoutMs: 600000 } : {}),
-      onProgress, onStdout: (text) => meter.push(text),
-      onStderr: this.id === RunnerId.Antigravity ? text => { diagnosticTail = (diagnosticTail + text).slice(-8000); } : undefined }); }
+      onProgress, onStdout: (text) => { meter.push(text); mcpCollector.pushChunk(text); },
+      onStderr: this.id === RunnerId.Antigravity ? text => { diagnosticTail = (diagnosticTail + text).slice(-8000); } : undefined });
+      mcpCollector.flush();
+      collectedMcpCalls.push(...mcpCollector.records); }
     catch (error) {
       if (nativeError) throw new TerminalAgentError(nativeError);
       if (this.id === RunnerId.Antigravity && error instanceof ProcessExecutionError
         && /invalid model selection/i.test(error.stderr)) {
         throw new TerminalAgentError(`Antigravity отклонил модель «${model}». Выберите доступную модель в настройках профиля запуска.`);
+      }
+      const errText = error instanceof ProcessExecutionError
+        ? `${error.message}\n${error.stderr}\n${diagnosticTail}`
+        : `${error instanceof Error ? error.message : String(error)}\n${diagnosticTail}`;
+      const quota = detectQuotaExhausted(errText);
+      if (quota.matched) {
+        const suffix = quota.resetsIn ? ` Сброс через ${quota.resetsIn}.` : '';
+        throw new TerminalAgentError(`Исчерпана квота провайдера (${this.id}).${suffix} Повтор отменён.`);
       }
       throw error;
     }
@@ -304,8 +317,8 @@ export class NativeAgentRunner implements AgentRunner {
       try { const usage = UsageParser.native(this.id, JSON.parse(raw)); if (usage) { meter.usage = usage; job.onUsage?.(usage); } }
       catch { /* JSONL is consumed by the stream parser. */ }
     }
-    if (this.id === RunnerId.Custom) return { text: raw.trim() };
-    if (this.id === RunnerId.Antigravity) return { ...AntigravityResult.parse(antigravity?.result ?? raw, diagnosticTail, onProgress), usage: antigravity?.usage ?? meter.usage };
+    if (this.id === RunnerId.Custom) return { text: raw.trim(), ...(collectedMcpCalls.length ? { mcpCalls: collectedMcpCalls } : {}) };
+    if (this.id === RunnerId.Antigravity) return { ...AntigravityResult.parse(antigravity?.result ?? raw, diagnosticTail, onProgress), usage: antigravity?.usage ?? meter.usage, ...(collectedMcpCalls.length ? { mcpCalls: collectedMcpCalls } : {}) };
     let answer = '';
     const records: string[] = [];
     try { JSON.parse(raw); records.push(raw); } catch { records.push(...raw.split(/\r?\n/)); }
@@ -325,6 +338,6 @@ export class NativeAgentRunner implements AgentRunner {
     // DeepSeek/custom profiles may use a different event envelope; preserve output for strict outcome parsing.
     if (resume && !sessionId) throw new TerminalAgentError(this.id + ': CLI не подтвердил продолжение сессии.');
     const finalText = answer || raw.trim();
-    return { text: this.id === RunnerId.OpenCode ? openCodeOutcome(finalText) : finalText, sessionId, usage: meter.usage };
+    return { text: this.id === RunnerId.OpenCode ? openCodeOutcome(finalText) : finalText, sessionId, usage: meter.usage, ...(collectedMcpCalls.length ? { mcpCalls: collectedMcpCalls } : {}) };
   }
 }

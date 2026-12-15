@@ -27,35 +27,35 @@
         <span class="question-time">{{ formatDateTime(question.createdAt) }}</span>
       </header>
 
-      <div class="question-text-row">
-        <p class="question-text">{{ question.text }}</p>
-        <p-button
-          icon="pi pi-trash"
-          severity="danger"
-          [text]="true"
-          [rounded]="true"
-          size="small"
-          pTooltip="Удалить вопрос"
-          (onClick)="removed.emit({ questionId: question.id })"
-        ></p-button>
-      </div>
+      <p class="question-text">{{ question.text }}</p>
 
       <div class="question-answer">
         <textarea
           pTextarea
           rows="2"
-          class="w-full"
           placeholder="Ваш ответ…"
           [ngModel]="draftFor(question.id)"
           (ngModelChange)="onDraftInput(question.id, $event)"
           [disabled]="disabled()"
         ></textarea>
+      </div>
+      <div class="question-actions">
         <p-button
           label="Ответить"
           icon="pi pi-send"
           size="small"
           [disabled]="disabled() || !draftFor(question.id).trim()"
           (onClick)="submit(question.id)"
+        ></p-button>
+        <p-button
+          icon="pi pi-times"
+          severity="danger"
+          [text]="true"
+          [rounded]="true"
+          size="small"
+          ariaLabel="Удалить вопрос"
+          pTooltip="Удалить вопрос"
+          (onClick)="removed.emit({ questionId: question.id })"
         ></p-button>
       </div>
     </article>
