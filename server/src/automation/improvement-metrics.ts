@@ -14,10 +14,17 @@ import type { AgentRunRepository } from './run-repository.js';
 
 export function collectMetrics(runs: AgentRunRepository, period: ImprovementPeriod, asOf: string): ImprovementMetrics {
   const cohort = runs.cohort(period);
-  const taskIds = new Set(cohort.map(run => run.taskId));
+  const attempts = new Map<string, string[]>();
+  for (const run of cohort) {
+    const ids = attempts.get(run.taskId) ?? [];
+    ids.push(run.id);
+    attempts.set(run.taskId, ids);
+  }
+  const taskIds = new Set(attempts.keys());
   const metrics: ImprovementMetrics = { period, asOf, runs: cohort.length, tasks: taskIds.size,
     technical: { numerator: 0, denominator: 0 }, acceptance: { numerator: 0, denominator: taskIds.size },
     active: 0, stopped: 0, noRequiredChecks: 0, unknown: 0, awaitingAcceptance: 0, acceptedFirstAttempt: 0, occurrences: [] };
+  metrics.taskRuns = Array.from(attempts, ([taskId, runIds]) => ({ taskId, runIds }));
   const byWf = new Map<string, WorkflowVersionMetrics & { taskIds: Set<string> }>();
   const bySkill = new Map<string, SkillVersionMetrics>();
   const touchWf = (version: string) => {

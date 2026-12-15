@@ -1,4 +1,5 @@
 import { ChangeDetectionStrategy, Component, ElementRef, EventEmitter, Input, Output, afterNextRender, inject, signal } from '@angular/core';
+import { DevelopmentPilotComponent } from './development-pilot.component';
 import { DatePipe, DecimalPipe } from '@angular/common';
 import { HttpClient } from '@angular/common/http';
 import { toObservable, toSignal } from '@angular/core/rxjs-interop';
@@ -41,7 +42,7 @@ interface McpUsageRow {
 
 @Component({
   selector: 'sat-automation-metrics', standalone: true,
-  imports: [DatePipe, DecimalPipe, FormsModule, ButtonModule, DatePickerModule, MessageModule, PanelModule, SkeletonModule, TableModule],
+  imports: [DevelopmentPilotComponent, DatePipe, DecimalPipe, FormsModule, ButtonModule, DatePickerModule, MessageModule, PanelModule, SkeletonModule, TableModule],
   templateUrl: './automation-metrics.component.html', styleUrl: './automation-metrics.component.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
 })

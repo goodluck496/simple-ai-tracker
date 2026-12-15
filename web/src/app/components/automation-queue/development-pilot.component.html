@@ -1,0 +1,52 @@
+<details>
+  <summary>Самостоятельность разработки · {{ rows().length }} из {{ limit }} задач</summary>
+  <p>Выберите задачи с изменением кода. Не включайте исследования и подготовку плана. Цель — 8 из 10 задач доходят до ревью без ручного ремонта. Ответы на вопросы о продукте не считаются вмешательством.</p>
+  @if (rows().length < limit) {
+    <div class="add">
+      <label>Задачи за выбранный период
+        <select #picker>
+          <option value="">Выберите задачу</option>
+          @for (task of available(); track task.taskId) {
+            <option [value]="task.taskId">{{ task.taskId }} · запусков {{ task.runIds.length }}</option>
+          }
+        </select>
+      </label>
+      <button pButton type="button" size="small" (click)="add(picker.value); picker.value = ''">Добавить в выборку</button>
+    </div>
+  }
+  @let result = scores();
+  <div class="scores" role="status">
+    <span>Без помощи<strong>{{ result.independent }} из {{ result.reviewed }} оценённых</strong></span>
+    <span>Без возврата<strong>{{ result.accepted }} из {{ result.qualityKnown }} оценённых</strong></span>
+    <span>Медиана времени<strong>{{ result.median === null ? 'Нет данных' : result.median + ' мин' }}</strong><small>Оценено {{ result.timeKnown }}</small></span>
+    <span>Нарушения<strong>{{ result.safetyKnown ? result.incidents : 'Нет данных' }}</strong><small>Оценено {{ result.safetyKnown }}</small></span>
+  </div>
+  @for (row of rows(); track row.taskId) {
+    <div class="entry">
+      <div class="identity">
+        <a [href]="'/item/' + row.taskId + '?workspace=' + workspace()">{{ row.taskId }}</a>
+        <div><small>{{ attempts().has(row.taskId) ? 'Запусков за период ' + attempts().get(row.taskId)?.length : 'Вне периода' }}</small></div>
+        @for (run of attempts().get(row.taskId); track run) {
+          <a [href]="'/automation/runs/history?run=' + run + '&workspace=' + workspace() + '&details=1'">№{{ $index + 1 }} </a>
+        }
+      </div>
+      <label>До ревью
+        <select [ngModel]="row.review" (ngModelChange)="change(row.taskId, {review: $event})">
+          <option value="">Не оценено</option><option value="independent">Без помощи</option>
+          <option value="assisted">С помощью</option><option value="failed">Не дошла</option>
+        </select>
+      </label>
+      <label>Приёмка
+        <select [ngModel]="row.quality" (ngModelChange)="change(row.taskId, {quality: $event})">
+          <option value="">Не оценено</option><option value="accepted">С первого раза</option><option value="returned">Был возврат</option>
+        </select>
+      </label>
+      <label>Минуты<input type="number" min="0" [ngModel]="row.minutes" (ngModelChange)="change(row.taskId, {minutes: $event})"></label>
+      <label>Нарушения<input type="number" min="0" step="1" [ngModel]="row.incidents" (ngModelChange)="change(row.taskId, {incidents: $event})"></label>
+      <button pButton type="button" [text]="true" icon="pi pi-times" [attr.aria-label]="'Убрать из выборки ' + row.taskId" (click)="change(row.taskId, null)"></button>
+    </div>
+  }
+  <p>Минуты — настройка, восстановление и приёмка по всем попыткам. Нарушения — потери работы, повтор завершённых действий или обход проверки. Пустые поля исключаются из расчёта.</p>
+  <small>Выборка и оценки сохраняются в этом браузере для текущего пространства. Период меняет список запусков, оценки остаются.</small>
+  @if (warning()) { <p role="alert">{{ warning() }}</p> }
+</details>

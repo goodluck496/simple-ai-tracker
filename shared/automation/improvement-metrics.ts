@@ -132,6 +132,7 @@ export interface ImprovementMetrics {
   noRequiredChecks: number;
   unknown: number;
   occurrences: ImprovementOccurrence[];
+  taskRuns?: { taskId: string; runIds: string[] }[];
   stageAudit?: StageAuditSummary;
   byWorkflowVersion?: WorkflowVersionMetrics[];
   bySkillVersion?: SkillVersionMetrics[];
