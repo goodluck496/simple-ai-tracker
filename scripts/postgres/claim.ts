@@ -20,12 +20,18 @@ process.env.SAT_WORKSPACE = worker ? process.env.SAT_WORKSPACE : 'default';
 const appRoot = root || mkdtempSync(join(tmpdir(),'sat-claim-'));
 const app = createContainer({config:{appRoot}});
 try {
-  if (worker) {
+  if (worker === 'metrics') {
+    const service = app.automationService;
+    const [, rows] = await Promise.all([service.skillMetrics(), service.mcpMetrics()]);
+    const metric = rows.find(row => row.serverName === 'contract' && row.toolName === 'read');
+    assert.deepEqual([metric?.calls,metric?.uniqueRuns],[2,2]);
+    console.log('verified');
+  } else if (worker) {
     const service = app.automationService;
     const run = service.claim(worker);
     if (run) {
       service.heartbeat(run.id,run.leaseToken!);
-      service.progress(run.id,run.leaseToken!,worker);
+      service.progress(run.id,run.leaseToken!,'MCP contract/read: завершён.');
     }
     console.log(run?.id ?? 'empty');
   } else {
@@ -46,9 +52,14 @@ try {
       (await promisify(execFile)(process.execPath,[...process.execArgv,process.argv[1],appRoot,lane],
         {env:{...process.env,SAT_WORKSPACE:name}})).stdout.trim()));
     assert.deepEqual(claims.sort(),[...ids,'empty'].sort());
-    console.log('Concurrent claims, notifications, heartbeat and progress OK');
+    // Independent connections must not index the same completed tool twice.
+    const reports = await Promise.all([1,2].map(async () =>
+      (await promisify(execFile)(process.execPath,[...process.execArgv,process.argv[1],appRoot,'metrics'],
+        {env:{...process.env,SAT_WORKSPACE:name}})).stdout.trim()));
+    assert.deepEqual(reports, ['verified','verified']);
+    console.log('Concurrent claims, heartbeat, progress and independent metrics readers OK');
   }
- } finally {
+} finally {
   app.close();
   if (!root) rmSync(appRoot, { recursive:true, force:true });
 }

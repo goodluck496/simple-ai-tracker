@@ -28,7 +28,7 @@ import { assertTaskType, isTaskType } from '../../domain/task-type.js';
  */
 export function registerTaskRoutes(router: Router, app: AppContainer): void {
 
-  router.get('/api/tasks', ({ query, res }) => {
+  router.get('/api/tasks', async ({ query, res }) => {
     const filters: TaskFilters = {
       status: query.get('status') ? assertTaskStatus(query.get('status')) : undefined,
       type: query.get('type') && isTaskType(query.get('type')) ? assertTaskType(query.get('type')) : undefined,
@@ -38,16 +38,16 @@ export function registerTaskRoutes(router: Router, app: AppContainer): void {
       scopes: parseScopes(query),
       limit: query.get('limit') ? Number(query.get('limit')) : undefined,
     };
-    const tasks = app.taskService.listTasks(filters);
+    const tasks = await app.taskService.listTasksAsync(filters);
     sendJson(res, 200, { tasks, total: tasks.length });
   });
 
-  router.get('/api/tasks/:id', ({ params, res, query }) => {
+  router.get('/api/tasks/:id', async ({ params, res, query }) => {
     if (query.get('context') === '1') {
       sendJson(res, 200, app.contextService.build(params.id));
       return;
     }
-    sendJson(res, 200, { task: app.taskService.getTaskCard(params.id) });
+    sendJson(res, 200, { task: await app.taskService.getTaskCardAsync(params.id) });
   });
 
   router.get('/api/tasks/:id/context', ({ params, res }) => {

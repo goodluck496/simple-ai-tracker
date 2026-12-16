@@ -1,4 +1,4 @@
-import type { SqlDatabase } from '../sql-database.js';
+import { statements, type Plan } from '../repository-plan.js';
 import type { SearchIndex } from '../../domain/ports.js';
 import { SEARCHABLE_COLUMNS, type SearchableColumn, type SearchScope } from '../../domain/entities.js';
 
@@ -13,42 +13,41 @@ const MIN_TOKEN_LENGTH = 2;
  * Поиск поддерживает мультивыбор полей: `['title', 'description']` ищет по обоим,
  * `['all']` (или пустой набор) — по всем колонкам плюс по ID карточки.
  */
-abstract class BaseSearchIndex implements SearchIndex {
-  public constructor(protected readonly db: SqlDatabase) {}
+abstract class BaseSearchIndex {
 
-  protected abstract match(expression: string, columns: readonly SearchableColumn[], all: boolean, limit: number): { task_id: string }[];
+  protected abstract match(expression: string, columns: readonly SearchableColumn[], all: boolean, limit: number): Plan<{ task_id: string }[]>;
 
-  public reindexTask(taskId: string): void {
-    const task = this.db
+  public *reindexTask(taskId: string): Plan<void> {
+    const task = yield* statements
       .prepare('SELECT id, title, description FROM tasks WHERE id = ?')
       .get<{ id: string; title: string; description: string }>([taskId]);
     if (!task) return;
 
-    const comments = this.db
+    const comments = yield* statements
       .prepare(
         `SELECT group_concat(text, ' ') AS body FROM (
            SELECT text FROM task_comments WHERE task_id = ? ORDER BY id ASC
          )`,
       )
       .get<{ body: string | null }>([taskId]);
-    const tags = this.db
+    const tags = yield* statements
       .prepare(
         `SELECT group_concat(g.name, ' ') AS body FROM task_tags tt
          JOIN tags g ON g.id = tt.tag_id WHERE tt.task_id = ?`,
       )
       .get<{ body: string | null }>([taskId]);
 
-    this.db.prepare('DELETE FROM task_search WHERE task_id = ?').run([taskId]);
-    this.db
+    yield* statements.prepare('DELETE FROM task_search WHERE task_id = ?').run([taskId]);
+    yield* statements
       .prepare('INSERT INTO task_search (task_id, title, description, comments, tags) VALUES (?, ?, ?, ?, ?)')
       .run([taskId, task.title, task.description, comments?.body ?? '', tags?.body ?? '']);
   }
 
-  public removeTask(taskId: string): void {
-    this.db.prepare('DELETE FROM task_search WHERE task_id = ?').run([taskId]);
+  public *removeTask(taskId: string): Plan<void> {
+    yield* statements.prepare('DELETE FROM task_search WHERE task_id = ?').run([taskId]);
   }
 
-  public search(query: string, scopes: readonly SearchScope[] | SearchScope, limit = 50): string[] {
+  public *search(query: string, scopes: readonly SearchScope[] | SearchScope, limit = 50): Plan<string[]> {
     const trimmed = query.trim();
     if (!trimmed) return [];
     const safeLimit = Math.max(1, Math.min(Math.trunc(limit), 500));
@@ -72,42 +71,42 @@ abstract class BaseSearchIndex implements SearchIndex {
 
     const matchExpression = buildMatchExpression(trimmed, columns);
     if (matchExpression) {
-      for (const row of this.match(matchExpression, columns, includeAll, safeLimit)) push(row.task_id);
+      for (const row of yield* this.match(matchExpression, columns, includeAll, safeLimit)) push(row.task_id);
     }
 
     // ID не участвует в FTS (колонка UNINDEXED) — ищем подстрокой.
     if (includeId) {
-      for (const id of this.searchById(trimmed, safeLimit)) push(id);
+      for (const id of yield* this.searchById(trimmed, safeLimit)) push(id);
     }
 
     // Подстрочный fallback: FTS не находит части слов и короткие запросы.
     if (ids.length < safeLimit) {
-      for (const id of this.searchBySubstring(trimmed, safeLimit, columns, includeId)) push(id);
+      for (const id of yield* this.searchBySubstring(trimmed, safeLimit, columns, includeId)) push(id);
     }
 
     return ids.slice(0, safeLimit);
   }
 
-  public rebuildAll(): number {
-    const ids = this.db.prepare('SELECT id FROM tasks ORDER BY seq ASC').all<{ id: string }>();
-    this.db.prepare('DELETE FROM task_search').run();
-    for (const row of ids) this.reindexTask(row.id);
+  public *rebuildAll(): Plan<number> {
+    const ids = yield* statements.prepare('SELECT id FROM tasks ORDER BY seq ASC').all<{ id: string }>();
+    yield* statements.prepare('DELETE FROM task_search').run();
+    for (const row of ids) yield* this.reindexTask(row.id);
     return ids.length;
   }
 
-  private searchById(query: string, limit: number): string[] {
-    const rows = this.db
+  private *searchById(query: string, limit: number): Plan<string[]> {
+    const rows = yield* statements
       .prepare(`SELECT id FROM tasks WHERE id LIKE ? ORDER BY seq ASC LIMIT ?`)
       .all<{ id: string }>([`%${query.toUpperCase()}%`, limit]);
     return rows.map((row) => row.id);
   }
 
-  private searchBySubstring(
+  private *searchBySubstring(
     query: string,
     limit: number,
     columns: readonly SearchableColumn[],
     includeId: boolean,
-  ): string[] {
+  ): Plan<string[]> {
     const like = `%${query.toLowerCase()}%`;
     const conditions: string[] = [];
     const params: Array<string | number> = [];
@@ -139,9 +138,9 @@ abstract class BaseSearchIndex implements SearchIndex {
     if (conditions.length === 0) return [];
 
     params.push(limit);
-    return this.db
+    return (yield* statements
       .prepare(`SELECT t.id FROM tasks t WHERE ${conditions.join(' OR ')} ORDER BY t.seq ASC LIMIT ?`)
-      .all<{ id: string }>(params)
+      .all<{ id: string }>(params))
       .map((row) => row.id);
   }
 }
@@ -176,18 +175,18 @@ export function buildMatchExpression(query: string, columns: readonly Searchable
 }
 
 export class SqliteFts5SearchIndex extends BaseSearchIndex {
-  protected match(matchExpression: string, _columns: readonly SearchableColumn[], _all: boolean, safeLimit: number) {
-      return this.db
+  protected *match(matchExpression: string, _columns: readonly SearchableColumn[], _all: boolean, safeLimit: number) {
+      return yield* statements
         .prepare(`SELECT task_id FROM task_search WHERE task_search MATCH ? ORDER BY rank, task_id LIMIT ?`)
         .all<{ task_id: string }>([matchExpression, safeLimit]);
   }
 }
 
 export class PostgresFullTextSearchIndex extends BaseSearchIndex {
-  protected match(matchExpression: string, columns: readonly SearchableColumn[], includeAll: boolean, safeLimit: number) {
+  protected *match(matchExpression: string, columns: readonly SearchableColumn[], includeAll: boolean, safeLimit: number) {
       const words = [...new Set([...matchExpression.matchAll(/"([^"]+)"/g)].map(m => m[1]))];
       const vector = includeAll ? 'document' : "to_tsvector('simple', " + columns.join(" || ' ' || ") + ")";
-      return this.db.prepare(`SELECT task_id FROM task_search, to_tsquery('simple', ?) q
+      return yield* statements.prepare(`SELECT task_id FROM task_search, to_tsquery('simple', ?) q
         WHERE ${vector} @@ q ORDER BY ts_rank(${vector}, q) DESC, task_id LIMIT ?`)
         .all<{task_id:string}>([words.map(w => w + ':*').join(' & '),safeLimit]);
   }

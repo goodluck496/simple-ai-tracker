@@ -297,7 +297,7 @@ export class WorkspaceManager {
     }
 
     const clock = this.options.clock ?? systemClock;
-    const taskService = new TaskService({ config: finalConfig, repos, clock, logger: this.logger, searchIndexing: this.options.searchIndexing });
+    const taskService = new TaskService({ db, config: finalConfig, repos, clock, logger: this.logger, searchIndexing: this.options.searchIndexing });
     const contextService = new ContextService(taskService);
     const tagService = new TagService(repos, clock);
     const instructionsService = new InstructionsService(this.appRoot, this.logger);

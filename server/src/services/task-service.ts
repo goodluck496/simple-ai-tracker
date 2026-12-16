@@ -58,6 +58,7 @@ export const systemClock: Clock = {
 };
 
 export interface TaskServiceDependencies {
+  readonly db: import('../db/sql-database.js').SqlDatabase;
   readonly config: TrackerConfig;
   readonly repos: Repositories;
   readonly clock?: Clock;
@@ -99,7 +100,7 @@ export class TaskService {
     const reindex = (taskId: string) => this.reindex(taskId);
     const getTaskCard = (id: string) => this.getTaskCard(id);
 
-    this.queries = new TaskQueries(this.repos);
+    this.queries = new TaskQueries(deps.db);
     this.relations = new TaskRelations({ repos: this.repos, now, requireTask, recordEvent, getTaskCard });
     this.discussion = new TaskDiscussion({
       repos: this.repos,
@@ -128,6 +129,8 @@ export class TaskService {
   public createTask(request: CreateTaskRequest): TaskCard { return this.lifecycle.createTask(request); }
   public getTaskCard(id: string): TaskCard { return this.queries.getTaskCard(id); }
   public getSummary(id: string): TaskSummary | null { return this.queries.getSummary(id); }
+  public listTasksAsync(filters: TaskFilters) { return this.queries.listTasksAsync(filters); }
+  public getTaskCardAsync(id: string) { return this.queries.getTaskCardAsync(id); }
   public listTasks(filters: TaskFilters): TaskSummary[] { return this.queries.listTasks(filters); }
   public searchTasks(filters: TaskFilters): TaskSummary[] { return this.queries.searchTasks(filters); }
   public getStats(): { total: number; byStatus: Record<string, number>; tags: number } { return this.queries.getStats(); }

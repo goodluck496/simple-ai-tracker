@@ -5,7 +5,7 @@ import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import type { SqlDatabase, SqlStatement, SqlValue } from './sql-database.js';
 
-function postgresSql(source: string): string {
+export function postgresSql(source: string): string {
   let i = 0;
   let sql = source.trim().replace(/\?/g, () => '$' + ++i)
     .replace(/AS runId/g, 'AS "runId"')

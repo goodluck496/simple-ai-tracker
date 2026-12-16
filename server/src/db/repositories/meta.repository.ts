@@ -1,22 +1,21 @@
-import type { SqlDatabase } from '../sql-database.js';
+import { statements, type Plan } from '../repository-plan.js';
 import type { MetaRepository } from '../../domain/ports.js';
 
-export class SqliteMetaRepository implements MetaRepository {
-  public constructor(private readonly db: SqlDatabase) {}
+export class MetaRepositoryPlan {
 
-  public get(key: string): string | null {
-    const row = this.db.prepare('SELECT value FROM tracker_meta WHERE key = ?').get<{ value: string }>([key]);
+  public *get(key: string): Plan<string | null> {
+    const row = yield* statements.prepare('SELECT value FROM tracker_meta WHERE key = ?').get<{ value: string }>([key]);
     return row?.value ?? null;
   }
 
-  public set(key: string, value: string): void {
-    this.db
+  public *set(key: string, value: string): Plan<void> {
+    yield* statements
       .prepare('INSERT INTO tracker_meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value')
       .run([key, value]);
   }
 
-  public all(): Record<string, string> {
-    const rows = this.db.prepare('SELECT key, value FROM tracker_meta ORDER BY key ASC').all<{
+  public *all(): Plan<Record<string, string>> {
+    const rows = yield* statements.prepare('SELECT key, value FROM tracker_meta ORDER BY key ASC').all<{
       key: string;
       value: string;
     }>();

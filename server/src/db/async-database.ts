@@ -20,6 +20,17 @@ export function postgresQueries(workspace: string): AsyncDatabase {
     connectionString: process.env.DATABASE_URL,
     password: process.env.PGPASSWORD_FILE ? readFileSync(process.env.PGPASSWORD_FILE, 'utf8').trim() : process.env.PGPASSWORD,
     max: 3, connectionTimeoutMillis: 10000, idleTimeoutMillis: 10000, allowExitOnIdle: true,
+    types: {
+      getTypeParser(oid, format) {
+        if (format === 'binary') return pg.types.getTypeParser(oid, format);
+        // Preserve the row contract of the synchronous port for the same SQL.
+        if (oid === 20 || oid === 1700) return Number;
+        if (oid === 16) return (v: string) => Number(v === 't');
+        if (oid === 3802) return (v: string) => v;
+        if (oid === 1184) return (v: string) => new Date(v).toISOString();
+        return pg.types.getTypeParser(oid, format);
+      },
+    },
     statement_timeout: 30000, lock_timeout: 12000,
   });
   pool.on('error', error => console.error('PostgreSQL query pool', error.message));

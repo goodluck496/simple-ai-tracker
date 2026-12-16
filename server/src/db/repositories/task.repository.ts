@@ -1,4 +1,4 @@
-import type { SqlDatabase } from '../sql-database.js';
+import { statements, type Plan } from '../repository-plan.js';
 import type { CreateTaskRecord, TaskPatch, TaskQueryRepository, TaskRepository } from '../../domain/ports.js';
 import type { Task } from '../../domain/entities.js';
 import type { TaskStatus } from '../../domain/task-status.js';
@@ -22,20 +22,19 @@ const SUMMARY_SELECT = `
 `;
 
 /** Запись задач: единственное место, где меняется таблица tasks. */
-export class SqliteTaskRepository implements TaskRepository {
-  public constructor(private readonly db: SqlDatabase) {}
+export class TaskRepositoryPlan {
 
-  public findById(id: string): Task | null {
-    const row = this.db.prepare('SELECT * FROM tasks WHERE id = ?').get<TaskRow>([id]);
+  public *findById(id: string): Plan<Task | null> {
+    const row = yield* statements.prepare('SELECT * FROM tasks WHERE id = ?').get<TaskRow>([id]);
     return row ? mapTask(row) : null;
   }
 
-  public exists(id: string): boolean {
-    return Boolean(this.db.prepare('SELECT 1 AS found FROM tasks WHERE id = ?').get<{ found: number }>([id]));
+  public *exists(id: string): Plan<boolean> {
+    return Boolean(yield* statements.prepare('SELECT 1 AS found FROM tasks WHERE id = ?').get<{ found: number }>([id]));
   }
 
-  public insert(record: CreateTaskRecord): Task {
-    this.db
+  public *insert(record: CreateTaskRecord): Plan<Task> {
+    yield* statements
       .prepare(
         `INSERT INTO tasks (id, seq, title, description, type, status, parent_id, position, requires_manual_test, trusted_execution, created_at, updated_at)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -54,12 +53,12 @@ export class SqliteTaskRepository implements TaskRepository {
         record.createdAt,
         record.updatedAt,
       ]);
-    const created = this.findById(record.id);
+    const created = yield* this.findById(record.id);
     if (!created) throw new Error(`Не удалось создать задачу ${record.id}`);
     return created;
   }
 
-  public update(id: string, patch: TaskPatch): Task | null {
+  public *update(id: string, patch: TaskPatch): Plan<Task | null> {
     const assignments: string[] = [];
     const params: Array<string | number | null> = [];
 
@@ -79,39 +78,38 @@ export class SqliteTaskRepository implements TaskRepository {
     push('updated_at', patch.updatedAt);
 
     params.push(id);
-    this.db.prepare(`UPDATE tasks SET ${assignments.join(', ')} WHERE id = ?`).run(params);
-    return this.findById(id);
+    yield* statements.prepare(`UPDATE tasks SET ${assignments.join(', ')} WHERE id = ?`).run(params);
+    return yield* this.findById(id);
   }
 
-  public delete(id: string): boolean {
-    const result = this.db.prepare('DELETE FROM tasks WHERE id = ?').run([id]);
+  public *delete(id: string): Plan<boolean> {
+    const result = yield* statements.prepare('DELETE FROM tasks WHERE id = ?').run([id]);
     return result.changes > 0;
   }
 
-  public nextSeq(): number {
-    const row = this.db.prepare('SELECT COALESCE(MAX(seq), 0) AS max_seq FROM tasks').get<{ max_seq: number }>();
+  public *nextSeq(): Plan<number> {
+    const row = yield* statements.prepare('SELECT COALESCE(MAX(seq), 0) AS max_seq FROM tasks').get<{ max_seq: number }>();
     return (row?.max_seq ?? 0) + 1;
   }
 
-  public maxPosition(status: TaskStatus): number {
-    const row = this.db
+  public *maxPosition(status: TaskStatus): Plan<number> {
+    const row = yield* statements
       .prepare('SELECT COALESCE(MAX(position), 0) AS max_position FROM tasks WHERE status = ?')
       .get<{ max_position: number }>([status]);
     return row?.max_position ?? 0;
   }
 
-  public listPositionsInStatus(status: TaskStatus): readonly { readonly id: string; readonly position: number }[] {
-    return this.db
+  public *listPositionsInStatus(status: TaskStatus): Plan<readonly { readonly id: string; readonly position: number }[]> {
+    return yield* statements
       .prepare('SELECT id, position FROM tasks WHERE status = ? ORDER BY position ASC, seq ASC')
       .all<{ id: string; position: number }>([status]);
   }
 }
 
 /** Чтение агрегированных карточек (канбан, списки, поиск). */
-export class SqliteTaskQueryRepository implements TaskQueryRepository {
-  public constructor(private readonly db: SqlDatabase) {}
+export class TaskQueryRepositoryPlan {
 
-  public listSummaries(filters: TaskFilters): ReturnType<TaskQueryRepository['listSummaries']> {
+  public *listSummaries(filters: TaskFilters): Plan<ReturnType<TaskQueryRepository['listSummaries']>> {
     const conditions: string[] = [];
     const params: Array<string | number> = [];
 
@@ -136,30 +134,30 @@ export class SqliteTaskQueryRepository implements TaskQueryRepository {
 
     const where = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
     const limitClause = filters.limit && filters.limit > 0 ? `LIMIT ${Math.trunc(filters.limit)}` : '';
-    const rows = this.db
+    const rows = yield* statements
       .prepare(`${SUMMARY_SELECT} ${where} ORDER BY t.position ASC, t.seq ASC ${limitClause}`)
       .all<SummaryRow>(params);
 
-    return this.attachTags(rows);
+    return yield* this.attachTags(rows);
   }
 
-  public listSummariesByIds(ids: readonly string[]): ReturnType<TaskQueryRepository['listSummaries']> {
+  public *listSummariesByIds(ids: readonly string[]): Plan<ReturnType<TaskQueryRepository['listSummaries']>> {
     if (ids.length === 0) return [];
     const placeholders = ids.map(() => '?').join(', ');
-    const rows = this.db.prepare(`${SUMMARY_SELECT} WHERE t.id IN (${placeholders})`).all<SummaryRow>([...ids]);
-    const summaries = this.attachTags(rows);
+    const rows = yield* statements.prepare(`${SUMMARY_SELECT} WHERE t.id IN (${placeholders})`).all<SummaryRow>([...ids]);
+    const summaries = yield* this.attachTags(rows);
     const byId = new Map(summaries.map((summary) => [summary.id, summary]));
     return ids.map((id) => byId.get(id)).filter((summary): summary is NonNullable<typeof summary> => Boolean(summary));
   }
 
-  public getSummary(id: string): ReturnType<TaskQueryRepository['getSummary']> {
-    const rows = this.db.prepare(`${SUMMARY_SELECT} WHERE t.id = ?`).all<SummaryRow>([id]);
-    const [summary] = this.attachTags(rows);
+  public *getSummary(id: string): Plan<ReturnType<TaskQueryRepository['getSummary']>> {
+    const rows = yield* statements.prepare(`${SUMMARY_SELECT} WHERE t.id = ?`).all<SummaryRow>([id]);
+    const [summary] = yield* this.attachTags(rows);
     return summary ?? null;
   }
 
-  public countByStatus(): Record<string, number> {
-    const rows = this.db.prepare('SELECT status, COUNT(*) AS total FROM tasks GROUP BY status').all<{
+  public *countByStatus(): Plan<Record<string, number>> {
+    const rows = yield* statements.prepare('SELECT status, COUNT(*) AS total FROM tasks GROUP BY status').all<{
       status: string;
       total: number;
     }>();
@@ -168,11 +166,11 @@ export class SqliteTaskQueryRepository implements TaskQueryRepository {
     return result;
   }
 
-  private attachTags(rows: readonly SummaryRow[]): ReturnType<TaskQueryRepository['listSummaries']> {
+  private *attachTags(rows: readonly SummaryRow[]): Plan<ReturnType<TaskQueryRepository['listSummaries']>> {
     if (rows.length === 0) return [];
     const ids = rows.map((row) => row.id);
     const placeholders = ids.map(() => '?').join(', ');
-    const tagRows = this.db
+    const tagRows = yield* statements
       .prepare(
         `SELECT tt.task_id AS task_id, g.id, g.name, g.color, g.description, g.created_at
          FROM task_tags tt JOIN tags g ON g.id = tt.tag_id
