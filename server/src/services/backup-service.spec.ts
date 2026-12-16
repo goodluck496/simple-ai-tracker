@@ -27,12 +27,12 @@ interface Fixture {
   readonly workDir: string;
 }
 
-function createFixture(): Fixture {
+async function createFixture(): Promise<Fixture> {
   const workDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sat-backup-'));
   const dbPath = path.join(workDir, 'data', 'tracker.db');
   const backupDir = path.join(workDir, 'data', 'backups');
 
-  const app = createContainer({
+  const app = await createContainer({
     config: { dbPath, backupDir, idPrefix: 'SAT' },
     db: new NodeSqliteDatabase({ file: dbPath }),
     clock: new StepClock(),
@@ -55,30 +55,30 @@ function readBackupTasks(filePath: string): string[] {
 describe('BackupService', () => {
   let fixture: Fixture;
 
-  beforeEach(() => {
-    fixture = createFixture();
+  beforeEach(async () => {
+    fixture = (await createFixture());
   });
 
-  afterEach(() => {
-    fixture.app.close();
+  afterEach(async () => {
+    await fixture.app.close();
     fs.rmSync(fixture.workDir, { recursive: true, force: true });
   });
 
-  it('создаёт целостный снимок живой базы и отдаёт его в списке', () => {
+  it('создаёт целостный снимок живой базы и отдаёт его в списке', async () => {
     const { taskService, backupService } = fixture.app;
-    taskService.createTask({ title: 'Первая' });
-    taskService.createTask({ title: 'Вторая', type: 'bug' });
+    await taskService.createTask({ title: 'Первая' });
+    await taskService.createTask({ title: 'Вторая', type: 'bug' });
 
-    const backup = backupService.create('test');
+    const backup = await backupService.create('test');
     assert.match(backup.name, /^tracker-\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}\.db$/);
     assert.ok(backup.size > 0);
     assert.ok(fs.existsSync(backup.path));
     assert.deepEqual(readBackupTasks(backup.path), ['SAT-1', 'SAT-2']);
 
     // Работа продолжается после снятия копии: снимок не блокирует базу.
-    taskService.createTask({ title: 'Третья' });
+    await taskService.createTask({ title: 'Третья' });
     assert.deepEqual(readBackupTasks(backup.path), ['SAT-1', 'SAT-2'], 'снимок не «дописывается»');
-    assert.equal(fixture.app.taskService.getStats().total, 3);
+    assert.equal((await fixture.app.taskService.getStats()).total, 3);
 
     const list = backupService.list();
     assert.equal(list.length, 1);
@@ -86,23 +86,23 @@ describe('BackupService', () => {
     assert.equal(backupService.find(backup.name)?.size, backup.size);
   });
 
-  it('не публикует пустые и повреждённые снимки и сохраняет предыдущий бэкап', () => {
+  it('не публикует пустые и повреждённые снимки и сохраняет предыдущий бэкап', async () => {
     const { backupService, db } = fixture.app;
-    const good = backupService.create();
+    const good = await backupService.create();
     for (const content of ['', 'not SQLite']) {
-      db.backupTo = file => fs.writeFileSync(file, content);
-      assert.throws(() => backupService.create());
+      db.backupTo = async file => fs.writeFileSync(file, content);
+      await assert.rejects(async () => await backupService.create());
       assert.deepEqual(fs.readdirSync(fixture.backupDir), [good.name]);
     }
     fs.writeFileSync(path.join(fixture.backupDir, 'empty.db'), '');
     assert.equal(backupService.prune(1), 0);
-    assert.throws(() => backupService.restore('empty.db'), /Пустой/);
+    await assert.rejects(async () => await backupService.restore('empty.db'), /Пустой/);
     assert.equal(backupService.list()[0].name, good.name);
   });
 
-  it('ротация удаляет старые копии и уважает лимит', () => {
+  it('ротация удаляет старые копии и уважает лимит', async () => {
     const { backupService } = fixture.app;
-    for (let index = 0; index < 5; index += 1) backupService.create(`test-${index}`);
+    for (let index = 0; index < 5; index += 1) await backupService.create(`test-${index}`);
 
     assert.equal(backupService.list().length, 5);
     const removed = backupService.prune(2);
@@ -114,9 +114,9 @@ describe('BackupService', () => {
     assert.equal(backupService.prune(0), 0, 'некорректный лимит игнорируется');
   });
 
-  it('удаляет бэкап по имени и защищается от обхода каталога', () => {
+  it('удаляет бэкап по имени и защищается от обхода каталога', async () => {
     const { backupService } = fixture.app;
-    const backup = backupService.create('test');
+    const backup = await backupService.create('test');
 
     assert.equal(backupService.remove('../tracker.db'), false);
     assert.equal(backupService.find('../../etc/passwd'), null);
@@ -127,29 +127,29 @@ describe('BackupService', () => {
     assert.equal(backupService.remove(backup.name), false);
   });
 
-  it('восстанавливает базу из бэкапа, оставляя pre-restore копию', () => {
+  it('восстанавливает базу из бэкапа, оставляя pre-restore копию', async () => {
     const { taskService, backupService } = fixture.app;
-    taskService.createTask({ title: 'До бэкапа' });
-    const backup = backupService.create('pre-change');
+    await taskService.createTask({ title: 'До бэкапа' });
+    const backup = await backupService.create('pre-change');
 
-    taskService.createTask({ title: 'После бэкапа' });
-    assert.equal(fixture.app.taskService.getStats().total, 2);
+    await taskService.createTask({ title: 'После бэкапа' });
+    assert.equal((await fixture.app.taskService.getStats()).total, 2);
 
-    const result = backupService.restore(backup.name, { connection: fixture.app.db });
+    const result = await backupService.restore(backup.name, { connection: fixture.app.db });
     assert.equal(result.restoredFrom, backup.name);
     assert.match(result.preRestoreBackup, /^tracker-/);
 
     // Переоткрываем базу и проверяем состояние «как в бэкапе».
     const reopened = new NodeSqliteDatabase({ file: fixture.dbPath });
     try {
-      const rows = reopened.prepare('SELECT id, title FROM tasks ORDER BY seq').all<{ id: string; title: string }>();
+      const rows = await reopened.prepare('SELECT id, title FROM tasks ORDER BY seq').all<{ id: string; title: string }>();
       assert.deepEqual(
         rows.map((row) => row.id),
         ['SAT-1'],
       );
       assert.equal(rows[0].title, 'До бэкапа');
     } finally {
-      reopened.close();
+      await reopened.close();
     }
 
     // pre-restore снимок содержит состояние на момент откатa (2 задачи).
@@ -157,10 +157,10 @@ describe('BackupService', () => {
     assert.equal(readBackupTasks(preRestore.path).length, 2);
   });
 
-  it('создаёт снимок без WAL/SHM и различает копии по времени', () => {
+  it('создаёт снимок без WAL/SHM и различает копии по времени', async () => {
     const { backupService } = fixture.app;
-    const first = backupService.create('first');
-    const second = backupService.create('second');
+    const first = await backupService.create('first');
+    const second = await backupService.create('second');
 
     assert.notEqual(first.name, second.name);
     for (const record of [first, second]) {
@@ -170,11 +170,11 @@ describe('BackupService', () => {
     assert.equal(backupService.list().length, 2);
   });
 
-  it('перезаписывает копию, созданную в ту же секунду', () => {
+  it('перезаписывает копию, созданную в ту же секунду', async () => {
     const workDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sat-backup-fixed-'));
     const dbPath = path.join(workDir, 'tracker.db');
     const fixedClock: Clock = { now: () => '2026-05-01T10:00:00.000Z' };
-    const app = createContainer({
+    const app = await createContainer({
       config: { dbPath, backupDir: path.join(workDir, 'backups'), idPrefix: 'SAT' },
       db: new NodeSqliteDatabase({ file: dbPath }),
       clock: fixedClock,
@@ -182,13 +182,13 @@ describe('BackupService', () => {
     });
 
     try {
-      const first = app.backupService.create('first');
-      const second = app.backupService.create('second');
+      const first = await app.backupService.create('first');
+      const second = await app.backupService.create('second');
       assert.equal(first.name, second.name);
       assert.equal(app.backupService.list().length, 1);
       assert.ok(fs.existsSync(second.path));
     } finally {
-      app.close();
+      await app.close();
       fs.rmSync(workDir, { recursive: true, force: true });
     }
   });

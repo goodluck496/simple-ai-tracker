@@ -17,19 +17,19 @@ test('worker aborts on live usage or total active time, persists usage and prese
     const repo = path.join(root, 'r'); await mkdir(repo);
     const executor = new ProcessExecutor();
     const git = (args: string[]) => executor.run({ command: 'git', args, cwd: repo, signal: AbortSignal.timeout(30000) });
-    const app = createContainer({ config: { dbPath: ':memory:' }, logger: new SilentLogger() });
+    const app = await createContainer({ config: { dbPath: ':memory:' }, logger: new SilentLogger() });
     let calls = 0;
     try {
       await git(['init', '-b', 'main']); await git(['config', 'user.email', 'fixture@example.invalid']);
       await git(['config', 'user.name', 'Fixture']); await writeFile(path.join(repo, 'source.txt'), 'fixture');
       await git(['add', '.']); await git(['commit', '-m', 'fixture']);
-      app.automationService.configure({ ...DEFAULT_AUTOMATION_SETTINGS, repositoryPath: repo, baseBranch: 'main', maxRunMinutes: 20, maxInputTokens: 100,
+      await app.automationService.configure({ ...DEFAULT_AUTOMATION_SETTINGS, repositoryPath: repo, baseBranch: 'main', maxRunMinutes: 20, maxInputTokens: 100,
         connections: [{ id: 'fixture', label: 'Fixture', kind: 'native', supportsImages: false }],
         agents: (['developer', 'tester', 'reviewer'] as const).map(role => ({ id: role, role, runner: 'codex', connectionId: 'fixture', model: 'fixture', instructions: '' })),
         pipeline: ['developer', 'tester', 'reviewer'], checks: [{ command: process.execPath, args: ['--version'] }] });
-      const task = app.taskService.createTask({ title: 'Budget fixture' });
-      app.taskService.attachPlan({ id: task.id, planContent: '# Fixture', actor: 'agent' });
-      const run = app.automationService.enqueue(task.id);
+      const task = await app.taskService.createTask({ title: 'Budget fixture' });
+      await app.taskService.attachPlan({ id: task.id, planContent: '# Fixture', actor: 'agent' });
+      const run = await app.automationService.enqueue(task.id);
       const registry = new TrackerToolRegistry(app);
       class FixtureRunners extends AgentRunnerRegistry {
         public override get() { return { id: 'codex' as const, async run(job: AgentJob) {
@@ -56,7 +56,7 @@ test('worker aborts on live usage or total active time, persists usage and prese
         return value as T;
       } }, 'budget-fixture', executor, new FixtureRunners());
       await worker.tick();
-      const detail = app.automationService.detail(run.id);
+      const detail = await app.automationService.detail(run.id);
       assert.equal(detail.run.status, 'failed'); assert.match(detail.run.summary, /budget exhausted/);
       assert.equal(calls, 1); assert.equal(detail.run.usageAttempts![0].usage!.inputTokens, mode !== 'time' ? 100 : 1);
       if (mode === 'terminal') {
@@ -65,6 +65,6 @@ test('worker aborts on live usage or total active time, persists usage and prese
         assert.equal(checkpoint.outcome.summary, 'Completed before terminal usage');
       }
       await access(path.join(detail.run.checkout!.worktreePath, 'source.txt'));
-    } finally { app.close(); await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); }
+    } finally { await app.close(); await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); }
   }
 });

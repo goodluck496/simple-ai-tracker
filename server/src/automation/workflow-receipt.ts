@@ -1,3 +1,4 @@
+import { asyncList } from '../core/async-list.js';
 import { createHash } from 'node:crypto';
 import { readFileSync, statSync } from 'node:fs';
 import { RunStatus, type AgentRun } from '../../../shared/automation/contracts.js';
@@ -31,7 +32,7 @@ export interface WorkflowReceiptDeps {
   readonly improvements: ImprovementService;
   readonly skillLibrary: SkillLibrary;
   readonly projects: () => ProjectRequests;
-  readonly evaluateSelfImprovement: (sourceTaskId?: string) => unknown;
+  readonly evaluateSelfImprovement: (sourceTaskId?: string) => Promise<unknown>;
 }
 
 export function validateWorkflowReceipt(node: ExecutableWorkflowNode, value: unknown, sha: string): WorkflowNodeReceipt {
@@ -63,9 +64,9 @@ export function validateWorkflowReceipt(node: ExecutableWorkflowNode, value: unk
 export class WorkflowReceiptHandler {
   public constructor(private readonly deps: WorkflowReceiptDeps) {}
 
-  public checkout(id: string, token: string, input: unknown): void {
-    this.deps.runs.db.transaction(() => {
-      const run = ownedRun(this.deps.runs, this.deps.projects(), this.deps.tasks, this.deps.clock.now(), id, token);
+  public async checkout(id: string, token: string, input: unknown): Promise<void> {
+    await this.deps.runs.db.transaction(async () => {
+      const run = await ownedRun(this.deps.runs, this.deps.projects(), this.deps.tasks, this.deps.clock.now(), id, token);
       const value = input as NonNullable<AgentRun['checkout']>;
       const text = (s: unknown) => typeof s === 'string' && s.length > 0 && s.length <= 2048 && !/[\r\n\x00]/.test(s);
       if (
@@ -77,7 +78,7 @@ export class WorkflowReceiptHandler {
       if (run.checkout && (run.checkout.baseSha !== value.baseSha || run.checkout.repositoryRoot !== value.repositoryRoot || run.checkout.worktreePath !== value.worktreePath)) {
         throw new TrackerError('CONFLICT', 'Checkout identity changed.');
       }
-      this.deps.runs.save({
+      await this.deps.runs.save({
         ...run,
         checkout: {
           repositoryRoot: value.repositoryRoot,
@@ -91,9 +92,9 @@ export class WorkflowReceiptHandler {
     });
   }
 
-  public checkExecution(id: string, token: string, input: unknown, begin = false) {
-    return this.deps.runs.db.transaction(() => {
-      const current = requireRun(this.deps.runs, this.deps.projects(), id);
+  public async checkExecution(id: string, token: string, input: unknown, begin = false) {
+    return await this.deps.runs.db.transaction(async () => {
+      const current = await requireRun(this.deps.runs, this.deps.projects(), id);
       const value = input as CheckExecution;
       if (
         !value || typeof value.id !== 'string' || !/^[a-f\d-]{36}$/.test(value.id)
@@ -114,7 +115,7 @@ export class WorkflowReceiptHandler {
       ) {
         throw new TrackerError('VALIDATION_FAILED', 'Invalid browser assertion evidence.');
       }
-      const intent = this.deps.runs.db.prepare('SELECT lease_hash, payload FROM automation_check_intents WHERE id = ? AND run_id = ?')
+      const intent = await this.deps.runs.db.prepare('SELECT lease_hash, payload FROM automation_check_intents WHERE id = ? AND run_id = ?')
         .get<{ lease_hash: string; payload: string }>([value.id, id]);
       const leaseHash = createHash('sha256').update(token).digest('hex');
       const identity = (check: CheckExecution) => {
@@ -125,8 +126,8 @@ export class WorkflowReceiptHandler {
         throw new TrackerError('CONFLICT', 'Check execution identity changed.');
       }
       const cancelled = !begin && current.status === RunStatus.Cancelled && !!current.userCancelledAt && intent?.lease_hash === leaseHash;
-      const run = cancelled ? current : ownedRun(this.deps.runs, this.deps.projects(), this.deps.tasks, this.deps.clock.now(), id, token);
-      const existing = this.deps.runs.check(id, value.id);
+      const run = cancelled ? current : (await ownedRun(this.deps.runs, this.deps.projects(), this.deps.tasks, this.deps.clock.now(), id, token));
+      const existing = await this.deps.runs.check(id, value.id);
       if (existing && !begin) {
         const { eventId: _, ...prior } = existing;
         if (
@@ -149,21 +150,21 @@ export class WorkflowReceiptHandler {
         if (existing || value.outcome.kind !== 'unknown' || value.browserResults || (intent && intent.lease_hash !== leaseHash)) {
           throw new TrackerError('CONFLICT', 'Check execution was already started or finished.');
         }
-        this.deps.runs.db.prepare('INSERT OR IGNORE INTO automation_check_intents(id, run_id, lease_hash, payload) VALUES (?, ?, ?, ?)')
+        await this.deps.runs.db.prepare('INSERT OR IGNORE INTO automation_check_intents(id, run_id, lease_hash, payload) VALUES (?, ?, ?, ?)')
           .run([value.id, id, leaseHash, JSON.stringify(value)]);
         return { ok: true };
       }
       if (!intent) throw new TrackerError('CONFLICT', 'Execution belongs to a different stage or integration candidate.');
-      const result = this.deps.runs.recordCheck(cancelled && value.outcome.kind === 'unknown' ? { ...value, outcome: { kind: 'cancelled' } } : value);
-      if (!cancelled) this.deps.runs.db.prepare('DELETE FROM automation_check_intents WHERE id = ?').run([value.id]);
+      const result = await this.deps.runs.recordCheck(cancelled && value.outcome.kind === 'unknown' ? { ...value, outcome: { kind: 'cancelled' } } : value);
+      if (!cancelled) await this.deps.runs.db.prepare('DELETE FROM automation_check_intents WHERE id = ?').run([value.id]);
       return result;
     });
   }
 
-  public completeWorkflowNode(id: string, token: string, branch: string, sha: string, value: unknown): AgentRun {
-    return this.deps.runs.db.transaction(() => {
+  public async completeWorkflowNode(id: string, token: string, branch: string, sha: string, value: unknown): Promise<AgentRun> {
+    return await this.deps.runs.db.transaction(async () => {
       const now = this.deps.clock.now();
-      const run = ownedRun(this.deps.runs, this.deps.projects(), this.deps.tasks, now, id, token);
+      const run = await ownedRun(this.deps.runs, this.deps.projects(), this.deps.tasks, now, id, token);
       const graph = run.settings.workflowGraph;
       const state = run.workflowState;
       const node = graph?.nodes.find(item => item.id === state?.activeNodeId);
@@ -184,8 +185,8 @@ export class WorkflowReceiptHandler {
               ? { ...entry, status: WorkflowNodeStatus.WaitingHuman, summary } : entry),
           },
         };
-        this.deps.runs.save(updated);
-        this.deps.runs.event(id, 'workflow_action', summary, now);
+        await this.deps.runs.save(updated);
+        await this.deps.runs.event(id, 'workflow_action', summary, now);
         return updated;
       }
       if (!isExecutableWorkflowNode(node)) throw new TrackerError('CONFLICT', 'Active workflow node cannot accept a worker result.');
@@ -193,7 +194,7 @@ export class WorkflowReceiptHandler {
       if (node.kind === WorkflowNodeKind.Check && !receipt.checkEvidence) {
         throw new TrackerError('VALIDATION_FAILED', 'Startup check requires evidence for the original commit.');
       }
-      const task = this.deps.tasks.getTaskCard(run.taskId);
+      const task = await this.deps.tasks.getTaskCard(run.taskId);
       let { trigger, summary } = receipt;
       if (node.kind === WorkflowNodeKind.Check && (node.baselineCheckId || (node.requireReproducedFailure
         && (trigger !== WorkflowEdgeTrigger.CheckFailed || !receipt.checkEvidence?.commands.some(command => (command.exitCode ?? 0) > 0))))) {
@@ -230,14 +231,14 @@ export class WorkflowReceiptHandler {
         updated.leaseToken = null;
         if (updated.status !== RunStatus.Waiting) updated.finishedAt = now;
       }
-      this.deps.runs.save(updated);
-      this.deps.runs.event(id, updated.status === RunStatus.Failed ? 'failed' : 'workflow_action', updated.summary.slice(0, 400), now);
+      await this.deps.runs.save(updated);
+      await this.deps.runs.event(id, updated.status === RunStatus.Failed ? 'failed' : 'workflow_action', updated.summary.slice(0, 400), now);
       return updated;
     });
   }
 
-  public stageSkills(id: string, token: string) {
-    const run = ownedRun(this.deps.runs, this.deps.projects(), this.deps.tasks, this.deps.clock.now(), id, token);
+  public async stageSkills(id: string, token: string) {
+    const run = await ownedRun(this.deps.runs, this.deps.projects(), this.deps.tasks, this.deps.clock.now(), id, token);
     if (!run.settings.pipeline[run.stage]) return [];
     const role = TaskRouting.profile(run.settings, run.stage, run.routing).role;
     const wfNode = WorkflowNodeContext.resolveForStage(run);
@@ -245,15 +246,14 @@ export class WorkflowReceiptHandler {
       ? (run.skillVersions ?? []).filter(ref => run.codeMap!.skills.some(skill => skill.id === ref.id))
       : run.skillVersions ?? [];
     const allowed = wfNode?.skillIds?.length ? new Set(wfNode.skillIds) : undefined;
-    const skills = versions.filter(ref => allowed ? allowed.has(ref.id)
-      : run.settings.skillBindings?.some(b => b.skillId === ref.id && b.roles.includes(role)))
-      .map(ref => this.deps.skillLibrary.read(ref));
-    if (skills.length) this.deps.runs.event(id, 'skills_offered', skills.map(skill => skill.id).join(','), this.deps.clock.now());
+    const skills = (await asyncList.map(versions.filter(ref => allowed ? allowed.has(ref.id)
+      : run.settings.skillBindings?.some(b => b.skillId === ref.id && b.roles.includes(role))), async ref => await this.deps.skillLibrary.read(ref)));
+    if (skills.length) await this.deps.runs.event(id, 'skills_offered', skills.map(skill => skill.id).join(','), this.deps.clock.now());
     return skills;
   }
 
-  public reviewEvidence(id: string, token: string): { name: string; base64: string }[] {
-    const run = ownedRun(this.deps.runs, this.deps.projects(), this.deps.tasks, this.deps.clock.now(), id, token);
+  public async reviewEvidence(id: string, token: string): Promise<{ name: string; base64: string }[]> {
+    const run = await ownedRun(this.deps.runs, this.deps.projects(), this.deps.tasks, this.deps.clock.now(), id, token);
     return (run.reviewFeedback ?? '').split('\n').flatMap(line => {
       const match = COMMENT_SCREENSHOT.exec(line);
       return match && (!match[3] || match[3] === encodeURIComponent(this.deps.workspace)) ? [match[2]] : [];
@@ -263,7 +263,7 @@ export class WorkflowReceiptHandler {
     });
   }
 
-  public attachStageScreenshots(taskId: string, screenshots: unknown, now: string): Map<string, string> {
+  public async attachStageScreenshots(taskId: string, screenshots: unknown, now: string): Promise<Map<string, string>> {
     if (
       !this.deps.images || !Array.isArray(screenshots) || screenshots.length > SCREENSHOT_LIMIT
       || screenshots.some(image => typeof image !== 'string' || image.length > SCREENSHOT_MAX_ENCODED_LENGTH
@@ -275,20 +275,20 @@ export class WorkflowReceiptHandler {
     for (const image of new Set<string>(screenshots)) {
       const stored = this.deps.images.storeDataUrl(image, true);
       const url = `${stored.url}?workspace=${encodeURIComponent(this.deps.workspace)}`;
-      if (!this.deps.repos.images.listByTask(taskId).some(existing => existing.url === url)) this.deps.repos.images.add(taskId, url, now);
+      if (!(await this.deps.repos.images.listByTask(taskId)).some(existing => existing.url === url)) await this.deps.repos.images.add(taskId, url, now);
       urls.set(createHash('sha256').update(image).digest('hex'), url);
     }
     return urls;
   }
 
-  public failedCheck(run: AgentRun, phase: CheckExecution['phase'], sha?: string) {
-    return this.deps.runs.checks(run.id).reverse().find(check => checkBelongsToRun(check, run) && check.phase === phase
+  public async failedCheck(run: AgentRun, phase: CheckExecution['phase'], sha?: string) {
+    return (await this.deps.runs.checks(run.id)).reverse().find(check => checkBelongsToRun(check, run) && check.phase === phase
       && (sha === undefined || phase === 'stage' || check.sha === sha)
       && (phase !== 'candidate' || check.attempt === run.integration?.attempt)
       && (check.outcome.kind === 'launch_error' || (check.outcome.kind === 'exit' && check.outcome.code !== 0)));
   }
 
-  public recordFailure(
+  public async recordFailure(
     run: AgentRun,
     eventId: number,
     at: string,
@@ -298,11 +298,11 @@ export class WorkflowReceiptHandler {
     attempt?: number,
     cause?: { key: string; description: string },
     evidence: { diagnostic?: string; routine?: boolean } = {},
-  ): void {
+  ): Promise<void> {
     const profile = run.settings.agents.find(agent => agent.id === run.settings.pipeline[run.stage]);
     const attempts = run.usageAttempts ?? [];
     const taskId = Decomposition.child(run)?.taskId ?? run.taskId;
-    const occurrence = this.deps.improvements.recordOccurrence({
+    const occurrence = await this.deps.improvements.recordOccurrence({
       runId: run.id, eventId, taskId, at, fact, sha,
       attempt: attempt ?? (attempts.length || undefined),
       revision: run.revision,
@@ -312,11 +312,11 @@ export class WorkflowReceiptHandler {
       technicalRejection,
       cause,
       cluster: !cause,
-      diagnostic: evidence.diagnostic ?? this.deps.runs.eventById(run.id, eventId)?.text,
+      diagnostic: evidence.diagnostic ?? (await this.deps.runs.eventById(run.id, eventId))?.text,
       journalOnly: evidence.routine,
       node: run.workflowState?.activeNodeId ?? undefined,
       recommendation: cause && 'Согласовать имена обязательных команд в настройках с текущим package.json.',
     });
-    if (!occurrence.journalOnly) this.deps.evaluateSelfImprovement(taskId);
+    if (!occurrence.journalOnly) await this.deps.evaluateSelfImprovement(taskId);
   }
 }

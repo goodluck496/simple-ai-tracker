@@ -11,25 +11,25 @@ import { TrackerToolRegistry } from '../mcp/tools.js';
 
 test('workspace services follow A/B/A and preserve separate tasks with identical IDs', async () => {
   const root = mkdtempSync(path.join(os.tmpdir(), 'sat-workspaces-'));
-  const app = createContainer({ config: { appRoot: root, dbPath: path.join(root, 'data', 'tracker.db'),
+  const app = await createContainer({ config: { appRoot: root, dbPath: path.join(root, 'data', 'tracker.db'),
     imagesDir: path.join(root, 'data', 'images'), backupDir: path.join(root, 'data', 'backups') }, logger: new SilentLogger() });
   try {
-    const first = app.taskService.createTask({ title: 'Default task' });
+    const first = await app.taskService.createTask({ title: 'Default task' });
     const originalImages = app.config.imagesDir;
-    app.workspaceManager.create('second');
-    app.workspaceManager.activate('second');
-    assert.deepEqual(app.taskService.listTasks({}), []);
-    const second = app.taskService.createTask({ title: 'Second task' });
+    await app.workspaceManager.create('second');
+    await app.workspaceManager.activate('second');
+    assert.deepEqual((await app.taskService.listTasks({})), []);
+    const second = await app.taskService.createTask({ title: 'Second task' });
     assert.equal(first.id, second.id);
     assert.notEqual(app.config.imagesDir, originalImages);
-    app.workspaceManager.activate('default');
-    assert.equal(app.taskService.listTasks({})[0].title, 'Default task');
+    await app.workspaceManager.activate('default');
+    assert.equal((await app.taskService.listTasks({}))[0].title, 'Default task');
     assert.equal(app.config.imagesDir, originalImages);
-    app.workspaceManager.activate('second');
-    assert.equal(app.taskService.listTasks({})[0].title, 'Second task');
-    await Promise.all(['default', 'second'].map((name) => app.workspaceManager.within(name, async () => {
+    await app.workspaceManager.activate('second');
+    assert.equal((await app.taskService.listTasks({}))[0].title, 'Second task');
+    await Promise.all(['default', 'second'].map( async (name) => await app.workspaceManager.within(name, async () => {
       await new Promise((resolve) => setTimeout(resolve, 5));
-      assert.equal(app.taskService.listTasks({})[0].title, name === 'default' ? 'Default task' : 'Second task');
+      assert.equal((await app.taskService.listTasks({}))[0].title, name === 'default' ? 'Default task' : 'Second task');
     })));
     const server = createApiServer(app);
     await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
@@ -52,16 +52,16 @@ test('workspace services follow A/B/A and preserve separate tasks with identical
       await new Promise<void>((resolve) => server.close(() => resolve()));
     }
   } finally {
-    app.close();
+    await app.close();
     rmSync(root, { recursive: true, force: true });
   }
 });
 
-test('in-memory containers retain injected clock and database without using the registry', () => {
-  const app = createContainer({ config: { dbPath: ':memory:' },
+test('in-memory containers retain injected clock and database without using the registry', async () => {
+  const app = await createContainer({ config: { dbPath: ':memory:' },
     clock: { now: () => '2026-01-01T00:00:00.000Z' }, logger: new SilentLogger() });
   try {
-    assert.equal(app.taskService.createTask({ title: 'Isolated task' }).createdAt, '2026-01-01T00:00:00.000Z');
+    assert.equal((await app.taskService.createTask({ title: 'Isolated task' })).createdAt, '2026-01-01T00:00:00.000Z');
     assert.equal(app.workspaceManager.currentName, 'default');
-  } finally { app.close(); }
+  } finally { await app.close(); }
 });

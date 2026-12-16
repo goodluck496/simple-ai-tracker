@@ -18,7 +18,7 @@ delete process.env.SAT_DB_PATH;
 const [root,worker] = process.argv.slice(2);
 process.env.SAT_WORKSPACE = worker ? process.env.SAT_WORKSPACE : 'default';
 const appRoot = root || mkdtempSync(join(tmpdir(),'sat-claim-'));
-const app = createContainer({config:{appRoot}});
+const app = (await createContainer({config:{appRoot}}));
 try {
   if (worker === 'metrics') {
     const service = app.automationService;
@@ -28,25 +28,26 @@ try {
     console.log('verified');
   } else if (worker) {
     const service = app.automationService;
-    const run = service.claim(worker);
+    const run = (await service.claim(worker));
     if (run) {
-      service.heartbeat(run.id,run.leaseToken!);
-      service.progress(run.id,run.leaseToken!,'MCP contract/read: завершён.');
+      (await service.heartbeat(run.id,run.leaseToken!));
+      (await service.progress(run.id,run.leaseToken!,'MCP contract/read: завершён.'));
     }
     console.log(run?.id ?? 'empty');
   } else {
     const name='test-'+randomUUID();
-    app.workspaceManager.create(name,name,'PG');
-    app.workspaceManager.activate(name);
+    (await app.workspaceManager.create(name,name,'PG'));
+    (await app.workspaceManager.activate(name));
     const service = app.automationService;
     const roles=['analyst','developer','tester','reviewer'];
-    service.configure({...structuredClone(DEFAULT_AUTOMATION_SETTINGS),repositoryPath:'/project',
+    (await service.configure({...structuredClone(DEFAULT_AUTOMATION_SETTINGS),repositoryPath:'/project',
       connections:[{id:'native',label:'Native',kind:'native',supportsImages:false}],
       agents:roles.map(role=>({id:role,role,runner:'codex',connectionId:'native',model:'selected-model',instructions:''})),
-      pipeline:roles,checks:[{command:'npm',args:['test']}]});
+      pipeline:roles,checks:[{command:'npm',args:['test']}]}));
     if (pg) await app.db.waitForQueue!();
     const wake=app.db.waitForQueue?.();
-    const ids = [1,2].map(i=>service.enqueue(app.taskService.createTask({title:'test '+i}).id).id);
+    const ids = [];
+    for(const i of [1,2]) ids.push((await service.enqueue((await app.taskService.createTask({title:'test '+i})).id)).id);
     if (wake) await Promise.race([wake,new Promise((_,reject)=>setTimeout(()=>reject(Error('No notification')),2000).unref())]);
     const claims=await Promise.all(['a','b','c'].map(async lane=>
       (await promisify(execFile)(process.execPath,[...process.execArgv,process.argv[1],appRoot,lane],
@@ -60,6 +61,6 @@ try {
     console.log('Concurrent claims, heartbeat, progress and independent metrics readers OK');
   }
 } finally {
-  app.close();
+  (await app.close());
   if (!root) rmSync(appRoot, { recursive:true, force:true });
 }

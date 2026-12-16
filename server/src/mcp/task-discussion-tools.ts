@@ -137,11 +137,11 @@ function resolvePlanContent(app: AppContainer, args: Args): string {
   return fs.readFileSync(found, 'utf8');
 }
 
-export function dispatchTaskDiscussionTool(app: AppContainer, name: string, args: Args): McpTextResult | undefined {
+export async function dispatchTaskDiscussionTool(app: AppContainer, name: string, args: Args): Promise<McpTextResult | undefined> {
   const { taskService } = app;
   switch (name) {
     case 'tracker_add_comment': {
-      const comment = taskService.addComment({
+      const comment = await taskService.addComment({
         id: requireString(args, 'id'),
         text: requireString(args, 'text'),
         author: asString(args, 'author') ?? 'AI Agent',
@@ -153,7 +153,7 @@ export function dispatchTaskDiscussionTool(app: AppContainer, name: string, args
 
     case 'tracker_ask_questions': {
       const phase = asString(args, 'phase');
-      const result = taskService.askQuestions({
+      const result = await taskService.askQuestions({
         id: requireString(args, 'id'),
         questions: asStringArray(args, 'questions'),
         phase: (phase as QuestionPhase | undefined) ?? undefined,
@@ -178,7 +178,7 @@ export function dispatchTaskDiscussionTool(app: AppContainer, name: string, args
           answer: String(record['answer'] ?? ''),
         };
       });
-      const result = taskService.answerQuestions({
+      const result = await taskService.answerQuestions({
         id: requireString(args, 'id'),
         answers,
         answeredBy: asString(args, 'answeredBy') ?? 'User',
@@ -196,7 +196,7 @@ export function dispatchTaskDiscussionTool(app: AppContainer, name: string, args
       const planContent = resolvePlanContent(app, args);
       const statusMode = asString(args, 'statusMode');
       const phase = asString(args, 'phase');
-      const result = taskService.attachPlan({
+      const result = await taskService.attachPlan({
         id: requireString(args, 'id'),
         planContent,
         planPath: asString(args, 'planPath'),
@@ -220,7 +220,7 @@ export function dispatchTaskDiscussionTool(app: AppContainer, name: string, args
 
     case 'tracker_record_clarification': {
       const phase = asString(args, 'phase');
-      const result = taskService.recordClarification({
+      const result = await taskService.recordClarification({
         id: requireString(args, 'id'),
         clarification: requireString(args, 'clarification'),
         reason: asString(args, 'reason'),
@@ -244,7 +244,7 @@ export function dispatchTaskDiscussionTool(app: AppContainer, name: string, args
 
     case 'tracker_add_attachment': {
       const kind = asString(args, 'kind');
-      const attachment = taskService.addAttachment(
+      const attachment = await taskService.addAttachment(
         requireString(args, 'id'),
         {
           name: requireString(args, 'name'),

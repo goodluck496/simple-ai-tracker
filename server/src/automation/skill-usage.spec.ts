@@ -7,17 +7,17 @@ import { McpCallCollector } from './runners/mcp-call-collector.js';
 import { SkillUsageTracker } from './skill-usage.js';
 
 test('SkillUsageTracker records usedSkills per stage and computes usage/unused metrics', async () => {
-  const app = createContainer({ config: { dbPath: ':memory:' }, logger: new SilentLogger() });
+  const app = await createContainer({ config: { dbPath: ':memory:' }, logger: new SilentLogger() });
   try {
     const tracker = new SkillUsageTracker(app.db);
-    tracker.record({
+    await tracker.record({
       skillIds: ['skill-a', 'skill-a', 'skill-b'],
       runId: 'run-1',
       taskId: 'SAT-1',
       role: 'developer',
       usedAt: '2026-12-14T10:00:00.000Z',
     });
-    tracker.record({
+    await tracker.record({
       skillIds: ['skill-a'],
       runId: 'run-2',
       taskId: 'SAT-2',
@@ -44,16 +44,16 @@ test('SkillUsageTracker records usedSkills per stage and computes usage/unused m
     assert.equal(unused.unused, true);
     assert.equal(unused.lastUsedAt, null);
   } finally {
-    app.close();
+    await app.close();
   }
 });
 
 test('McpUsageTracker records MCP tool calls, error rates, avg duration, and flags unused servers', async () => {
-  const app = createContainer({ config: { dbPath: ':memory:' }, logger: new SilentLogger() });
+  const app = await createContainer({ config: { dbPath: ':memory:' }, logger: new SilentLogger() });
   try {
     const tracker = new McpUsageTracker(app.db);
-    tracker.record({ serverName: 'codegraph', toolName: 'codegraph_explore', runId: 'r1', taskId: 'SAT-1', role: 'developer', ok: true, durationMs: 120, calledAt: '2026-12-14T10:00:00.000Z' });
-    tracker.record({ serverName: 'codegraph', toolName: 'codegraph_explore', runId: 'r2', taskId: 'SAT-2', role: 'reviewer', ok: false, durationMs: 280, calledAt: '2026-12-14T11:00:00.000Z' });
+    await tracker.record({ serverName: 'codegraph', toolName: 'codegraph_explore', runId: 'r1', taskId: 'SAT-1', role: 'developer', ok: true, durationMs: 120, calledAt: '2026-12-14T10:00:00.000Z' });
+    await tracker.record({ serverName: 'codegraph', toolName: 'codegraph_explore', runId: 'r2', taskId: 'SAT-2', role: 'reviewer', ok: false, durationMs: 280, calledAt: '2026-12-14T11:00:00.000Z' });
 
     const metrics = await tracker.metrics([
       { name: 'codegraph', command: 'codegraph', args: [], envVars: [], tools: [] },
@@ -71,12 +71,12 @@ test('McpUsageTracker records MCP tool calls, error rates, avg duration, and fla
     assert.equal(metrics[1].serverName, 'unused-mcp');
     assert.equal(metrics[1].calls, 0);
     assert.equal(metrics[1].unused, true);
-    tracker.record({serverName:'sat_codegraph', toolName:'codegraph_explore', runId:'r2', taskId:'SAT-2', role:'reviewer', ok:true});
+    await tracker.record({serverName:'sat_codegraph', toolName:'codegraph_explore', runId:'r2', taskId:'SAT-2', role:'reviewer', ok:true});
     const merged = await tracker.metrics([{name:'codegraph', command:'codegraph', args:[], envVars:[], tools:[]}]);
     assert.equal(merged.length, 1);
     assert.deepEqual([merged[0].calls, merged[0].uniqueRuns, merged[0].avgDurationMs], [3, 2, 200]);
   } finally {
-    app.close();
+    await app.close();
   }
 });
 
@@ -99,20 +99,20 @@ test('McpCallCollector parses Codex, Antigravity, and OpenCode MCP tool events f
 });
 
 test('usage metrics replay terminal progress once while a run is still running', async () => {
-  const app = createContainer({ config: { dbPath: ':memory:' }, logger: new SilentLogger() });
+  const app = await createContainer({ config: { dbPath: ':memory:' }, logger: new SilentLogger() });
   try {
-    const task = app.taskService.createTask({title:'Active stage'});
+    const task = await app.taskService.createTask({title:'Active stage'});
     const at = '2026-12-16T10:00:00.000Z';
-    app.db.prepare("INSERT INTO agent_runs(id,task_id,status,payload,updated_at) VALUES ('live', ?, 'running', '{}', ?)").run([task.id, at]);
-    const event = (kind: string, text: string) => app.db.prepare(
+    await app.db.prepare("INSERT INTO agent_runs(id,task_id,status,payload,updated_at) VALUES ('live', ?, 'running', '{}', ?)").run([task.id, at]);
+    const event = async (kind: string, text: string) => await app.db.prepare(
       "INSERT INTO agent_run_events(run_id,at,kind,text) VALUES ('live',?,?,?)").run([at, kind, text]);
-    event('stage', 'developer: antigravity / model');
-    event('skills_offered', 'regression-tests');
+    await event('stage', 'developer: antigravity / model');
+    await event('skills_offered', 'regression-tests');
     const prefix = 'Antigravity tool call_mcp_tool (codegraph/codegraph_explore): ';
-    event('progress', prefix + 'вызов.');
+    await event('progress', prefix + 'вызов.');
     const service = app.automationService;
     assert.equal((await service.mcpMetrics()).some(row => row.calls), false);
-    event('progress', [prefix + 'завершён.', prefix + 'ошибка — disconnected.',
+    await event('progress', [prefix + 'завершён.', prefix + 'ошибка — disconnected.',
       String.raw`Antigravity tool read_file (E:\repo\.sat\skills\developer\regression-tests-v1.md:1): завершён.`,
       'Antigravity tool run_command: ' + prefix + 'завершён.'].join('\n'));
     for (let repeat = 0; repeat < 2; repeat++) {
@@ -121,10 +121,10 @@ test('usage metrics replay terminal progress once while a run is still running',
       const metric = (await service.mcpMetrics()).find(m => m.serverName === 'codegraph')!;
       assert.deepEqual([metric.calls, metric.errors, metric.uniqueRuns, metric.roles], [2, 1, 1, ['developer']]);
     }
-    event('progress', 'MCP codegraph/codegraph_explore: вызов.\nMCP codegraph/codegraph_explore: завершён.');
+    await event('progress', 'MCP codegraph/codegraph_explore: вызов.\nMCP codegraph/codegraph_explore: завершён.');
     assert.equal((await service.mcpMetrics()).find(m => m.serverName === 'codegraph')?.calls, 3);
-    event('stage', 'reviewer: model-api / model');
-    event('progress', 'Model API tool call_mcp_tool (playwright/browser_snapshot): завершён.');
+    await event('stage', 'reviewer: model-api / model');
+    await event('progress', 'Model API tool call_mcp_tool (playwright/browser_snapshot): завершён.');
     assert.deepEqual((await service.mcpMetrics()).find(m => m.serverName === 'playwright')?.roles, ['reviewer']);
-  } finally { app.close(); }
+  } finally { await app.close(); }
 });

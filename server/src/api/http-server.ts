@@ -48,7 +48,7 @@ export function createApiServer(app: AppContainer, options: ApiServerOptions = {
     return target;
   };
 
-  const dispatch = (req: http.IncomingMessage, res: http.ServerResponse, url: URL): void => {
+  const dispatch = async (req: http.IncomingMessage, res: http.ServerResponse, url: URL): Promise<void> => {
     if (cors) {
       res.setHeader('Access-Control-Allow-Origin', '*');
       res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PATCH, DELETE, OPTIONS');
@@ -68,11 +68,10 @@ export function createApiServer(app: AppContainer, options: ApiServerOptions = {
         return;
       }
       try {
-      void app.workspaceManager.within(workspace, () => router.handle(req, res, url)).then((handled) => {
+        const handled = await app.workspaceManager.within(workspace, () => router.handle(req, res, url));
         if (!handled) {
           sendJson(res, 404, { error: { code: 'NOT_FOUND', message: `Маршрут ${url.pathname} не найден.` } });
         }
-      });
       } catch (error) {
         sendJson(res, 404, { error: { code: 'WORKSPACE_NOT_FOUND', message: error instanceof Error ? error.message : String(error) } });
       }
@@ -86,7 +85,7 @@ export function createApiServer(app: AppContainer, options: ApiServerOptions = {
 
     sendJson(res, 405, { error: { code: 'METHOD_NOT_ALLOWED', message: `${req.method} не поддерживается.` } });
   };
-  return http.createServer((req, res) => {
+  return http.createServer(async (req, res) => {
     let url: URL;
     try { url = resolveUrl(req); }
     catch { sendJson(res, 400, { error: { code: 'VALIDATION_FAILED', message: 'Invalid request URL.' } }); return; }
@@ -96,8 +95,8 @@ export function createApiServer(app: AppContainer, options: ApiServerOptions = {
       sendJson(res, ready ? 200 : 503, { app: 'simple-ai-tracker', status: ready ? 'ok' : 'ui_missing' });
       return;
     }
-    if (!options.auth) { dispatch(req, res, url); return; }
-    void options.auth.handle(req, res, url).then(handled => { if (!handled) dispatch(req, res, url); }).catch(() => {
+    if (!options.auth) { await dispatch(req, res, url); return; }
+    void options.auth.handle(req, res, url).then(async handled => { if (!handled) await dispatch(req, res, url); }).catch(() => {
       if (!res.headersSent) sendJson(res, 500, { error: { code: 'INTERNAL', message: 'Request failed.' } });
       else res.end();
     });

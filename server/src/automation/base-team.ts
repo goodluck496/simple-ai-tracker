@@ -50,28 +50,28 @@ function snapshot(settings: BaseTeam): BaseTeam { return JSON.parse(JSON.stringi
 export class ProjectTeamSettings {
   constructor(private readonly project: MetaRepository, private readonly shared: () => {db: SqlDatabase; repos: Repositories}) {}
 
-  private published(): PublishedTeam {
-    return JSON.parse(this.shared().repos.meta.get(SHARED_KEY) ?? 'null') ?? { revision: 0, team: null };
+  private async published(): Promise<PublishedTeam> {
+    return JSON.parse((await this.shared().repos.meta.get(SHARED_KEY)) ?? 'null') ?? { revision: 0, team: null };
   }
   private checkRevision(base: PublishedTeam, revision: unknown): void {
     if (revision !== base.revision) throw new TrackerError('CONFLICT', 'Базовая команда изменилась. Откройте настройки заново.');
   }
-  public publish(settings: AutomationSettings, revision: unknown): PublishedTeam {
+  public async publish(settings: AutomationSettings, revision: unknown): Promise<PublishedTeam> {
     const store = this.shared();
-    return store.db.transaction(() => {
-      const base = this.published();
+    return await store.db.transaction(async () => {
+      const base = await this.published();
       this.checkRevision(base, revision);
       const team = snapshot(settings);
       if (!team.agents.length) throw new TrackerError('VALIDATION_FAILED', 'Добавьте хотя бы одного агента в базовую команду.');
       if (equal(base.team, team)) return base;
       const updated = {revision: base.revision + 1, team};
-      store.repos.meta.set(SHARED_KEY, JSON.stringify(updated));
+      await store.repos.meta.set(SHARED_KEY, JSON.stringify(updated));
       return updated;
     });
   }
-  public read(): {settings: AutomationSettings; base: BaseTeamState} {
-    const published = this.published();
-    const raw = this.project.get(PROJECT_KEY);
+  public async read(): Promise<{settings: AutomationSettings; base: BaseTeamState}> {
+    const published = await this.published();
+    const raw = await this.project.get(PROJECT_KEY);
     const { inheritedFrom, ...saved } = JSON.parse(raw ?? '{}') as Partial<StoredProject>;
     const settings = {...structuredClone(DEFAULT_AUTOMATION_SETTINGS), ...saved};
     const result = (mode: BaseTeamState['mode'], value = settings) => ({base:{...published, mode}, settings:value});
@@ -86,12 +86,12 @@ export class ProjectTeamSettings {
       return result('conflict');
     }
   }
-  public save(settings: AutomationSettings, revision?: unknown, adopt = false): void {
-    const base = this.published();
+  public async save(settings: AutomationSettings, revision?: unknown, adopt = false): Promise<void> {
+    const base = await this.published();
     if (revision !== undefined) this.checkRevision(base, revision);
-    const raw = this.project.get(PROJECT_KEY);
+    const raw = await this.project.get(PROJECT_KEY);
     const linked = !raw || !!(JSON.parse(raw) as StoredProject).inheritedFrom;
     const inherit = base.team && (linked || adopt);
-    this.project.set(PROJECT_KEY, JSON.stringify({...settings, ...(inherit ? {inheritedFrom:base.team} : {})}));
+    await this.project.set(PROJECT_KEY, JSON.stringify({...settings, ...(inherit ? {inheritedFrom:base.team} : {})}));
   }
 }

@@ -13,13 +13,13 @@ import {
 import { MCP_SERVER_NAME, MCP_SERVER_VERSION } from '../../mcp/server.js';
 
 export function registerSystemRoutes(router: Router, app: AppContainer): void {
-  router.get('/api/health', ({ res }) => {
+  router.get('/api/health', async ({ res }) => {
     sendJson(res, 200, {
       status: 'ok',
       app: MCP_SERVER_NAME,
       version: MCP_SERVER_VERSION,
       db: app.db.location === 'postgres' ? 'postgres' : app.config.dbPath,
-      tasks: app.taskService.getStats().total,
+      tasks: (await app.taskService.getStats()).total,
     });
   });
 
@@ -38,12 +38,12 @@ export function registerSystemRoutes(router: Router, app: AppContainer): void {
     });
   });
 
-  router.get('/api/stats', ({ res }) => {
-    sendJson(res, 200, app.taskService.getStats());
+  router.get('/api/stats', async ({ res }) => {
+    sendJson(res, 200, (await app.taskService.getStats()));
   });
 
-  router.post('/api/admin/reindex', ({ res }) => {
-    const count = app.repos.search.rebuildAll();
+  router.post('/api/admin/reindex', async ({ res }) => {
+    const count = await app.repos.search.rebuildAll();
     sendJson(res, 200, { success: true, indexed: count });
   });
 

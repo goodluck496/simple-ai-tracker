@@ -46,8 +46,8 @@ export class VerificationService {
     private readonly taskService: TaskService,
   ) {}
 
-  public verify(id: string): VerificationReport {
-    const task = this.repos.tasks.findById(id);
+  public async verify(id: string): Promise<VerificationReport> {
+    const task = await this.repos.tasks.findById(id);
     if (!task) {
       return {
         id,
@@ -63,7 +63,7 @@ export class VerificationService {
       };
     }
 
-    const card = this.taskService.getTaskCard(id);
+    const card = await this.taskService.getTaskCard(id);
     const plan = card.plan;
     const warnings: string[] = [];
     const errors: string[] = [];

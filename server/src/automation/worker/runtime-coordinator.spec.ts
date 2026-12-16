@@ -9,7 +9,7 @@ import { RuntimeCoordinator } from './runtime-coordinator.js';
 
 test('runtime coordination fences independent connections, respects the strictest active capacity and cancellation', async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), 'sat-coordinator-'));
-  const a = new RuntimeCoordinator(path.join(root, 'runtime.sqlite')); const b = new RuntimeCoordinator(path.join(root, 'runtime.sqlite'));
+  const a = new RuntimeCoordinator(path.join(root, 'runtime.json')); const b = new RuntimeCoordinator(path.join(root, 'runtime.json'));
   try {
     const first = a.tryAcquire('slot:one', 1)!;
     assert.equal(b.tryAcquire('slot:two', 8), undefined);
@@ -24,7 +24,7 @@ test('runtime coordination fences independent connections, respects the strictes
 
 test('dead process locks recover atomically but surviving child processes retain ownership', async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), 'sat-lock-crash-'));
-  const file = path.join(root, 'runtime.sqlite'); const script = path.join(root, 'owner.ts');
+  const file = path.join(root, 'runtime.json'); const script = path.join(root, 'owner.ts');
   // Hosted by the test so Windows process-job teardown cannot reap it with the lock owner.
   const survivor = spawn(process.execPath, ['-e', 'setInterval(()=>{},1000)'], { windowsHide: true, stdio: 'ignore', env: { ...process.env, NODE_OPTIONS: '' } });
   const module = pathToFileURL(path.resolve(import.meta.dirname, 'runtime-coordinator.ts')).href;
@@ -56,12 +56,11 @@ console.log(JSON.stringify({pid:process.pid,child}));setInterval(()=>{},1000);`,
 
 test('forceRelease terminates running owner process and releases lease for restart', async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), 'sat-force-release-'));
-  const file = path.join(root, 'runtime.sqlite');
+  const file = path.join(root, 'runtime.json');
   const dummy = spawn(process.execPath, ['-e', 'setInterval(()=>{},1000)'], { windowsHide: true, stdio: 'ignore' });
   const store = new RuntimeCoordinator(file);
   try {
-    (store as unknown as { db: { prepare(sql: string): { run(...args: unknown[]): void } } }).db
-      .prepare('INSERT INTO owners VALUES (?,?,?,?,?,?)').run('host', 'nonce-1', dummy.pid, os.hostname(), 0, '[]');
+    await writeFile(file, JSON.stringify([{ key: 'host', nonce: 'nonce-1', pid: dummy.pid, host: os.hostname(), capacity: 0, children: '[]' }]), 'utf8');
     assert.equal(store.tryAcquire('host'), undefined, 'cannot acquire while dummy process owns it');
     const killed = await store.forceRelease('host');
     assert.equal(killed, true);
@@ -78,12 +77,11 @@ test('forceRelease terminates running owner process and releases lease for resta
 
 test('gracefulStop terminates process and clears owner', async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), 'sat-graceful-stop-'));
-  const file = path.join(root, 'runtime.sqlite');
+  const file = path.join(root, 'runtime.json');
   const dummy = spawn(process.execPath, ['-e', 'process.on("SIGTERM", () => process.exit(0)); setInterval(()=>{},1000)'], { windowsHide: true, stdio: 'ignore' });
   const store = new RuntimeCoordinator(file);
   try {
-    (store as unknown as { db: { prepare(sql: string): { run(...args: unknown[]): void } } }).db
-      .prepare('INSERT INTO owners VALUES (?,?,?,?,?,?)').run('host', 'nonce-2', dummy.pid, os.hostname(), 0, '[]');
+    await writeFile(file, JSON.stringify([{ key: 'host', nonce: 'nonce-2', pid: dummy.pid, host: os.hostname(), capacity: 0, children: '[]' }]), 'utf8');
     assert.ok(store.getOwner('host'));
     assert.equal(store.listOwners().length, 1);
     const stopped = await store.gracefulStop('host', 1500);

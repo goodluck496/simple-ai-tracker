@@ -30,13 +30,13 @@ export class FeaturePlanning {
     return createHash('sha256').update(planContent).digest('hex');
   }
 
-  public static createChildCards(    parent: { id: string; description?: string | null; plan?: { content?: string } | null },
+  public static async createChildCards(    parent: { id: string; description?: string | null; plan?: { content?: string } | null },
     parts: Pick<DecomposedTask, 'key' | 'title' | 'description' | 'plan' | 'dependsOn'>[],
     tasks: TaskService,
-  ): Map<string, string> {
+  ): Promise<Map<string, string>> {
     const keyToTaskId = new Map<string, string>();
     for (const part of parts) {
-      const child = tasks.createTask({
+      const child = await tasks.createTask({
         title: part.title,
         // Only the constraints are inherited: the full parent plan in every child packet overflows
         // the handoff limit and repeats sibling work.
@@ -45,7 +45,7 @@ export class FeaturePlanning {
         type: 'task',
         actor: 'agent',
       });
-      tasks.attachPlan({ id: child.id, planContent: part.plan, summary: `Decomposed from ${parent.id}: ${part.key}`, actor: 'agent' });
+      await tasks.attachPlan({ id: child.id, planContent: part.plan, summary: `Decomposed from ${parent.id}: ${part.key}`, actor: 'agent' });
       keyToTaskId.set(part.key, child.id);
     }
     for (const part of parts) {
@@ -53,19 +53,19 @@ export class FeaturePlanning {
       for (const dependency of part.dependsOn) {
         const depId = keyToTaskId.get(dependency);
         if (!depId) throw new Error(`Unknown dependency key "${dependency}" for child "${part.key}".`);
-        tasks.linkTasks(childId, depId, 'blocked_by');
+        await tasks.linkTasks(childId, depId, 'blocked_by');
       }
     }
     return keyToTaskId;
   }
 
-  public static materializeDagChildren(
+  public static async materializeDagChildren(
     run: AgentRun,
     dag: TaskDagState,
     tasks: TaskService,
-  ): { keyToTaskId: Map<string, string>; callBudget: FeatureCallBudget } {
-    const parent = tasks.getTaskCard(run.taskId);
-    const keyToTaskId = this.createChildCards(parent, dag.nodes, tasks);
+  ): Promise<{ keyToTaskId: Map<string, string>; callBudget: FeatureCallBudget }> {
+    const parent = await tasks.getTaskCard(run.taskId);
+    const keyToTaskId = await this.createChildCards(parent, dag.nodes, tasks);
     const callBudget = this.dagCallBudget(run, dag.nodes.length);
     return { keyToTaskId, callBudget };
   }
@@ -88,12 +88,12 @@ export class FeaturePlanning {
     const pipeline = Decomposition.schedule(run.settings, run.stage, parts.length);
     return (run.usageAttempts?.length ?? 0) + pipeline.length - run.stage - 2;
   }
-  public static apply(run: AgentRun, outcome: AgentOutcome, tasks: TaskService): { feature: FeatureExecution; pipeline: string[] } {
+  public static async apply(run: AgentRun, outcome: AgentOutcome, tasks: TaskService): Promise<{ feature: FeatureExecution; pipeline: string[] }> {
     const parts = Decomposition.validate(outcome.decomposition, { mode: 'legacy' });
     const pipeline = Decomposition.schedule(run.settings, run.stage, parts.length);
     const callBudget = this.callBudget(run, outcome);
-    const parent = tasks.getTaskCard(run.taskId);
-    const keyToTaskId = this.createChildCards(parent, parts, tasks);
+    const parent = await tasks.getTaskCard(run.taskId);
+    const keyToTaskId = await this.createChildCards(parent, parts, tasks);
     const children = parts.map((part, i) => ({
       ...part,
       taskId: keyToTaskId.get(part.key)!,

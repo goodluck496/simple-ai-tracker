@@ -22,37 +22,37 @@ function baseSettings() {
   };
 }
 
-test('SAT-72: collectMetrics breaks down technical and acceptance stats by workflowVersion and emits proposals', () => {
-  const app = createContainer({ config: { dbPath: ':memory:' }, logger: new SilentLogger() });
+test('SAT-72: collectMetrics breaks down technical and acceptance stats by workflowVersion and emits proposals', async () => {
+  const app = await createContainer({ config: { dbPath: ':memory:' }, logger: new SilentLogger() });
   try {
-    const s1 = app.automationService.configure(baseSettings());
-    const t1 = app.taskService.createTask({ title: 'Run on workflow v1' });
-    app.taskService.attachPlan({ id: t1.id, planContent: '# Plan 1', actor: 'agent' });
-    const r1 = app.automationService.enqueue(t1.id, { ...s1, pipeline: ['developer'] }, false);
-    const o1 = app.automationService.claim('w1')!;
-    app.automationService.beginStage(r1.id, o1.leaseToken!);
-    app.automationService.fail(r1.id, o1.leaseToken!, 'Repeated crash');
+    const s1 = await app.automationService.configure(baseSettings());
+    const t1 = await app.taskService.createTask({ title: 'Run on workflow v1' });
+    await app.taskService.attachPlan({ id: t1.id, planContent: '# Plan 1', actor: 'agent' });
+    const r1 = await app.automationService.enqueue(t1.id, { ...s1, pipeline: ['developer'] }, false);
+    const o1 = (await app.automationService.claim('w1'))!;
+    await app.automationService.beginStage(r1.id, o1.leaseToken!);
+    await app.automationService.fail(r1.id, o1.leaseToken!, 'Repeated crash');
 
-    const t2 = app.taskService.createTask({ title: 'Run 2 on workflow v1' });
-    app.taskService.attachPlan({ id: t2.id, planContent: '# Plan 2', actor: 'agent' });
-    const r2 = app.automationService.enqueue(t2.id, { ...s1, pipeline: ['developer'] }, false);
-    const o2 = app.automationService.claim('w1')!;
-    app.automationService.beginStage(r2.id, o2.leaseToken!);
-    app.automationService.fail(r2.id, o2.leaseToken!, 'Repeated crash');
+    const t2 = await app.taskService.createTask({ title: 'Run 2 on workflow v1' });
+    await app.taskService.attachPlan({ id: t2.id, planContent: '# Plan 2', actor: 'agent' });
+    const r2 = await app.automationService.enqueue(t2.id, { ...s1, pipeline: ['developer'] }, false);
+    const o2 = (await app.automationService.claim('w1'))!;
+    await app.automationService.beginStage(r2.id, o2.leaseToken!);
+    await app.automationService.fail(r2.id, o2.leaseToken!, 'Repeated crash');
 
     // Second workflow version (developer + reviewer)
-    const t3 = app.taskService.createTask({ title: 'Run on workflow v2' });
-    app.taskService.attachPlan({ id: t3.id, planContent: '# Plan 3', actor: 'agent' });
-    const r3 = app.automationService.enqueue(t3.id, { ...s1, pipeline: ['developer', 'reviewer'] }, false);
-    const o3 = app.automationService.claim('w1')!;
-    app.automationService.beginStage(r3.id, o3.leaseToken!);
-    app.automationService.completeStage(r3.id, o3.leaseToken!, { verdict: AgentVerdict.Pass, summary: 'Dev ok' }, `sat/${r3.id}`, 'a'.repeat(40));
+    const t3 = await app.taskService.createTask({ title: 'Run on workflow v2' });
+    await app.taskService.attachPlan({ id: t3.id, planContent: '# Plan 3', actor: 'agent' });
+    const r3 = await app.automationService.enqueue(t3.id, { ...s1, pipeline: ['developer', 'reviewer'] }, false);
+    const o3 = (await app.automationService.claim('w1'))!;
+    await app.automationService.beginStage(r3.id, o3.leaseToken!);
+    await app.automationService.completeStage(r3.id, o3.leaseToken!, { verdict: AgentVerdict.Pass, summary: 'Dev ok' }, `sat/${r3.id}`, 'a'.repeat(40));
 
-    const metrics = app.automationService.metrics();
+    const metrics = await app.automationService.metrics();
     assert.ok((metrics.byWorkflowVersion?.length ?? 0) >= 2, 'Metrics must group by distinct workflowVersion');
     assert.ok(metrics.proposals?.some(p => p.kind === 'code_fix'), 'Repeated failures must generate code_fix proposal');
   } finally {
-    app.close();
+    await app.close();
   }
 });
 

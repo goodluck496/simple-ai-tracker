@@ -62,7 +62,7 @@ function mapForDeveloper(run: AgentRun) {
 export class AgentContexts {
   constructor(private readonly runs: AgentRunRepository) {}
 
-  start(run: AgentRun, taskId: string, attemptId: string, input: AgentContextInput) {
+  async start(run: AgentRun, taskId: string, attemptId: string, input: AgentContextInput) {
     if (!input || typeof input.prompt !== 'string' || input.prompt.length > PROMPT_PREVIEW_LIMIT
       || !['fresh','blind','session','history'].includes(input.mode)
       || (input.turns !== undefined && !Array.isArray(input.turns)) || JSON.stringify(input.turns ?? []).length > 60000) {
@@ -73,13 +73,13 @@ export class AgentContexts {
     const params = [taskId, repository];
     const allowed = node?.contextMode !== 'blind' && input.mode !== 'blind'
       && ((node?.role ?? run.settings.agents.find(a => a.id === run.settings.pipeline[run.stage])?.role) === 'developer' || node?.contextMode === 'continue');
-    const rows = allowed ? this.runs.db.prepare(`
+    const rows = allowed ? (await this.runs.db.prepare(`
       SELECT report, count(*) OVER () AS total FROM agent_contexts
       WHERE task_id=? AND repository=? AND report IS NOT NULL
-      ORDER BY rowid DESC LIMIT 80`).all<{report:string;total:number}>(params) : [];
+      ORDER BY rowid DESC LIMIT 80`).all<{report:string;total:number}>(params)) : [];
     const reports = rows.map(row => JSON.parse(row.report) as ImplementationReport);
     if (reports.length && !reports.some(r => r.writer)) {
-      const last = this.runs.db.prepare(`SELECT report FROM agent_contexts WHERE task_id=? AND repository=?
+      const last = await this.runs.db.prepare(`SELECT report FROM agent_contexts WHERE task_id=? AND repository=?
         AND CAST(report ->> 'writer' AS TEXT) IN ('1','true') ORDER BY rowid DESC LIMIT 1`).get<{report:string}>(params);
       if (last) reports.push(JSON.parse(last.report));
     }
@@ -93,19 +93,19 @@ export class AgentContexts {
       prompt: input.prompt, promptChars: input.promptChars, mode: input.mode, images: input.images,
       turns: input.turns, ...memory,
     };
-    this.runs.db.prepare('INSERT INTO agent_contexts(attempt_id,run_id,task_id,repository,snapshot) VALUES(?,?,?,?,?)')
+    await this.runs.db.prepare('INSERT INTO agent_contexts(attempt_id,run_id,task_id,repository,snapshot) VALUES(?,?,?,?,?)')
       .run([attemptId, run.id, taskId, repository, encode(snapshot)]);
     return { memory: memory.memory, instruction: memory.instruction };
   }
 
-  checkpoint(id: string, note: StageNote) {
-    this.runs.db.prepare('UPDATE agent_contexts SET note=? WHERE attempt_id=?').run([encode(note), id]);
+  async checkpoint(id: string, note: StageNote) {
+    await this.runs.db.prepare('UPDATE agent_contexts SET note=? WHERE attempt_id=?').run([encode(note), id]);
   }
 
-  finish(run: AgentRun, outcome: AgentOutcome, sha: string, now: string) {
+  async finish(run: AgentRun, outcome: AgentOutcome, sha: string, now: string) {
     const attempt = run.usageAttempts?.at(-1);
     if (!attempt?.contextNodeId || attempt.stage !== run.stage || attempt.revision !== run.revision) return;
-    const row = this.runs.db.prepare('SELECT note FROM agent_contexts WHERE attempt_id=? AND report IS NULL')
+    const row = await this.runs.db.prepare('SELECT note FROM agent_contexts WHERE attempt_id=? AND report IS NULL')
       .get<{note:string|null}>([attempt.id]);
     if (!row) return;
     const node = activeAgent(run);
@@ -118,11 +118,11 @@ export class AgentContexts {
       codeMap: outcome.verifiedMap,
       completed: outcome.verifiedPlan?.steps ?? [],
     };
-    this.runs.db.prepare('UPDATE agent_contexts SET report=? WHERE attempt_id=?').run([encode(report), attempt.id]);
+    await this.runs.db.prepare('UPDATE agent_contexts SET report=? WHERE attempt_id=?').run([encode(report), attempt.id]);
   }
 
-  get(runId: string, attemptId: string): AgentContextSnapshot {
-    const row = this.runs.db.prepare('SELECT snapshot, report, note FROM agent_contexts WHERE run_id=? AND attempt_id=?')
+  async get(runId: string, attemptId: string): Promise<AgentContextSnapshot> {
+    const row = await this.runs.db.prepare('SELECT snapshot, report, note FROM agent_contexts WHERE run_id=? AND attempt_id=?')
       .get<{snapshot:string;report:string|null;note:string|null}>([runId, attemptId]);
     if (!row) throw new TrackerError('VALIDATION_FAILED', 'Снимок контекста не найден.');
     return { ...JSON.parse(row.snapshot), report: row.report && JSON.parse(row.report), note: row.note && JSON.parse(row.note) };

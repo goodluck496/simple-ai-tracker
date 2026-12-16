@@ -44,10 +44,10 @@ export class TrackerMcpServer {
 
   public async serve(): Promise<void> {
     const server = this.createServer();
-    server.onclose = () => {
+    server.onclose = async () => {
       this.app.logger.info('MCP-транспорт закрыт клиентом');
       try {
-        this.app.close();
+        await this.app.close();
       } catch {}
       process.exit(0);
     };

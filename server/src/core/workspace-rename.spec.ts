@@ -11,13 +11,13 @@ import { SilentLogger } from './logger.js';
 test('rename workspace label persists through restart without changing IDs, storage, tasks or active context', async () => {
   const root = mkdtempSync(path.join(os.tmpdir(), 'sat-rename-'));
   const options = { config: { appRoot: root, dbPath: path.join(root, 'data/tracker.db') }, logger: new SilentLogger() };
-  let app = createContainer(options);
+  let app = await createContainer(options);
   const server = createApiServer(app);
   try {
     const manager = app.workspaceManager;
     const original = manager.get('default');
-    const task = app.taskService.createTask({ title: 'Preserved task' });
-    const second = manager.create('second', 'Second');
+    const task = await app.taskService.createTask({ title: 'Preserved task' });
+    const second = await manager.create('second', 'Second');
     await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
     const base = 'http://127.0.0.1:' + (server.address() as AddressInfo).port;
     const rename = (name: string, label: unknown, background?: unknown) => fetch(base + '/api/workspaces/' + name + '/rename', {
@@ -27,7 +27,7 @@ test('rename workspace label persists through restart without changing IDs, stor
     assert.equal(response.status, 200);
     assert.deepEqual(manager.get('default'), { ...original, label: 'Моё пространство' });
     assert.equal(manager.currentName, 'default');
-    assert.equal(app.taskService.getTaskCard(task.id).title, 'Preserved task');
+    assert.equal((await app.taskService.getTaskCard(task.id)).title, 'Preserved task');
     assert.equal((await rename('second', 'Другой проект', 'plum')).status, 200);
     assert.equal((await rename('second', 'Другой проект')).status, 200);
     assert.equal((await rename('second', 'Другой проект', 'not-a-preset')).status, 400);
@@ -36,12 +36,12 @@ test('rename workspace label persists through restart without changing IDs, stor
     assert.equal((await rename('missing', 'Missing')).status, 404);
     assert.equal(manager.get('second').label, 'Другой проект');
     await new Promise<void>(resolve => server.close(() => resolve()));
-    app.close(); app = createContainer(options);
+    await app.close(); app = (await createContainer(options));
     assert.deepEqual(app.workspaceManager.get('default'), { ...original, label: 'Моё пространство' });
-    assert.equal(app.taskService.getTaskCard(task.id).title, 'Preserved task');
+    assert.equal((await app.taskService.getTaskCard(task.id)).title, 'Preserved task');
     assert.deepEqual(app.workspaceManager.get('second'), { ...second, label: 'Другой проект', background: 'plum' });
   } finally {
     server.closeAllConnections(); if (server.listening) await new Promise<void>(resolve => server.close(() => resolve()));
-    app.close(); rmSync(root, { recursive: true, force: true });
+    await app.close(); rmSync(root, { recursive: true, force: true });
   }
 });

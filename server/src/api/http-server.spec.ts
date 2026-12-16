@@ -24,11 +24,11 @@ async function request<T>(pathname: string, init?: RequestInit): Promise<{ statu
 }
 
 before(async () => {
-  app = createContainer({
+  app = (await createContainer({
     config: { dbPath: ':memory:', idPrefix: 'SAT' },
     db: new NodeSqliteDatabase({ file: ':memory:' }),
     logger: new SilentLogger(),
-  });
+  }));
   server = createApiServer(app);
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()));
   const address = server.address() as AddressInfo;
@@ -37,7 +37,7 @@ before(async () => {
 
 after(async () => {
   await new Promise<void>((resolve) => server.close(() => resolve()));
-  app.close();
+  await app.close();
 });
 
 describe('HTTP API', () => {
@@ -172,24 +172,24 @@ describe('HTTP API', () => {
   });
 
   it('cancels only queued runs through the dequeue endpoint and reports claim conflicts', async () => {
-    app.automationService.configure({ ...structuredClone(DEFAULT_AUTOMATION_SETTINGS), repositoryPath: '/fixture',
+    await app.automationService.configure({ ...structuredClone(DEFAULT_AUTOMATION_SETTINGS), repositoryPath: '/fixture',
       connections: [{ id: 'native', kind: 'native', label: 'Codex', supportsImages: false }],
       agents: STANDARD_TEAM_ROLES.map((role) => ({ id: role, role, runner: 'codex' as const, model: 'fixture', connectionId: 'native', instructions: '' })),
       pipeline: [...STANDARD_TEAM_ROLES], checks: [{ command: 'npm', args: ['test'] }] });
-    const task = app.taskService.createTask({ title: 'API dequeue' });
-    const queued = app.automationService.enqueue(task.id);
+    const task = await app.taskService.createTask({ title: 'API dequeue' });
+    const queued = await app.automationService.enqueue(task.id);
     const cancelled = await request(`/api/automation/runs/${queued.id}/dequeue`, { method: 'POST', body: '{}' });
     assert.equal(cancelled.status, 200);
-    assert.equal(app.automationService.detail(queued.id).run.status, 'cancelled');
-    assert.equal(app.automationService.claim('api-worker'), null);
-    const another = app.taskService.createTask({ title: 'API claim conflict' });
-    const pending = app.automationService.enqueue(another.id);
-    const claimed = app.automationService.claim('api-worker')!;
+    assert.equal((await app.automationService.detail(queued.id)).run.status, 'cancelled');
+    assert.equal((await app.automationService.claim('api-worker')), null);
+    const another = await app.taskService.createTask({ title: 'API claim conflict' });
+    const pending = await app.automationService.enqueue(another.id);
+    const claimed = (await app.automationService.claim('api-worker'))!;
     assert.equal(claimed.id, pending.id);
     const conflict = await request<{ error: { code: string } }>(`/api/automation/runs/${pending.id}/dequeue`, { method: 'POST', body: '{}' });
     assert.equal(conflict.status, 409);
     assert.equal(conflict.body.error.code, 'CONFLICT');
-    assert.equal(app.automationService.detail(pending.id).run.status, 'running');
+    assert.equal((await app.automationService.detail(pending.id)).run.status, 'running');
   });
 
   it('отдаёт markdown-инструкцию для агента', async () => {
@@ -241,7 +241,7 @@ describe('HTTP API', () => {
     assert.equal(badLaunchPreflight.status, 400);
     assert.equal(badLaunchPreflight.body.error.code, 'VALIDATION_FAILED');
 
-    const task = app.taskService.createTask({ title: 'S1 launch preflight task' });
+    const task = await app.taskService.createTask({ title: 'S1 launch preflight task' });
     const launchPreflight = await request<{ firstNode: string | null; profiles: unknown[]; problems: string[] }>('/api/automation/launch-preflight', {
       method: 'POST',
       body: JSON.stringify({ taskId: task.id }),
@@ -252,7 +252,7 @@ describe('HTTP API', () => {
   });
 
   it('SAT-164: POST /api/automation/runs и /restart отклоняют невалидный маршрут без ручного preflight и без побочных изменений задачи', async () => {
-    const prevSettings = app.automationService.settings();
+    const prevSettings = await app.automationService.settings();
     try {
       const invalidSettings = {
         ...structuredClone(DEFAULT_AUTOMATION_SETTINGS),
@@ -283,10 +283,10 @@ describe('HTTP API', () => {
         ],
         pipeline: ['analyst', 'dev'],
       };
-      app.automationService.configure(invalidSettings);
+      await app.automationService.configure(invalidSettings);
 
-      const task = app.taskService.createTask({ title: 'SAT-164 HTTP preflight gate', status: TaskStatus.Ready });
-      const beforeCard = app.taskService.getTaskCard(task.id);
+      const task = await app.taskService.createTask({ title: 'SAT-164 HTTP preflight gate', status: TaskStatus.Ready });
+      const beforeCard = await app.taskService.getTaskCard(task.id);
 
       // Enqueue without calling /api/automation/launch-preflight first
       const rejected = await request<{
@@ -302,8 +302,8 @@ describe('HTTP API', () => {
       assert.equal(rejected.body.error.details?.report?.ok, false);
       assert.equal(rejected.body.error.details?.report?.status, 'error');
       assert.ok(Array.isArray(rejected.body.error.details?.report?.issues));
-      assert.equal(app.automationService.list(task.id).length, 0);
-      const afterRejectCard = app.taskService.getTaskCard(task.id);
+      assert.equal((await app.automationService.list(task.id)).length, 0);
+      const afterRejectCard = await app.taskService.getTaskCard(task.id);
       assert.equal(afterRejectCard.status, beforeCard.status);
       assert.equal(afterRejectCard.comments.length, beforeCard.comments.length);
       assert.equal(afterRejectCard.events.length, beforeCard.events.length);
@@ -313,17 +313,17 @@ describe('HTTP API', () => {
         ...invalidSettings,
         agents: invalidSettings.agents.map(a => ({ ...a, model: 'gemini-3.1-pro' })),
       };
-      app.automationService.configure(validSettings);
+      await app.automationService.configure(validSettings);
       const created = await request<{ run: { id: string; taskId: string } }>('/api/automation/runs', {
         method: 'POST',
         body: JSON.stringify({ taskId: task.id }),
       });
       assert.equal(created.status, 201);
       assert.equal(created.body.run.taskId, task.id);
-      app.automationService.cancel(created.body.run.id);
+      await app.automationService.cancel(created.body.run.id);
 
-      app.automationService.configure(invalidSettings);
-      const beforeRestartCard = app.taskService.getTaskCard(task.id);
+      await app.automationService.configure(invalidSettings);
+      const beforeRestartCard = await app.taskService.getTaskCard(task.id);
       const restartRejected = await request<{
         error: { code: string; message: string; details?: { report?: { ok: boolean; issues: unknown[] } } };
       }>(`/api/automation/runs/${created.body.run.id}/restart`, {
@@ -335,12 +335,12 @@ describe('HTTP API', () => {
       assert.equal(restartRejected.body.error.code, 'VALIDATION_FAILED');
       assert.equal(restartRejected.body.error.details?.report?.ok, false);
       assert.ok(Array.isArray(restartRejected.body.error.details?.report?.issues));
-      assert.equal(app.automationService.list(task.id).length, 1);
-      const afterRestartCard = app.taskService.getTaskCard(task.id);
+      assert.equal((await app.automationService.list(task.id)).length, 1);
+      const afterRestartCard = await app.taskService.getTaskCard(task.id);
       assert.equal(afterRestartCard.status, beforeRestartCard.status);
       assert.equal(afterRestartCard.comments.length, beforeRestartCard.comments.length);
     } finally {
-      app.automationService.configure(prevSettings);
+      await app.automationService.configure(prevSettings);
     }
   });
 });

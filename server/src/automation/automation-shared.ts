@@ -32,36 +32,36 @@ export function publicRun(run: AgentRun): AgentRun {
   return { ...run, leaseToken: null };
 }
 
-export function refreshCleanup(runs: AgentRunRepository, projects: ProjectRequests, run: AgentRun): AgentRun {
+export async function refreshCleanup(runs: AgentRunRepository, projects: ProjectRequests, run: AgentRun): Promise<AgentRun> {
   if (run.cleanup?.state !== 'queued' || !run.cleanup.requestId) return run;
   let failure: string | undefined;
   try {
-    const job = projects.get(run.cleanup.requestId);
+    const job = await projects.get(run.cleanup.requestId);
     if (job.status === 'failed') failure = job.error ?? 'Запрос очистки истёк.';
   } catch {
     failure = 'Запрос очистки больше не доступен; повторите очистку.';
   }
   if (!failure) return run;
   const updated: AgentRun = { ...run, cleanup: { ...run.cleanup, state: 'failed', error: failure } };
-  runs.save(updated);
+  await runs.save(updated);
   return updated;
 }
 
-export function requireRun(runs: AgentRunRepository, projects: ProjectRequests, id: string): AgentRun {
-  const run = runs.get(id);
+export async function requireRun(runs: AgentRunRepository, projects: ProjectRequests, id: string): Promise<AgentRun> {
+  const run = await runs.get(id);
   if (!run) throw new TrackerError('TASK_NOT_FOUND', 'Agent run not found.');
-  return refreshCleanup(runs, projects, run);
+  return await refreshCleanup(runs, projects, run);
 }
 
-export function ownedRun(
+export async function ownedRun(
   runs: AgentRunRepository,
   projects: ProjectRequests,
   tasks: TaskService,
   now: string,
   id: string,
   token: string,
-): AgentRun {
-  const run = requireRun(runs, projects, id);
+): Promise<AgentRun> {
+  const run = await requireRun(runs, projects, id);
   if (
     ![RunStatus.Running, RunStatus.Integrating].includes(run.status as 'running' | 'integrating')
     || !token
@@ -72,7 +72,7 @@ export function ownedRun(
     throw new TrackerError('CONFLICT', 'Run lease is missing, expired or cancelled.');
   }
   if (run.status === RunStatus.Integrating) {
-    const status = tasks.getTaskCard(run.taskId).status;
+    const status = (await tasks.getTaskCard(run.taskId)).status;
     if (status !== TaskStatus.Review && !(run.mergeReviewRequired && status === TaskStatus.Testing)) {
       throw new TrackerError('CONFLICT', 'Task changed during integration; inspect its requirements before merging.');
     }
@@ -141,15 +141,15 @@ export function doctorRepairStage(run: AgentRun): number | undefined {
   return undefined;
 }
 
-export function canPreviewPatch(runs: AgentRunRepository, tasks: TaskService, run: AgentRun): boolean {
+export async function canPreviewPatch(runs: AgentRunRepository, tasks: TaskService, run: AgentRun): Promise<boolean> {
   return !!run.commitSha
     && !!run.checkout
     && run.commitSha !== run.checkout.baseSha
     && !run.cleanup
     && !run.acceptedSha
     && (run.status === RunStatus.Review || RESUMABLE_RUN_STATUSES.includes(run.status))
-    && tasks.getTaskCard(run.taskId).status !== TaskStatus.Done
-    && !runs.list(run.taskId).some(other => other.id !== run.id && ACTIVE_RUN_STATUSES.includes(other.status));
+    && (await tasks.getTaskCard(run.taskId)).status !== TaskStatus.Done
+    && !(await runs.list(run.taskId)).some(other => other.id !== run.id && ACTIVE_RUN_STATUSES.includes(other.status));
 }
 
 export function runWithAvailableImages(run: AgentRun, workspace: string, images?: ImageService): AgentRun {

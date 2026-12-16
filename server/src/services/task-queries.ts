@@ -1,6 +1,6 @@
 import { TrackerError } from '../core/errors.js';
 import { plans } from '../db/repositories/index.js';
-import { executeSync, executeAsync, type Plan } from '../db/repository-plan.js';
+import { executeAsync, type Plan } from '../db/repository-plan.js';
 import type { SqlDatabase } from '../db/sql-database.js';
 import type { PlanSnapshot, TaskCard, TaskFilters, TaskSummary } from '../domain/entities.js';
 
@@ -93,12 +93,10 @@ export class TaskQueries {
   private readonly reads: TaskReads;
   constructor(private readonly db: SqlDatabase) { this.reads = new TaskReads(plans(db)); }
 
-  getTaskCard(id: string) { return executeSync(this.db, this.reads.getTaskCard(id)); }
-  getSummary(id: string) { return executeSync(this.db, this.reads.getSummary(id)); }
-  listTasks(filters: TaskFilters) { return executeSync(this.db, this.reads.listTasks(filters)); }
-  searchTasks(filters: TaskFilters) { return executeSync(this.db, this.reads.searchTasks(filters)); }
-  getStats() { return executeSync(this.db, this.reads.getStats()); }
+  async getTaskCard(id: string) { return executeAsync(this.db, this.reads.getTaskCard(id)); }
+  async getSummary(id: string) { return executeAsync(this.db, this.reads.getSummary(id)); }
+  async listTasks(filters: TaskFilters) { return executeAsync(this.db, this.reads.listTasks(filters)); }
+  async searchTasks(filters: TaskFilters) { return executeAsync(this.db, this.reads.searchTasks(filters)); }
+  async getStats() { return executeAsync(this.db, this.reads.getStats()); }
 
-  getTaskCardAsync(id: string) { return executeAsync(this.db, this.reads.getTaskCard(id), false); }
-  listTasksAsync(filters: TaskFilters) { return executeAsync(this.db, this.reads.listTasks(filters), false); }
 }

@@ -12,10 +12,10 @@ interface HostState { mcpSecretPublicKey?: string; workerId?: string; lastSeen?:
 /** Workspace-scoped mailbox: only the host worker touches its filesystem. */
 export class ProjectRequests {
   public constructor(private readonly meta: MetaRepository, private readonly db: SqlDatabase, private readonly now: () => number = Date.now) {}
-  public passport(): ProjectPassport | undefined { return this.read().passport; }
-  public status(): HostStatus { const state = this.read(); return { online: !!state.lastSeen && this.now() - state.lastSeen < PROJECT_LIMITS.requestMs, workerId: state.workerId, mcpSecretPublicKey: state.mcpSecretPublicKey, lastSeen: state.lastSeen, platform: state.platform, execution: state.execution, executionDesired: state.executionDesired }; }
-  public previewPatchState(runId: string): PreviewPatchState {
-    const state = this.read();
+  public async passport(): Promise<ProjectPassport | undefined> { return (await this.read()).passport; }
+  public async status(): Promise<HostStatus> { const state = await this.read(); return { online: !!state.lastSeen && this.now() - state.lastSeen < PROJECT_LIMITS.requestMs, workerId: state.workerId, mcpSecretPublicKey: state.mcpSecretPublicKey, lastSeen: state.lastSeen, platform: state.platform, execution: state.execution, executionDesired: state.executionDesired }; }
+  public async previewPatchState(runId: string): Promise<PreviewPatchState> {
+    const state = await this.read();
     const latest = state.requests.filter(request => request.previewPatch?.runId === runId).at(-1);
     if (latest?.previewPatch && (latest.status === ProjectRequestStatus.Queued || latest.status === ProjectRequestStatus.Running)) {
       if (latest.previewPatch.acceptAfterRollback) return { status: 'rolling_back_for_merge' };
@@ -24,14 +24,14 @@ export class ProjectRequests {
     const status = state.previewRuns?.includes(runId) ? 'applied' : 'idle';
     return latest?.error ? { status, error: latest.error } : { status };
   }
-  public previewPatchPending(runId: string): boolean {
-    const { status } = this.previewPatchState(runId);
+  public async previewPatchPending(runId: string): Promise<boolean> {
+    const { status } = await this.previewPatchState(runId);
     return status !== 'idle' && status !== 'applied';
   }
-  public hasPreviewPatch(runId: string): boolean {
-    return this.previewPatchState(runId).status !== 'idle';
+  public async hasPreviewPatch(runId: string): Promise<boolean> {
+    return (await this.previewPatchState(runId)).status !== 'idle';
   }
-  public enqueue(input: ProjectInput, internal = false): ProjectRequest {
+  public async enqueue(input: ProjectInput, internal = false): Promise<ProjectRequest> {
     if (input?.action === ProjectAction.Cleanup && (!internal || !input.cleanup)) throw new TrackerError('VALIDATION_FAILED', 'Очистку запуска создаёт только сервис запусков.');
     if (input?.action === ProjectAction.Diff && (!internal || !input.diff)) throw new TrackerError('VALIDATION_FAILED', 'Diff запрашивается по сохранённому запуску.');
     if (input?.action === ProjectAction.PreviewPatch && (!internal || !input.previewPatch)) throw new TrackerError('VALIDATION_FAILED', 'Патч запрашивается по сохранённому запуску.');
@@ -58,8 +58,8 @@ export class ProjectRequests {
       }
       catalog = { runner: input.catalog.runner, connection };
     }
-    return this.db.transaction(() => {
-      const state = this.read();
+    return await this.db.transaction(async () => {
+      const state = await this.read();
       const envelope = input.action === ProjectAction.ProbeMcp ? input.mcpSecretEnvelope : undefined;
       if (envelope !== undefined && (typeof envelope !== 'string' || envelope.length > 25000 ||
         !/^[A-Za-z0-9+/=]+\.[A-Za-z0-9+/=]+\.[A-Za-z0-9+/=]+$/.test(envelope) ||
@@ -84,24 +84,24 @@ export class ProjectRequests {
         id: randomUUID(), status: ProjectRequestStatus.Queued, createdAt: this.now(), ...(control || runScript || envelope ? { targetWorkerId: state.workerId } : {}) };
       const retained = state.requests.filter((r, index) => r.status === ProjectRequestStatus.Queued || r.status === ProjectRequestStatus.Running || index >= state.requests.length - PROJECT_LIMITS.maxHistory + 1);
       if (control) state.executionDesired = input.action === ProjectAction.StartWorker;
-      state.requests = [...retained, request]; this.save(state); return this.public(request);
+      state.requests = [...retained, request]; await this.save(state); return this.public(request);
     });
   }
-  public get(id: string): ProjectRequest { const request = this.read().requests.find((r) => r.id === id); if (!request) throw new TrackerError('VALIDATION_FAILED', 'Запрос проекта не найден.'); return this.public(request); }
-  public poll(workerId: string, platform?: string, execution?: ExecutionStatus, mcpSecretPublicKey?: string): ProjectRequest | null {
-    return this.db.transaction(() => {
-      const state = this.read(); state.workerId = workerId; state.lastSeen = this.now(); state.platform = platform; state.mcpSecretPublicKey = mcpSecretPublicKey?.slice(0, 1024); state.execution = this.execution(execution);
+  public async get(id: string): Promise<ProjectRequest> { const request = (await this.read()).requests.find((r) => r.id === id); if (!request) throw new TrackerError('VALIDATION_FAILED', 'Запрос проекта не найден.'); return this.public(request); }
+  public async poll(workerId: string, platform?: string, execution?: ExecutionStatus, mcpSecretPublicKey?: string): Promise<ProjectRequest | null> {
+    return await this.db.transaction(async () => {
+      const state = await this.read(); state.workerId = workerId; state.lastSeen = this.now(); state.platform = platform; state.mcpSecretPublicKey = mcpSecretPublicKey?.slice(0, 1024); state.execution = this.execution(execution);
       const request = state.requests.find((r) => r.status === ProjectRequestStatus.Queued && (!r.targetWorkerId || r.targetWorkerId === workerId));
       if (request) {
         request.status = ProjectRequestStatus.Running; request.workerId = workerId; request.token = randomUUID();
         if (state.execution && (request.action === ProjectAction.StartWorker || request.action === ProjectAction.StopWorker)) state.execution = { ...state.execution, state: request.action === ProjectAction.StartWorker ? 'starting' : 'stopping' };
       }
-      this.save(state); return request ?? null;
+      await this.save(state); return request ?? null;
     });
   }
-  public complete(id: string, token: string, result?: ProjectResult, error?: string, afterRollback?: (patch: PreviewPatch) => void): void {
-    this.db.transaction(() => {
-      const state = this.read(); const request = state.requests.find((r) => r.id === id);
+  public async complete(id: string, token: string, result?: ProjectResult, error?: string, afterRollback?: (patch: PreviewPatch) => Promise<void> | void): Promise<void> {
+    await this.db.transaction(async () => {
+      const state = await this.read(); const request = state.requests.find((r) => r.id === id);
       if (!request || request.status !== ProjectRequestStatus.Running || request.token !== token) throw new TrackerError('CONFLICT', 'Запрос истёк или принадлежит другому worker.');
       if (JSON.stringify(result ?? {}).length > 256000) throw new TrackerError('VALIDATION_FAILED', 'Результат проекта слишком большой.');
       request.status = error ? ProjectRequestStatus.Failed : ProjectRequestStatus.Completed;
@@ -112,17 +112,17 @@ export class ProjectRequests {
         state.previewRuns = [...runs];
       }
       if (!error && request.action === ProjectAction.Research && result?.passport) state.passport = result.passport;
-      request.result = result; request.error = error?.slice(0, 4000); delete request.token; delete request.mcpSecretEnvelope; this.save(state);
+      request.result = result; request.error = error?.slice(0, 4000); delete request.token; delete request.mcpSecretEnvelope; await this.save(state);
       if (!error && request.action === ProjectAction.PreviewPatch && request.previewPatch?.rollback && request.previewPatch.acceptAfterRollback && afterRollback) {
-        try { afterRollback(request.previewPatch); }
+        try { await afterRollback(request.previewPatch); }
         catch (cause) {
           if (!(cause instanceof TrackerError)) throw cause;
           request.status = ProjectRequestStatus.Failed;
           request.error = `Патч снят. Не удалось поставить слияние в очередь. ${cause.message}`;
-          this.save(state);
+          await this.save(state);
         }
       }
-      if (!error && (request.action === ProjectAction.StartWorker || request.action === ProjectAction.StopWorker) && result?.execution && state.workerId === request.workerId) { state.execution = this.execution(result.execution); this.save(state); }
+      if (!error && (request.action === ProjectAction.StartWorker || request.action === ProjectAction.StopWorker) && result?.execution && state.workerId === request.workerId) { state.execution = this.execution(result.execution); await this.save(state); }
     });
   }
   private public(request: ProjectRequest): ProjectRequest { const { token: _token, mcpSecretEnvelope: _envelope, ...value } = request; return value; }
@@ -131,8 +131,8 @@ export class ProjectRequests {
     if (!['starting', 'running', 'stopping', 'stopped'].includes(value.state) || value.pid !== undefined && (!Number.isSafeInteger(value.pid) || value.pid < 1)) throw new TrackerError('VALIDATION_FAILED', 'Некорректное состояние исполнителя.');
     return { state: value.state, pid: value.pid, hostName: typeof value.hostName === 'string' ? value.hostName.slice(0, 200) : undefined, error: typeof value.error === 'string' ? value.error.slice(0, 4000) : undefined };
   }
-  private read(): HostState {
-    const state: HostState = JSON.parse(this.meta.get(STATE_KEY) ?? '{"requests":[]}');
+  private async read(): Promise<HostState> {
+    const state: HostState = JSON.parse((await this.meta.get(STATE_KEY)) ?? '{"requests":[]}');
     for (const request of state.requests) {
       const runningScript = request.action === ProjectAction.RunScript && request.status === ProjectRequestStatus.Running;
       const limit = request.action === ProjectAction.Cleanup ? PROJECT_LIMITS.cleanupMs
@@ -148,5 +148,5 @@ export class ProjectRequests {
     }
     return state;
   }
-  private save(state: HostState): void { this.meta.set(STATE_KEY, JSON.stringify(state)); }
+  private async save(state: HostState): Promise<void> { await this.meta.set(STATE_KEY, JSON.stringify(state)); }
 }

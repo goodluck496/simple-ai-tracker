@@ -78,27 +78,29 @@ export class TaskService {
   private readonly repos: Repositories;
   private readonly clock: Clock;
   private readonly searchIndexing: boolean;
+  private readonly db: TaskServiceDependencies['db'];
   private readonly queries: TaskQueries;
   private readonly relations: TaskRelations;
   private readonly discussion: TaskDiscussion;
   private readonly lifecycle: TaskLifecycle;
 
   public constructor(deps: TaskServiceDependencies) {
+    this.db = deps.db;
     this.repos = deps.repos;
     this.clock = deps.clock ?? systemClock;
     this.searchIndexing = deps.searchIndexing ?? true;
 
     const now = () => this.clock.now();
-    const requireTask = (id: string) => this.requireTask(id);
-    const recordEvent = (
+    const requireTask = async (id: string) => await this.requireTask(id);
+    const recordEvent = async (
       taskId: string,
       type: TaskEvent['type'],
       actor: Actor,
       summary: string,
       payload?: Record<string, unknown>,
-    ) => this.recordEvent(taskId, type, actor, summary, payload);
-    const reindex = (taskId: string) => this.reindex(taskId);
-    const getTaskCard = (id: string) => this.getTaskCard(id);
+    ) => await this.recordEvent(taskId, type, actor, summary, payload);
+    const reindex = async (taskId: string) => await this.reindex(taskId);
+    const getTaskCard = async (id: string) => await this.getTaskCard(id);
 
     this.queries = new TaskQueries(deps.db);
     this.relations = new TaskRelations({ repos: this.repos, now, requireTask, recordEvent, getTaskCard });
@@ -109,7 +111,7 @@ export class TaskService {
       recordEvent,
       reindex,
       getTaskCard,
-      notifyQuestionsAnswered: (taskId) => this.onQuestionsAnswered?.(taskId),
+      notifyQuestionsAnswered: (taskId) => Promise.resolve(this.onQuestionsAnswered?.(taskId)),
     });
     this.lifecycle = new TaskLifecycle({
       config: deps.config,
@@ -121,28 +123,26 @@ export class TaskService {
       reindex,
       getTaskCard,
       relations: this.relations,
-      addComment: (request) => this.discussion.addComment(request),
-      notifyTaskChanged: (taskId, reason) => this.onTaskChanged?.(taskId, reason),
+      addComment: async (request) => await this.discussion.addComment(request),
+      notifyTaskChanged: (taskId, reason) => Promise.resolve(this.onTaskChanged?.(taskId, reason)),
     });
   }
 
-  public createTask(request: CreateTaskRequest): TaskCard { return this.lifecycle.createTask(request); }
-  public getTaskCard(id: string): TaskCard { return this.queries.getTaskCard(id); }
-  public getSummary(id: string): TaskSummary | null { return this.queries.getSummary(id); }
-  public listTasksAsync(filters: TaskFilters) { return this.queries.listTasksAsync(filters); }
-  public getTaskCardAsync(id: string) { return this.queries.getTaskCardAsync(id); }
-  public listTasks(filters: TaskFilters): TaskSummary[] { return this.queries.listTasks(filters); }
-  public searchTasks(filters: TaskFilters): TaskSummary[] { return this.queries.searchTasks(filters); }
-  public getStats(): { total: number; byStatus: Record<string, number>; tags: number } { return this.queries.getStats(); }
-  public updateTask(request: UpdateTaskRequest): TaskCard { return this.lifecycle.updateTask(request); }
-  public setStatus(request: SetStatusRequest): TaskCard { return this.lifecycle.setStatus(request); }
-  public moveTask(request: MoveTaskRequest): TaskCard { return this.lifecycle.moveTask(request); }
-  public addComment(request: AddCommentRequest): TaskComment { return this.discussion.addComment(request); }
-  public askQuestions(request: AskQuestionsRequest): { task: TaskCard; questions: TaskQuestion[] } { return this.discussion.askQuestions(request); }
-  public answerQuestions(request: AnswerQuestionsRequest): { task: TaskCard; answered: TaskQuestion[] } { return this.discussion.answerQuestions(request); }
-  public attachPlan(request: AttachPlanRequest): { task: TaskCard; plan: TaskAttachment; questions: TaskQuestion[] } { return this.discussion.attachPlan(request); }
+  public async createTask(request: CreateTaskRequest): Promise<TaskCard> { return this.db.transaction(() => this.lifecycle.createTask(request)); }
+  public async getTaskCard(id: string): Promise<TaskCard> { return await this.queries.getTaskCard(id); }
+  public async getSummary(id: string): Promise<TaskSummary | null> { return await this.queries.getSummary(id); }
+  public async listTasks(filters: TaskFilters): Promise<TaskSummary[]> { return await this.queries.listTasks(filters); }
+  public async searchTasks(filters: TaskFilters): Promise<TaskSummary[]> { return await this.queries.searchTasks(filters); }
+  public async getStats(): Promise<{ total: number; byStatus: Record<string, number>; tags: number }> { return await this.queries.getStats(); }
+  public async updateTask(request: UpdateTaskRequest): Promise<TaskCard> { return this.db.transaction(() => this.lifecycle.updateTask(request)); }
+  public async setStatus(request: SetStatusRequest): Promise<TaskCard> { return this.db.transaction(() => this.lifecycle.setStatus(request)); }
+  public async moveTask(request: MoveTaskRequest): Promise<TaskCard> { return this.db.transaction(() => this.lifecycle.moveTask(request)); }
+  public async addComment(request: AddCommentRequest): Promise<TaskComment> { return this.db.transaction(() => this.discussion.addComment(request)); }
+  public async askQuestions(request: AskQuestionsRequest): Promise<{ task: TaskCard; questions: TaskQuestion[] }> { return this.db.transaction(() => this.discussion.askQuestions(request)); }
+  public async answerQuestions(request: AnswerQuestionsRequest): Promise<{ task: TaskCard; answered: TaskQuestion[] }> { return this.db.transaction(() => this.discussion.answerQuestions(request)); }
+  public async attachPlan(request: AttachPlanRequest): Promise<{ task: TaskCard; plan: TaskAttachment; questions: TaskQuestion[] }> { return this.db.transaction(() => this.discussion.attachPlan(request)); }
 
-  public addAttachment(
+  public async addAttachment(
     id: string,
     input: {
       readonly name: string;
@@ -151,47 +151,47 @@ export class TaskService {
       readonly sourcePath?: string;
     },
     actor: Actor = 'agent',
-  ): TaskAttachment {
-    return this.discussion.addAttachment(id, input, actor);
+  ): Promise<TaskAttachment> {
+    return this.db.transaction(() => this.discussion.addAttachment(id, input, actor));
   }
 
-  public recordClarification(request: RecordClarificationRequest): {
+  public async recordClarification(request: RecordClarificationRequest): Promise<{
     task: TaskCard;
     event: TaskEvent;
     questions: TaskQuestion[];
-  } {
-    return this.discussion.recordClarification(request);
+  }> {
+    return this.db.transaction(() => this.discussion.recordClarification(request));
   }
 
-  public linkTasks(id: string, linkedTaskId: string, relation: LinkRelation, actor: Actor = 'agent'): TaskCard {
-    return this.relations.linkTasks(id, linkedTaskId, relation, actor);
+  public async linkTasks(id: string, linkedTaskId: string, relation: LinkRelation, actor: Actor = 'agent'): Promise<TaskCard> {
+    return this.db.transaction(() => this.relations.linkTasks(id, linkedTaskId, relation, actor));
   }
 
-  public unlinkTasks(id: string, linkedTaskId: string, relation?: LinkRelation, actor: Actor = 'agent'): TaskCard {
-    return this.relations.unlinkTasks(id, linkedTaskId, relation, actor);
+  public async unlinkTasks(id: string, linkedTaskId: string, relation?: LinkRelation, actor: Actor = 'agent'): Promise<TaskCard> {
+    return this.db.transaction(() => this.relations.unlinkTasks(id, linkedTaskId, relation, actor));
   }
 
-  public deleteTask(id: string, actor: Actor = 'user'): boolean { return this.lifecycle.deleteTask(id, actor); }
-  public claimNextTask(preferredType?: TaskType, actor: Actor = 'agent'): TaskCard | null { return this.lifecycle.claimNextTask(preferredType, actor); }
+  public async deleteTask(id: string, actor: Actor = 'user'): Promise<boolean> { return this.db.transaction(() => this.lifecycle.deleteTask(id, actor)); }
+  public async claimNextTask(preferredType?: TaskType, actor: Actor = 'agent'): Promise<TaskCard | null> { return this.db.transaction(() => this.lifecycle.claimNextTask(preferredType, actor)); }
 
-  public requireTask(id: string): Task {
-    const task = this.repos.tasks.findById(id);
+  public async requireTask(id: string): Promise<Task> {
+    const task = await this.repos.tasks.findById(id);
     if (!task) throw new TrackerError('TASK_NOT_FOUND', `Задача ${id} не найдена.`, { id });
     return task;
   }
 
-  public recordEvent(
+  public async recordEvent(
     taskId: string,
     type: TaskEvent['type'],
     actor: Actor,
     summary: string,
     payload: Record<string, unknown> = {},
-  ): TaskEvent {
-    return this.repos.events.add({ taskId, type, actor, summary, payload, createdAt: this.clock.now() });
+  ): Promise<TaskEvent> {
+    return await this.repos.events.add({ taskId, type, actor, summary, payload, createdAt: this.clock.now() });
   }
 
-  private reindex(taskId: string): void {
+  private async reindex(taskId: string): Promise<void> {
     if (!this.searchIndexing) return;
-    this.repos.search.reindexTask(taskId);
+    await this.repos.search.reindexTask(taskId);
   }
 }

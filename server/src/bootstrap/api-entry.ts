@@ -5,7 +5,7 @@ import { createApiServer } from '../api/http-server.js';
 import { BackupScheduler } from '../services/backup-scheduler.js';
 
 /** Точка входа HTTP API + UI. */
-const app = createContainer();
+const app = await createContainer();
 const server = createApiServer(app, { auth: new GoogleAuth() });
 
 const scheduler = new BackupScheduler(
@@ -18,13 +18,13 @@ const scheduler = new BackupScheduler(
   },
   app.logger,
 );
-scheduler.start();
+await scheduler.start();
 
-server.listen(app.config.httpPort, app.config.httpHost, () => {
+server.listen(app.config.httpPort, app.config.httpHost, async () => {
   app.logger.info('Simple AI Tracker запущен', {
     url: `http://${app.config.httpHost}:${app.config.httpPort}`,
     db: app.config.dbPath,
-    tasks: app.taskService.getStats().total,
+    tasks: (await app.taskService.getStats()).total,
     webUi: app.config.webDistDir,
     backups: app.backupService.directory,
   });
@@ -33,8 +33,8 @@ server.listen(app.config.httpPort, app.config.httpHost, () => {
 const shutdown = (signal: string): void => {
   app.logger.info('Завершение работы', { signal });
   scheduler.stop();
-  server.close(() => {
-    app.close();
+  server.close(async () => {
+    await app.close();
     process.exit(0);
   });
   setTimeout(() => process.exit(0), 1500).unref();

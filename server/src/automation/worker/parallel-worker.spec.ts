@@ -1,3 +1,4 @@
+import { asyncList } from '../../core/async-list.js';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
@@ -13,7 +14,7 @@ import { gitFixture } from './testing/git-fixture.js';
 
 test('parallel pipelines across workspaces isolate identical task IDs and squash both results into one repository', async () => {
   const f = await gitFixture(); const appRoot = path.join(f.root, 'tracker');
-  const app = createContainer({ config: { appRoot, dbPath: path.join(appRoot, 'data', 'tracker.db') }, logger: new SilentLogger() });
+  const app = await createContainer({ config: { appRoot, dbPath: path.join(appRoot, 'data', 'tracker.db') }, logger: new SilentLogger() });
   try {
     const project = path.join(f.repository, 'web');
     await mkdir(project);
@@ -26,14 +27,14 @@ test('parallel pipelines across workspaces isolate identical task IDs and squash
       agents: (['developer', 'tester', 'reviewer'] as const).map(role => ({ id: role, role, runner: 'custom' as const, connectionId: 'fixture', model: 'fixture',
         instructions: '', command: process.execPath, args: [] })), pipeline: ['developer', 'tester', 'reviewer'],
       checks: [{ command: process.execPath, args: ['-e', "require('node:assert').ok(Number(require('node:fs').readFileSync('a.txt','utf8'))>0)"] }] };
-    app.workspaceManager.create('other', 'Other');
+    await app.workspaceManager.create('other', 'Other');
     const spaces = ['default', 'other'];
-    const prepared = spaces.map((space, index) => app.workspaceManager.within(space, () => {
-      app.automationService.configure(settings);
-      const task = app.taskService.createTask({ title: index ? 'Second addition' : 'First addition' });
-      app.taskService.attachPlan({ id: task.id, planContent: '# Fixture\nCombine changes without losing either task.', actor: 'agent' });
-      return { task, run: app.automationService.enqueue(task.id) };
-    }));
+    const prepared = (await asyncList.map(spaces, async (space, index) => await app.workspaceManager.within(space, async () => {
+      await app.automationService.configure(settings);
+      const task = await app.taskService.createTask({ title: index ? 'Second addition' : 'First addition' });
+      await app.taskService.attachPlan({ id: task.id, planContent: '# Fixture\nCombine changes without losing either task.', actor: 'agent' });
+      return { task, run: (await app.automationService.enqueue(task.id)) };
+    })));
     assert.equal(prepared[0].task.id, prepared[1].task.id);
     let developers = 0; let resolvers = 0; let release!: () => void;
     const both = new Promise<void>(resolve => { release = resolve; });
@@ -60,9 +61,9 @@ test('parallel pipelines across workspaces isolate identical task IDs and squash
       if (result.isError) throw new Error(text); return JSON.parse(text) as T;
     } });
     await Promise.all([new PipelineWorker(channel('default'), 'one', f.executor, new Fixtures()).tick(), new PipelineWorker(channel('other'), 'two', f.executor, new Fixtures()).tick()]);
-    prepared.forEach(({ task }, index) => app.workspaceManager.within(spaces[index], () => app.automationService.reviewTask(task.id, 'accept')));
+    (await asyncList.forEach(prepared, async ({ task }, index) => await app.workspaceManager.within(spaces[index], async () => await app.automationService.reviewTask(task.id, 'accept'))));
     await Promise.all([new PipelineWorker(channel('default'), 'one', f.executor, new Fixtures()).tick(), new PipelineWorker(channel('other'), 'two', f.executor, new Fixtures()).tick()]);
-    const final = prepared.map(({ run }, index) => app.workspaceManager.within(spaces[index], () => app.automationService.detail(run.id).run));
+    const final = (await asyncList.map(prepared, async ({ run }, index) => await app.workspaceManager.within(spaces[index], async () => (await app.automationService.detail(run.id)).run)));
     assert.ok(final.every(run => run.status === 'merged'), JSON.stringify(final.map(run => ({ status: run.status, summary: run.summary }))));
     assert.equal(resolvers, 1); assert.equal(developers, 2);
     assert.notEqual(final[0].checkout!.worktreePath, final[1].checkout!.worktreePath);
@@ -70,6 +71,6 @@ test('parallel pipelines across workspaces isolate identical task IDs and squash
     assert.equal((await f.git(['rev-list', '--count', initial + '..master'])).trim(), '2');
     assert.equal(await readFile(path.join(project, 'a.txt'), 'utf8'), '5\n');
     assert.equal(await readFile(path.join(f.repository, 'a.txt'), 'utf8'), '0\n');
-    assert.ok(prepared.every(({ task }, index) => app.workspaceManager.within(spaces[index], () => app.taskService.getTaskCard(task.id).status === 'done')));
-  } finally { app.close(); await f.dispose(); }
+    assert.ok((await asyncList.every(prepared, async ({ task }, index) => await app.workspaceManager.within(spaces[index], async () => (await app.taskService.getTaskCard(task.id)).status === 'done'))));
+  } finally { await app.close(); await f.dispose(); }
 });

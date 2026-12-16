@@ -22,62 +22,62 @@ function baseSettings() {
   };
 }
 
-test('SAT-77: auto-trigger enqueues self-improvement meta-graph on K-th repeated failure and prevents recursion', () => {
-  const app = createContainer({ config: { dbPath: ':memory:' }, logger: new SilentLogger() });
+test('SAT-77: auto-trigger enqueues self-improvement meta-graph on K-th repeated failure and prevents recursion', async () => {
+  const app = await createContainer({ config: { dbPath: ':memory:' }, logger: new SilentLogger() });
   try {
-    const feature = app.taskService.createTask({ title: 'Контур самоулучшения', type: 'feature' });
-    const settings = app.automationService.configure({
+    const feature = await app.taskService.createTask({ title: 'Контур самоулучшения', type: 'feature' });
+    const settings = await app.automationService.configure({
       ...baseSettings(),
       improvementFeatureId: feature.id,
       selfImprovement: { enabled: true, minRepeats: 2, autoEnqueueMeta: true },
     });
 
     // 1st failure -> journal only, below minRepeats=2
-    const t1 = app.taskService.createTask({ title: 'Fail 1' });
-    app.taskService.attachPlan({ id: t1.id, planContent: '# Plan 1', actor: 'agent' });
-    const r1 = app.automationService.enqueue(t1.id, { ...settings, pipeline: ['developer'] }, false);
-    const o1 = app.automationService.claim('w1')!;
-    app.automationService.beginStage(r1.id, o1.leaseToken!);
-    app.automationService.fail(r1.id, o1.leaseToken!, 'Worktree lock failure');
+    const t1 = await app.taskService.createTask({ title: 'Fail 1' });
+    await app.taskService.attachPlan({ id: t1.id, planContent: '# Plan 1', actor: 'agent' });
+    const r1 = await app.automationService.enqueue(t1.id, { ...settings, pipeline: ['developer'] }, false);
+    const o1 = (await app.automationService.claim('w1'))!;
+    await app.automationService.beginStage(r1.id, o1.leaseToken!);
+    await app.automationService.fail(r1.id, o1.leaseToken!, 'Worktree lock failure');
 
-    const cardsAfter1 = app.taskService.listTasks({ parentId: feature.id });
+    const cardsAfter1 = await app.taskService.listTasks({ parentId: feature.id });
     assert.equal(cardsAfter1.length, 0);
 
     // 2nd identical failure -> reaches minRepeats=2 -> auto-enqueues meta-graph run!
-    const t2 = app.taskService.createTask({ title: 'Fail 2' });
-    app.taskService.attachPlan({ id: t2.id, planContent: '# Plan 2', actor: 'agent' });
-    const r2 = app.automationService.enqueue(t2.id, { ...settings, pipeline: ['developer'] }, false);
-    const o2 = app.automationService.claim('w1')!;
-    app.automationService.beginStage(r2.id, o2.leaseToken!);
-    app.automationService.fail(r2.id, o2.leaseToken!, 'Worktree lock failure');
+    const t2 = await app.taskService.createTask({ title: 'Fail 2' });
+    await app.taskService.attachPlan({ id: t2.id, planContent: '# Plan 2', actor: 'agent' });
+    const r2 = await app.automationService.enqueue(t2.id, { ...settings, pipeline: ['developer'] }, false);
+    const o2 = (await app.automationService.claim('w1'))!;
+    await app.automationService.beginStage(r2.id, o2.leaseToken!);
+    await app.automationService.fail(r2.id, o2.leaseToken!, 'Worktree lock failure');
 
-    const cards = app.taskService.listTasks({ parentId: feature.id });
+    const cards = await app.taskService.listTasks({ parentId: feature.id });
     assert.equal(cards.length, 1);
     const improvementTaskId = cards[0].id;
-    const metaRuns = app.automationService.list(improvementTaskId);
+    const metaRuns = await app.automationService.list(improvementTaskId);
     assert.equal(metaRuns.length, 1, 'Meta-graph run must be auto-enqueued on K-th repeat');
     assert.equal(metaRuns[0].status, RunStatus.Queued);
     assert.equal(metaRuns[0].settings.workflowGraph?.id, 'preset-self-improvement');
 
     // Recursion guard: failing the improvement task itself must NOT create another improvement card or meta-run
-    const ownedMeta = app.automationService.claim('w1')!;
+    const ownedMeta = (await app.automationService.claim('w1'))!;
     assert.equal(ownedMeta.taskId, improvementTaskId);
-    app.automationService.beginStage(ownedMeta.id, ownedMeta.leaseToken!);
-    app.automationService.fail(ownedMeta.id, ownedMeta.leaseToken!, 'Meta-run failed');
-    assert.equal(app.taskService.listTasks({ parentId: feature.id }).length, 1);
-    assert.equal(app.automationService.list(improvementTaskId).length, 1);
+    await app.automationService.beginStage(ownedMeta.id, ownedMeta.leaseToken!);
+    await app.automationService.fail(ownedMeta.id, ownedMeta.leaseToken!, 'Meta-run failed');
+    assert.equal((await app.taskService.listTasks({ parentId: feature.id })).length, 1);
+    assert.equal((await app.automationService.list(improvementTaskId)).length, 1);
   } finally {
-    app.close();
+    await app.close();
   }
 });
 
-test('SAT-77: applyImprovementProposal creates a task and optionally enqueues self-improvement meta-graph', () => {
-  const app = createContainer({ config: { dbPath: ':memory:' }, logger: new SilentLogger() });
+test('SAT-77: applyImprovementProposal creates a task and optionally enqueues self-improvement meta-graph', async () => {
+  const app = await createContainer({ config: { dbPath: ':memory:' }, logger: new SilentLogger() });
   try {
-    const feature = app.taskService.createTask({ title: 'Улучшения', type: 'feature' });
-    app.automationService.configure({ ...baseSettings(), improvementFeatureId: feature.id });
+    const feature = await app.taskService.createTask({ title: 'Улучшения', type: 'feature' });
+    await app.automationService.configure({ ...baseSettings(), improvementFeatureId: feature.id });
 
-    const createdOnly = app.automationService.applyImprovementProposal({
+    const createdOnly = await app.automationService.applyImprovementProposal({
       kind: 'skill_update',
       causeKey: 'stage-audit:efficiency',
       title: 'Обновить скил чтения файлов',
@@ -87,7 +87,7 @@ test('SAT-77: applyImprovementProposal creates a task and optionally enqueues se
     assert.ok(createdOnly.taskId);
     assert.equal(createdOnly.run, undefined);
 
-    const withMeta = app.automationService.applyImprovementProposal({
+    const withMeta = await app.automationService.applyImprovementProposal({
       kind: 'workflow_tweak',
       causeKey: 'cluster:checks:tester',
       title: 'Добавить pre-check узел',
@@ -98,14 +98,14 @@ test('SAT-77: applyImprovementProposal creates a task and optionally enqueues se
     assert.ok(withMeta.run);
     assert.equal(withMeta.run?.settings.workflowGraph?.id, 'preset-self-improvement');
   } finally {
-    app.close();
+    await app.close();
   }
 });
 
 test('SAT-164: applyImprovementProposal and evaluateSelfImprovement block invalid meta-graph (offline & online) without recursive meta-runs', async () => {
-  const app = createContainer({ config: { dbPath: ':memory:' }, logger: new SilentLogger() });
+  const app = await createContainer({ config: { dbPath: ':memory:' }, logger: new SilentLogger() });
   try {
-    const feature = app.taskService.createTask({ title: 'Контур самоулучшения SAT-164', type: 'feature' });
+    const feature = await app.taskService.createTask({ title: 'Контур самоулучшения SAT-164', type: 'feature' });
     const validRunSettings = {
       ...baseSettings(),
       pipeline: ['developer'],
@@ -125,11 +125,11 @@ test('SAT-164: applyImprovementProposal and evaluateSelfImprovement block invali
       improvementFeatureId: feature.id,
       selfImprovement: { enabled: true, minRepeats: 2, autoEnqueueMeta: true },
     };
-    app.automationService.configure(invalidStaticSettings);
+    await app.automationService.configure(invalidStaticSettings);
 
     // applyImprovementProposal throws VALIDATION_FAILED when static preflight blocks meta-enqueue
-    assert.throws(
-      () => app.automationService.applyImprovementProposal({
+    await assert.rejects(
+      async () => await app.automationService.applyImprovementProposal({
         kind: 'workflow_tweak',
         causeKey: 'sat164:offline-static',
         title: 'Offline invalid proposal',
@@ -138,9 +138,9 @@ test('SAT-164: applyImprovementProposal and evaluateSelfImprovement block invali
       }),
       (err: unknown) => err instanceof TrackerError && err.code === 'VALIDATION_FAILED',
     );
-    const offlineTarget = app.taskService.listTasks({ parentId: feature.id })[0];
+    const offlineTarget = (await app.taskService.listTasks({ parentId: feature.id }))[0];
     assert.ok(offlineTarget);
-    assert.equal(app.automationService.list(offlineTarget.id).length, 0);
+    assert.equal((await app.automationService.list(offlineTarget.id)).length, 0);
 
     // applyImprovementProposalWithPreflight rejects with VALIDATION_FAILED + report
     await assert.rejects(
@@ -158,20 +158,20 @@ test('SAT-164: applyImprovementProposal and evaluateSelfImprovement block invali
         && typeof err.details['report'] === 'object'
         && (err.details['report'] as { ok: boolean }).ok === false,
     );
-    assert.equal(app.automationService.list(offlineTarget.id).length, 0);
+    assert.equal((await app.automationService.list(offlineTarget.id)).length, 0);
 
     // evaluateSelfImprovement on 2 identical failures must not enqueue invalid meta-run or recurse
     for (const label of ['Offline fail 1', 'Offline fail 2']) {
-      const t = app.taskService.createTask({ title: label });
-      app.taskService.attachPlan({ id: t.id, planContent: '# Plan', actor: 'agent' });
-      const r = app.automationService.enqueue(t.id, validRunSettings, false);
-      const o = app.automationService.claim('w-sat164')!;
-      app.automationService.beginStage(r.id, o.leaseToken!);
-      app.automationService.fail(r.id, o.leaseToken!, 'Repeated offline failure');
+      const t = await app.taskService.createTask({ title: label });
+      await app.taskService.attachPlan({ id: t.id, planContent: '# Plan', actor: 'agent' });
+      const r = await app.automationService.enqueue(t.id, validRunSettings, false);
+      const o = (await app.automationService.claim('w-sat164'))!;
+      await app.automationService.beginStage(r.id, o.leaseToken!);
+      await app.automationService.fail(r.id, o.leaseToken!, 'Repeated offline failure');
     }
-    const cardsOffline = app.taskService.listTasks({ parentId: feature.id });
+    const cardsOffline = await app.taskService.listTasks({ parentId: feature.id });
     for (const card of cardsOffline) {
-      assert.equal(app.automationService.list(card.id).length, 0, 'invalid meta-graph must not create runs offline');
+      assert.equal((await app.automationService.list(card.id)).length, 0, 'invalid meta-graph must not create runs offline');
     }
 
     // 2. Online worker + dynamic preflight failure (MODEL_NOT_FOUND in catalog)
@@ -188,14 +188,14 @@ test('SAT-164: applyImprovementProposal and evaluateSelfImprovement block invali
       improvementFeatureId: feature.id,
       selfImprovement: { enabled: true, minRepeats: 2, autoEnqueueMeta: true },
     };
-    app.automationService.configure(missingModelSettings);
-    app.automationService.projects.poll('w-sat164-meta', 'win32');
+    await app.automationService.configure(missingModelSettings);
+    await app.automationService.projects.poll('w-sat164-meta', 'win32');
 
-    const timer = setInterval(() => {
-      const req = app.automationService.projects.poll('w-sat164-meta', 'win32');
+    const timer = setInterval(async () => {
+      const req = await app.automationService.projects.poll('w-sat164-meta', 'win32');
       if (!req || !req.token) return;
       if (req.action === ProjectAction.Models) {
-        app.automationService.projects.complete(req.id, req.token, {
+        await app.automationService.projects.complete(req.id, req.token, {
           path: req.path,
           models: [{ id: 'gpt-5', label: 'GPT-5' }],
         });
@@ -203,33 +203,33 @@ test('SAT-164: applyImprovementProposal and evaluateSelfImprovement block invali
     }, 10);
 
     try {
-      const beforeOnlineCards = app.taskService.listTasks({ parentId: feature.id }).length;
+      const beforeOnlineCards = (await app.taskService.listTasks({ parentId: feature.id })).length;
       for (const label of ['Online fail 1', 'Online fail 2']) {
-        const t = app.taskService.createTask({ title: label });
-        app.taskService.attachPlan({ id: t.id, planContent: '# Plan', actor: 'agent' });
-        const r = app.automationService.enqueue(t.id, validRunSettings, false);
-        const o = app.automationService.claim('w-sat164-meta')!;
-        app.automationService.beginStage(r.id, o.leaseToken!);
-        app.automationService.fail(r.id, o.leaseToken!, 'Repeated online failure');
+        const t = await app.taskService.createTask({ title: label });
+        await app.taskService.attachPlan({ id: t.id, planContent: '# Plan', actor: 'agent' });
+        const r = await app.automationService.enqueue(t.id, validRunSettings, false);
+        const o = (await app.automationService.claim('w-sat164-meta'))!;
+        await app.automationService.beginStage(r.id, o.leaseToken!);
+        await app.automationService.fail(r.id, o.leaseToken!, 'Repeated online failure');
       }
 
       await new Promise(resolve => setTimeout(resolve, 150));
-      const cardsOnline = app.taskService.listTasks({ parentId: feature.id });
+      const cardsOnline = await app.taskService.listTasks({ parentId: feature.id });
       assert.ok(cardsOnline.length <= beforeOnlineCards + 1, 'no recursive improvement cards should be created');
       for (const card of cardsOnline) {
-        assert.equal(app.automationService.list(card.id).length, 0, 'invalid meta-graph must not create runs online');
+        assert.equal((await app.automationService.list(card.id)).length, 0, 'invalid meta-graph must not create runs online');
       }
 
       // Calling evaluateSelfImprovement on an improvement card itself never recurses
       const metaCard = cardsOnline[cardsOnline.length - 1];
       if (metaCard) {
-        const evalRes = app.automationService.evaluateSelfImprovement(metaCard.id);
+        const evalRes = await app.automationService.evaluateSelfImprovement(metaCard.id);
         assert.equal(evalRes.triggered.length, 0);
       }
     } finally {
       clearInterval(timer);
     }
   } finally {
-    app.close();
+    await app.close();
   }
 });

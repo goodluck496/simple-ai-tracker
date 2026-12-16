@@ -57,9 +57,9 @@ function makeSettings(overrides: Partial<AutomationSettings> = {}): AutomationSe
   };
 }
 
-function createProjects(): { close: () => void; projects: ProjectRequests } {
-  const app = createContainer({ config: { dbPath: ':memory:' }, logger: new SilentLogger() });
-  return { close: () => app.close(), projects: app.automationService.projects };
+async function createProjects(): Promise<{ close: () => Promise<void>; projects: ProjectRequests }> {
+  const app = await createContainer({ config: { dbPath: ':memory:' }, logger: new SilentLogger() });
+  return { close: async () => await app.close(), projects: app.automationService.projects };
 }
 
 test('SAT-104: traverses all potential branches (condition, parallel, fallback, cycles) and excludes isolated nodes', async () => {
@@ -139,7 +139,7 @@ test('SAT-104: blocks DeepSeek model on Codex native/ChatGPT and deprecated Anti
 });
 
 test('SAT-104: offline worker produces warning and unverified status without blocking', async () => {
-  const { close, projects } = createProjects();
+  const { close, projects } = await createProjects();
   try {
     const settings = makeSettings({
       agents: [
@@ -164,15 +164,15 @@ test('SAT-104: offline worker produces warning and unverified status without blo
     assert.ok(report.issues.some(i => i.code === 'WORKER_OFFLINE' && i.severity === 'warning'));
     assert.equal(report.profiles[0]?.status, 'unverified');
   } finally {
-    close();
+    await close();
   }
 });
 
 test('SAT-104: online worker verifies model catalog and required MCP tools, deduplicating requests', async () => {
-  const { close, projects } = createProjects();
+  const { close, projects } = await createProjects();
   try {
     // Mark worker online
-    projects.poll('worker-1', 'win32');
+    await projects.poll('worker-1', 'win32');
 
     const settings = makeSettings({
       agents: [
@@ -188,14 +188,14 @@ test('SAT-104: online worker verifies model catalog and required MCP tools, dedu
     });
 
     const handledActions: string[] = [];
-    const timer = setInterval(() => {
-      const req = projects.poll('worker-1', 'win32');
+    const timer = setInterval(async () => {
+      const req = await projects.poll('worker-1', 'win32');
       if (!req || !req.token) return;
       handledActions.push(req.action);
       if (req.action === ProjectAction.Models) {
-        projects.complete(req.id, req.token, { path: req.path, models: [{ id: 'gpt-5', label: 'GPT-5' }] });
+        await projects.complete(req.id, req.token, { path: req.path, models: [{ id: 'gpt-5', label: 'GPT-5' }] });
       } else if (req.action === ProjectAction.ProbeMcp) {
-        projects.complete(req.id, req.token, { path: req.path, mcpTools: ['tool_a'] });
+        await projects.complete(req.id, req.token, { path: req.path, mcpTools: ['tool_a'] });
       }
     }, 10);
 
@@ -219,14 +219,14 @@ test('SAT-104: online worker verifies model catalog and required MCP tools, dedu
       clearInterval(timer);
     }
   } finally {
-    close();
+    await close();
   }
 });
 
 test('SAT-104: online worker probe timeout produces error', async () => {
-  const { close, projects } = createProjects();
+  const { close, projects } = await createProjects();
   try {
-    projects.poll('worker-1', 'win32');
+    await projects.poll('worker-1', 'win32');
     const settings = makeSettings({
       agents: [
         { id: 'dev', name: 'Dev', role: AgentRole.Developer, runner: RunnerId.Codex, model: 'gpt-5', connectionId: 'codex-native', instructions: '' },
@@ -249,14 +249,14 @@ test('SAT-104: online worker probe timeout produces error', async () => {
     assert.equal(report.ok, false);
     assert.ok(report.issues.some(i => i.code === 'MODEL_PROBE_TIMEOUT' && i.severity === 'error'));
   } finally {
-    close();
+    await close();
   }
 });
 
 test('SAT-161: native CLIs without model catalog are marked unverified with MODEL_UNVERIFIED warning without probing Models', async () => {
-  const { close, projects } = createProjects();
+  const { close, projects } = await createProjects();
   try {
-    projects.poll('worker-1', 'win32');
+    await projects.poll('worker-1', 'win32');
     const settings = makeSettings({
       agents: [
         { id: 'dsh', name: 'DSH', role: AgentRole.Developer, runner: RunnerId.DeepSeekHarness, model: 'deepseek/chat', connectionId: 'dsh-native', instructions: '' },
@@ -270,8 +270,8 @@ test('SAT-161: native CLIs without model catalog are marked unverified with MODE
     });
 
     const handledActions: string[] = [];
-    const timer = setInterval(() => {
-      const req = projects.poll('worker-1', 'win32');
+    const timer = setInterval(async () => {
+      const req = await projects.poll('worker-1', 'win32');
       if (!req) return;
       handledActions.push(req.action);
     }, 10);
@@ -298,14 +298,14 @@ test('SAT-161: native CLIs without model catalog are marked unverified with MODE
       clearInterval(timer);
     }
   } finally {
-    close();
+    await close();
   }
 });
 
 test('SAT-161: model probe failure uses MODEL_PROBE_FAILED error code', async () => {
-  const { close, projects } = createProjects();
+  const { close, projects } = await createProjects();
   try {
-    projects.poll('worker-1', 'win32');
+    await projects.poll('worker-1', 'win32');
     const settings = makeSettings({
       agents: [
         { id: 'dev', name: 'Dev', role: AgentRole.Developer, runner: RunnerId.Codex, model: 'gpt-5', connectionId: 'codex-native', instructions: '' },
@@ -316,10 +316,10 @@ test('SAT-161: model probe failure uses MODEL_PROBE_FAILED error code', async ()
       pipeline: ['dev'],
     });
 
-    const timer = setInterval(() => {
-      const req = projects.poll('worker-1', 'win32');
+    const timer = setInterval(async () => {
+      const req = await projects.poll('worker-1', 'win32');
       if (!req || !req.token) return;
-      projects.complete(req.id, req.token, undefined, 'CLI catalog failed');
+      await projects.complete(req.id, req.token, undefined, 'CLI catalog failed');
     }, 10);
 
     try {
@@ -340,17 +340,17 @@ test('SAT-161: model probe failure uses MODEL_PROBE_FAILED error code', async ()
       clearInterval(timer);
     }
   } finally {
-    close();
+    await close();
   }
 });
 
 test('SAT-161: worker disconnect during probe returns fast with WORKER_OFFLINE warning', async () => {
-  const { close, projects } = createProjects();
+  const { close, projects } = await createProjects();
   try {
-    projects.poll('worker-1', 'win32');
+    await projects.poll('worker-1', 'win32');
     let online = true;
     const origStatus = projects.status.bind(projects);
-    projects.status = () => ({ ...origStatus(), online });
+    projects.status = async () => ({ ...(await origStatus()), online });
 
     const settings = makeSettings({
       agents: [
@@ -381,12 +381,12 @@ test('SAT-161: worker disconnect during probe returns fast with WORKER_OFFLINE w
     assert.ok(report.issues.some(i => i.code === 'WORKER_OFFLINE' && i.severity === 'warning'));
     assert.equal(report.profiles[0]?.status, 'unverified');
   } finally {
-    close();
+    await close();
   }
 });
 
 test('SAT-161: offline worker still blocks when static errors exist', async () => {
-  const { close, projects } = createProjects();
+  const { close, projects } = await createProjects();
   try {
     const settings = makeSettings({
       agents: [
@@ -410,7 +410,7 @@ test('SAT-161: offline worker still blocks when static errors exist', async () =
     assert.equal(report.workerOnline, false);
     assert.ok(report.issues.some(i => i.code === 'MODEL_INCOMPATIBLE' && i.severity === 'error'));
   } finally {
-    close();
+    await close();
   }
 });
 
@@ -445,20 +445,20 @@ test('SAT-161: snapshotId reflects workerOnline, workspaceId, and mcp.tools, and
   assert.notEqual(snapBase, snapOtherTools, 'mcp.tools must affect snapshotId');
 
   // Verify end-to-end launchPreflight -> enqueue CONFLICT when workerOnline or mcp.tools changes
-  const app = createContainer({ config: { dbPath: ':memory:' }, logger: new SilentLogger() });
+  const app = await createContainer({ config: { dbPath: ':memory:' }, logger: new SilentLogger() });
   try {
-    app.automationService.configure(baseSettings);
-    const created = app.taskService.createTask({ title: 'Preflight conflict test' });
-    app.taskService.attachPlan({ id: created.id, planContent: 'Plan content' });
+    await app.automationService.configure(baseSettings);
+    const created = await app.taskService.createTask({ title: 'Preflight conflict test' });
+    await app.taskService.attachPlan({ id: created.id, planContent: 'Plan content' });
 
     // Worker offline during preflight -> snapshotId has workerOnline: false
     const report = await app.automationService.launchPreflight(created.id, undefined, { skipWorkerProbes: true });
     assert.equal(report.ok, true);
 
     // Worker comes online before enqueue -> workerOnline changed -> CONFLICT
-    app.automationService.projects.poll('worker-1', 'win32');
-    assert.throws(
-      () => app.automationService.enqueue(created.id, undefined, true, report.snapshotId),
+    await app.automationService.projects.poll('worker-1', 'win32');
+    await assert.rejects(
+      async () => await app.automationService.enqueue(created.id, undefined, true, report.snapshotId),
       (err: unknown) => err instanceof TrackerError && err.code === 'CONFLICT',
     );
 
@@ -468,24 +468,24 @@ test('SAT-161: snapshotId reflects workerOnline, workspaceId, and mcp.tools, and
       ...baseSettings,
       mcpServers: [{ ...baseSettings.mcpServers![0], tools: ['tool_b'] }],
     };
-    assert.throws(
-      () => app.automationService.enqueue(created.id, modifiedDraft, true, reportOnline.snapshotId),
+    await assert.rejects(
+      async () => await app.automationService.enqueue(created.id, modifiedDraft, true, reportOnline.snapshotId),
       (err: unknown) => err instanceof TrackerError && err.code === 'CONFLICT',
     );
 
     // Unchanged state succeeds with matching snapshotId
-    const run = app.automationService.enqueue(created.id, undefined, true, reportOnline.snapshotId);
+    const run = await app.automationService.enqueue(created.id, undefined, true, reportOnline.snapshotId);
     assert.equal(run.taskId, created.id);
   } finally {
-    app.close();
+    await app.close();
   }
 });
 
 test('SAT-162: enqueueWithPreflight, enqueueBatchWithPreflight, restartWithPreflight and applyImprovementProposalWithPreflight include report in error details and block invalid runs', async () => {
-  const app = createContainer({ config: { dbPath: ':memory:' }, logger: new SilentLogger() });
+  const app = await createContainer({ config: { dbPath: ':memory:' }, logger: new SilentLogger() });
   try {
-    const task1 = app.taskService.createTask({ title: 'Invalid route task 1', status: TaskStatus.Ready });
-    const task2 = app.taskService.createTask({ title: 'Invalid route task 2', status: TaskStatus.Ready });
+    const task1 = await app.taskService.createTask({ title: 'Invalid route task 1', status: TaskStatus.Ready });
+    const task2 = await app.taskService.createTask({ title: 'Invalid route task 2', status: TaskStatus.Ready });
 
     const invalidSettings: AutomationSettings = {
       ...DEFAULT_AUTOMATION_SETTINGS,
@@ -556,11 +556,11 @@ test('SAT-162: enqueueWithPreflight, enqueueBatchWithPreflight, restartWithPrefl
       ],
       pipeline: ['analyst', 'dev'],
     };
-    app.automationService.configure(validSettings);
+    await app.automationService.configure(validSettings);
     const createdRun = await app.automationService.enqueueWithPreflight(task1.id, validSettings, false);
-    app.automationService.cancel(createdRun.id);
+    await app.automationService.cancel(createdRun.id);
 
-    app.automationService.configure({
+    await app.automationService.configure({
       ...validSettings,
       agents: validSettings.agents.map(a => ({ ...a, model: 'gemini-3.8-flash-low' })),
     });
@@ -571,10 +571,10 @@ test('SAT-162: enqueueWithPreflight, enqueueBatchWithPreflight, restartWithPrefl
         && err.code === 'VALIDATION_FAILED'
         && typeof err.details['report'] === 'object',
     );
-    assert.equal(app.automationService.list(task1.id).length, 1);
+    assert.equal((await app.automationService.list(task1.id)).length, 1);
 
     // applyImprovementProposalWithPreflight blocks meta-enqueue when preflight fails and leaves card untouched
-    const target = app.taskService.createTask({ title: 'Meta target', status: TaskStatus.Backlog });
+    const target = await app.taskService.createTask({ title: 'Meta target', status: TaskStatus.Backlog });
     await assert.rejects(
       () => app.automationService.applyImprovementProposalWithPreflight({
         kind: 'repeated_failure',
@@ -588,15 +588,15 @@ test('SAT-162: enqueueWithPreflight, enqueueBatchWithPreflight, restartWithPrefl
         && err.code === 'VALIDATION_FAILED'
         && typeof err.details['report'] === 'object',
     );
-    assert.equal(app.automationService.list(target.id).length, 0);
-    assert.equal(app.taskService.getTaskCard(target.id).status, TaskStatus.Backlog);
+    assert.equal((await app.automationService.list(target.id)).length, 0);
+    assert.equal((await app.taskService.getTaskCard(target.id)).status, TaskStatus.Backlog);
   } finally {
-    app.close();
+    await app.close();
   }
 });
 
 test('SAT-162: background autoEnqueue uses preflight gateway (offline static check + online async dedup)', async () => {
-  const app = createContainer({ config: { dbPath: ':memory:' }, logger: new SilentLogger() });
+  const app = await createContainer({ config: { dbPath: ':memory:' }, logger: new SilentLogger() });
   try {
     const invalidSettings: AutomationSettings = {
       ...DEFAULT_AUTOMATION_SETTINGS,
@@ -618,27 +618,27 @@ test('SAT-162: background autoEnqueue uses preflight gateway (offline static che
       ],
       pipeline: ['analyst'],
     };
-    app.automationService.configure(invalidSettings);
+    await app.automationService.configure(invalidSettings);
 
     // Offline worker: static preflight blocks autoEnqueue without creating run or changing status
-    const offlineTask = app.taskService.createTask({ title: 'Offline auto task', status: TaskStatus.Ready });
-    const offlineRuns = app.automationService.handleTaskChanged(offlineTask.id, 'status');
+    const offlineTask = await app.taskService.createTask({ title: 'Offline auto task', status: TaskStatus.Ready });
+    const offlineRuns = await app.automationService.handleTaskChanged(offlineTask.id, 'status');
     assert.equal(offlineRuns.length, 0);
-    assert.equal(app.automationService.list(offlineTask.id).length, 0);
-    assert.equal(app.taskService.getTaskCard(offlineTask.id).status, TaskStatus.Ready);
+    assert.equal((await app.automationService.list(offlineTask.id)).length, 0);
+    assert.equal((await app.taskService.getTaskCard(offlineTask.id)).status, TaskStatus.Ready);
 
     // Online worker: async preflight gateway deduplicates by taskId and swallows preflight rejection
-    app.automationService.projects.poll('worker-online-sat162');
-    const onlineTask = app.taskService.createTask({ title: 'Online auto task', status: TaskStatus.Ready });
-    const first = app.automationService.handleTaskChanged(onlineTask.id, 'status');
-    const second = app.automationService.handleTaskChanged(onlineTask.id, 'status');
+    await app.automationService.projects.poll('worker-online-sat162');
+    const onlineTask = await app.taskService.createTask({ title: 'Online auto task', status: TaskStatus.Ready });
+    const first = await app.automationService.handleTaskChanged(onlineTask.id, 'status');
+    const second = await app.automationService.handleTaskChanged(onlineTask.id, 'status');
     assert.equal(first.length, 0);
     assert.equal(second.length, 0);
     await new Promise(resolve => setTimeout(resolve, 100));
-    assert.equal(app.automationService.list(onlineTask.id).length, 0);
-    assert.equal(app.taskService.getTaskCard(onlineTask.id).status, TaskStatus.Ready);
+    assert.equal((await app.automationService.list(onlineTask.id)).length, 0);
+    assert.equal((await app.taskService.getTaskCard(onlineTask.id)).status, TaskStatus.Ready);
   } finally {
-    app.close();
+    await app.close();
   }
 });
 
@@ -701,10 +701,10 @@ test('SAT-164: DeepSeek on Codex with authMode=chatgpt is blocked with MODEL_INC
 });
 
 test('SAT-164: preflight never triggers model generation or MCP tool execution and creates no runs', async () => {
-  const app = createContainer({ config: { dbPath: ':memory:' }, logger: new SilentLogger() });
+  const app = await createContainer({ config: { dbPath: ':memory:' }, logger: new SilentLogger() });
   try {
     const projects = app.automationService.projects;
-    projects.poll('worker-1', 'win32');
+    await projects.poll('worker-1', 'win32');
 
     const settings = makeSettings({
       agents: [
@@ -722,19 +722,19 @@ test('SAT-164: preflight never triggers model generation or MCP tool execution a
       ],
       pipeline: ['dev', 'claude', 'dsh'],
     });
-    app.automationService.configure(settings);
-    const task = app.taskService.createTask({ title: 'No side effects preflight', status: TaskStatus.Ready });
-    app.taskService.attachPlan({ id: task.id, planContent: 'Plan' });
+    await app.automationService.configure(settings);
+    const task = await app.taskService.createTask({ title: 'No side effects preflight', status: TaskStatus.Ready });
+    await app.taskService.attachPlan({ id: task.id, planContent: 'Plan' });
 
     const observedActions: Array<{ action: ProjectAction; runner?: string; mcpName?: string }> = [];
-    const timer = setInterval(() => {
-      const req = projects.poll('worker-1', 'win32');
+    const timer = setInterval(async () => {
+      const req = await projects.poll('worker-1', 'win32');
       if (!req || !req.token) return;
       observedActions.push({ action: req.action, runner: req.catalog?.runner, mcpName: req.mcp?.name });
       if (req.action === ProjectAction.Models) {
-        projects.complete(req.id, req.token, { path: req.path, models: [{ id: 'gpt-5', label: 'GPT-5' }] });
+        await projects.complete(req.id, req.token, { path: req.path, models: [{ id: 'gpt-5', label: 'GPT-5' }] });
       } else if (req.action === ProjectAction.ProbeMcp) {
-        projects.complete(req.id, req.token, { path: req.path, mcpTools: ['read_only_probe'] });
+        await projects.complete(req.id, req.token, { path: req.path, mcpTools: ['read_only_probe'] });
       }
     }, 10);
 
@@ -758,23 +758,23 @@ test('SAT-164: preflight never triggers model generation or MCP tool execution a
       assert.equal(report.profiles.find(p => p.id === 'dsh')?.status, 'unverified');
       assert.equal(report.issues.filter(i => i.code === 'MODEL_UNVERIFIED' && i.severity === 'warning').length, 2);
       // No runs created and task state untouched
-      assert.equal(app.automationService.list(task.id).length, 0);
-      assert.equal(app.taskService.getTaskCard(task.id).status, TaskStatus.Ready);
+      assert.equal((await app.automationService.list(task.id)).length, 0);
+      assert.equal((await app.taskService.getTaskCard(task.id)).status, TaskStatus.Ready);
     } finally {
       clearInterval(timer);
     }
   } finally {
-    app.close();
+    await app.close();
   }
 });
 
 test('SAT-164: worker disconnect during MCP probe returns fast with WORKER_OFFLINE warning and unverified MCP', async () => {
-  const { close, projects } = createProjects();
+  const { close, projects } = await createProjects();
   try {
-    projects.poll('worker-1', 'win32');
+    await projects.poll('worker-1', 'win32');
     let online = true;
     const origStatus = projects.status.bind(projects);
-    projects.status = () => ({ ...origStatus(), online });
+    projects.status = async () => ({ ...(await origStatus()), online });
 
     const settings = makeSettings({
       agents: [
@@ -808,12 +808,12 @@ test('SAT-164: worker disconnect during MCP probe returns fast with WORKER_OFFLI
     assert.ok(report.issues.some(i => i.code === 'WORKER_OFFLINE' && i.severity === 'warning'));
     assert.equal(report.requiredMcps[0]?.status, 'unverified');
   } finally {
-    close();
+    await close();
   }
 });
 
 test('SAT-164: offline worker blocks missing connection and invalid static config errors', async () => {
-  const { close, projects } = createProjects();
+  const { close, projects } = await createProjects();
   try {
     const settings = makeSettings({
       agents: [
@@ -835,6 +835,6 @@ test('SAT-164: offline worker blocks missing connection and invalid static confi
     assert.equal(report.workerOnline, false);
     assert.ok(report.issues.some(i => i.severity === 'error'));
   } finally {
-    close();
+    await close();
   }
 });

@@ -279,20 +279,20 @@ async function awaitProjectRequest(
 ): Promise<{ ok: true; request: ProjectRequest } | { ok: false; timedOut: boolean; workerOffline?: boolean; error: string }> {
   let req: ProjectRequest;
   try {
-    req = projects.enqueue(input, true);
+    req = (await projects.enqueue(input, true));
   } catch (err) {
     return { ok: false, timedOut: false, error: err instanceof Error ? err.message : String(err) };
   }
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
-    const current = projects.get(req.id);
+    const current = await projects.get(req.id);
     if (current.status === ProjectRequestStatus.Completed) {
       return { ok: true, request: current };
     }
     if (current.status === ProjectRequestStatus.Failed) {
       return { ok: false, timedOut: false, error: current.error || 'Запрос к воркеру завершился с ошибкой.' };
     }
-    if (!projects.status().online) {
+    if (!(await projects.status()).online) {
       return {
         ok: false,
         timedOut: false,
@@ -311,7 +311,7 @@ export async function runLaunchPreflight(options: LaunchPreflightOptions): Promi
   const pollIntervalMs = options.pollIntervalMs ?? DEFAULT_POLL_INTERVAL_MS;
   const maxConcurrency = options.maxConcurrency ?? DEFAULT_MAX_CONCURRENCY;
 
-  const hostStatus = projects?.status();
+  const hostStatus = await projects?.status();
   const workerOnline = !!hostStatus?.online;
   let effectiveWorkerOnline = workerOnline;
   const workerId = hostStatus?.workerId;

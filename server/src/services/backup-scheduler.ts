@@ -35,15 +35,15 @@ export class BackupScheduler {
     private readonly logger?: Logger,
   ) {}
 
-  public start(): void {
+  public async start(): Promise<void> {
     if (!this.options.enabled) {
       this.logger?.info('Автоматические бэкапы отключены (SAT_BACKUP_ENABLED=false)');
       return;
     }
-    this.runOnce('startup');
+    await this.runOnce('startup');
 
     const intervalMs = Math.max(MIN_INTERVAL_HOURS, this.options.intervalHours) * 60 * 60 * 1000;
-    this.timer = setInterval(() => this.runOnce('scheduled'), intervalMs);
+    this.timer = setInterval(async () => await this.runOnce('scheduled'), intervalMs);
     this.timer.unref?.();
   }
 
@@ -74,13 +74,13 @@ export class BackupScheduler {
   }
 
   /** Выполняет один цикл «бэкап + ротация». Возвращает имя созданного бэкапа. */
-  public runOnce(reason: string, now?: Date): string | null {
+  public async runOnce(reason: string, now?: Date): Promise<string | null> {
     if (!this.shouldCreate(now)) {
       this.logger?.debug('Бэкап пропущен: сработал лимит расписания', { reason });
       return null;
     }
     try {
-      const record = this.backup.create(reason);
+      const record = await this.backup.create(reason);
       this.backup.prune(this.options.keep);
       return record.name;
     } catch (error) {

@@ -27,57 +27,57 @@ export function automationToolDefinitions(): McpToolDefinition[] {
   }));
 }
 
-export function dispatchAutomationTool(app: AppContainer, name: string, args: Args): McpTextResult | Promise<McpTextResult> | undefined {
+export async function dispatchAutomationTool(app: AppContainer, name: string, args: Args): Promise<McpTextResult | Promise<McpTextResult> | undefined> {
   const service = app.automationService;
   const id = () => requireString(args, 'id');
   const token = () => requireString(args, 'leaseToken');
   switch (name) {
-    case AutomationTool.Configure: return json(service.configure(args['settings']));
-    case AutomationTool.Settings: return json(service.settings());
-    case AutomationTool.TaskTeam: return json(service.taskTeam(requireString(args, 'taskId'), args['phase'] === 'reset' ? null : args['settings']));
-    case AutomationTool.HostStatus: return json(service.projects.status());
-    case AutomationTool.WorkerStart: return json(service.projects.enqueue({ action: 'start-worker', path: '' }));
-    case AutomationTool.WorkerStop: return json(service.projects.enqueue({ action: 'stop-worker', path: '' }));
+    case AutomationTool.Configure: return json((await service.configure(args['settings'])));
+    case AutomationTool.Settings: return json((await service.settings()));
+    case AutomationTool.TaskTeam: return json((await service.taskTeam(requireString(args, 'taskId'), args['phase'] === 'reset' ? null : args['settings'])));
+    case AutomationTool.HostStatus: return json((await service.projects.status()));
+    case AutomationTool.WorkerStart: return json((await service.projects.enqueue({ action: 'start-worker', path: '' })));
+    case AutomationTool.WorkerStop: return json((await service.projects.enqueue({ action: 'stop-worker', path: '' })));
     case AutomationTool.HostPoll:
-      return json(service.projects.poll(
+      return json((await service.projects.poll(
         requireString(args, 'workerId'),
         asString(args, 'platform'),
         (args['result'] as { execution?: ExecutionStatus } | undefined)?.execution,
         (args['result'] as { mcpSecretPublicKey?: string } | undefined)?.mcpSecretPublicKey,
-      ));
+      )));
     case AutomationTool.HostComplete:
-      service.completeHost(id(), token(), args['result'] as ProjectResult | undefined, asString(args, 'error'));
+      await service.completeHost(id(), token(), args['result'] as ProjectResult | undefined, asString(args, 'error'));
       return json({ ok: true });
-    case AutomationTool.ListRuns: return json(service.list(asString(args, 'taskId')));
-    case AutomationTool.GetRun: return json(service.detail(id()));
-    case AutomationTool.History: return json(service.queue(true, asString(args, 'taskId')));
-    case AutomationTool.Archive: service.hide(id()); return json({ ok: true });
-    case AutomationTool.Cleanup: return json(service.cleanup(id(), (args['result'] as { discard?: boolean } | undefined)?.discard === true));
-    case AutomationTool.Delete: service.deleteRun(id(), asBoolean(args, 'force')); return json({ ok: true });
+    case AutomationTool.ListRuns: return json((await service.list(asString(args, 'taskId'))));
+    case AutomationTool.GetRun: return json((await service.detail(id())));
+    case AutomationTool.History: return json((await service.queue(true, asString(args, 'taskId'))));
+    case AutomationTool.Archive: await service.hide(id()); return json({ ok: true });
+    case AutomationTool.Cleanup: return json((await service.cleanup(id(), (args['result'] as { discard?: boolean } | undefined)?.discard === true)));
+    case AutomationTool.Delete: await service.deleteRun(id(), asBoolean(args, 'force')); return json({ ok: true });
     case AutomationTool.Enqueue: return service.enqueueWithPreflight(requireString(args, 'taskId'), args['settings'], false).then(json);
     case AutomationTool.EnqueueBatch: return service.enqueueBatchWithPreflight(args['taskIds'], args['settings'], args['requestId']).then(runs => json({ runs }));
-    case AutomationTool.ExtendBudget: return json(service.extendBudget(id(), args['settings']));
+    case AutomationTool.ExtendBudget: return json((await service.extendBudget(id(), args['settings'])));
     case AutomationTool.Claim: {
       const worker = requireString(args, 'workerId');
-      const claimed = service.claim(worker);
+      const claimed = await service.claim(worker);
       if (!claimed && args.phase === 'wait' && app.db.waitForQueue) {
-        return app.db.waitForQueue().then(() => json(service.claim(worker)));
+        return app.db.waitForQueue().then(async () => json((await service.claim(worker))));
       }
       return json(claimed);
     }
-    case AutomationTool.Heartbeat: return json(service.heartbeat(id(), token(), args['phase'] === 'recovery', args['phase'] === 'publish'));
-    case AutomationTool.Progress: service.progress(id(), token(), requireString(args, 'text'), asString(args, 'phase') as RunPhase | undefined); return json({ ok: true });
-    case AutomationTool.BeginStage: return json(service.beginWorkerStage(id(), token(), args['phase'] === 'resolver', args['result'] as import('../../../shared/automation/agent-context.js').AgentContextInput | undefined));
-    case AutomationTool.Checkout: service.checkout(id(), token(), args['result']); return json({ ok: true });
-    case AutomationTool.ReviewEvidence: return json(service.reviewEvidence(id(), token()));
-    case AutomationTool.StageSkills: return json(service.stageSkills(id(), token()));
-    case AutomationTool.StageAudit: service.recordStageAudit(args['record'] as StageAuditRecord); return json({ ok: true });
-    case AutomationTool.Integration: service.integration(id(), token(), args['result']); return json({ ok: true });
-    case AutomationTool.CheckExecution: return json(service.checkExecution(id(), token(), args['result'], args['phase'] === 'begin'));
-    case AutomationTool.Usage: service.usage(id(), token(), requireString(args, 'attemptId'), args['usage'], args['finished'] === true); return json({ ok: true });
-    case AutomationTool.Checkpoint: return json(service.checkpoint(id(), token(), requireString(args, 'attemptId'), args['result']));
+    case AutomationTool.Heartbeat: return json((await service.heartbeat(id(), token(), args['phase'] === 'recovery', args['phase'] === 'publish')));
+    case AutomationTool.Progress: await service.progress(id(), token(), requireString(args, 'text'), asString(args, 'phase') as RunPhase | undefined); return json({ ok: true });
+    case AutomationTool.BeginStage: return json((await service.beginWorkerStage(id(), token(), args['phase'] === 'resolver', args['result'] as import('../../../shared/automation/agent-context.js').AgentContextInput | undefined)));
+    case AutomationTool.Checkout: await service.checkout(id(), token(), args['result']); return json({ ok: true });
+    case AutomationTool.ReviewEvidence: return json((await service.reviewEvidence(id(), token())));
+    case AutomationTool.StageSkills: return json((await service.stageSkills(id(), token())));
+    case AutomationTool.StageAudit: await service.recordStageAudit(args['record'] as StageAuditRecord); return json({ ok: true });
+    case AutomationTool.Integration: await service.integration(id(), token(), args['result']); return json({ ok: true });
+    case AutomationTool.CheckExecution: return json((await service.checkExecution(id(), token(), args['result'], args['phase'] === 'begin')));
+    case AutomationTool.Usage: await service.usage(id(), token(), requireString(args, 'attemptId'), args['usage'], args['finished'] === true); return json({ ok: true });
+    case AutomationTool.Checkpoint: return json((await service.checkpoint(id(), token(), requireString(args, 'attemptId'), args['result'])));
     case AutomationTool.CompleteWorkflowNode:
-      return json(service.completeWorkflowNode(id(), token(), requireString(args, 'branch'), requireString(args, 'commitSha'), args['result']));
+      return json((await service.completeWorkflowNode(id(), token(), requireString(args, 'branch'), requireString(args, 'commitSha'), args['result'])));
     case AutomationTool.CompleteStage: {
       const result = args['result'] as {
         screenshots?: unknown; checkFailed?: unknown; checkIds?: string[]; criterionImages?: unknown;
@@ -89,13 +89,13 @@ export function dispatchAutomationTool(app: AppContainer, name: string, args: Ar
         result?.screenshots, result?.checkFailed === true, result?.checkIds, result?.criterionImages,
       ] as const;
       return json(Array.isArray(result?.workflowReceipts)
-        ? service.completeWorkerStage([...completion], result.workflowReceipts, result?.saboteur)
-        : service.completeStage(...completion, undefined, result?.saboteur));
+        ? (await service.completeWorkerStage([...completion], result.workflowReceipts, result?.saboteur))
+        : (await service.completeStage(...completion, undefined, result?.saboteur)));
     }
-    case AutomationTool.Fail: service.fail(id(), token(), requireString(args, 'text'), asString(args, 'error'), args['result']); return json({ ok: true });
-    case AutomationTool.Cancel: service.cancel(id()); return json({ ok: true });
-    case AutomationTool.Resume: return json(service.resume(id()));
-    case AutomationTool.Merged: service.merged(id(), token()); return json({ ok: true });
+    case AutomationTool.Fail: await service.fail(id(), token(), requireString(args, 'text'), asString(args, 'error'), args['result']); return json({ ok: true });
+    case AutomationTool.Cancel: await service.cancel(id()); return json({ ok: true });
+    case AutomationTool.Resume: return json((await service.resume(id())));
+    case AutomationTool.Merged: await service.merged(id(), token()); return json({ ok: true });
     default: return undefined;
   }
 }

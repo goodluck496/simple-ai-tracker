@@ -42,34 +42,34 @@ test('preview patch applies over the current base without moving HEAD and rolls 
 });
 
 test('host mailbox fences ownership and expires offline requests', async () => {
-  const app = createContainer({ config: { dbPath: ':memory:' }, logger: new SilentLogger() });
+  const app = await createContainer({ config: { dbPath: ':memory:' }, logger: new SilentLogger() });
   try {
     const registry = new TrackerToolRegistry(app);
     let now = Date.now();
     const mailbox = new ProjectRequests(app.repos.meta, app.db, () => now);
-    const request = mailbox.enqueue({ action: ProjectAction.Browse, path: '' });
-    assert.equal(mailbox.status().online, false);
-    const claimed = mailbox.poll('host-1')!;
-    assert.equal(mailbox.status().online, true);
-    assert.equal(mailbox.get(request.id).token, undefined);
-    assert.throws(() => mailbox.complete(request.id, 'wrong', { path: 'no' }), /другому worker/);
-    assert.equal(mailbox.poll('host-2'), null);
-    mailbox.complete(request.id, claimed.token!, { path: 'ok' });
-    assert.equal(mailbox.get(request.id).status, ProjectRequestStatus.Completed);
-    const offline = mailbox.enqueue({ action: ProjectAction.Inspect, path: '/missing' });
+    const request = await mailbox.enqueue({ action: ProjectAction.Browse, path: '' });
+    assert.equal((await mailbox.status()).online, false);
+    const claimed = (await mailbox.poll('host-1'))!;
+    assert.equal((await mailbox.status()).online, true);
+    assert.equal((await mailbox.get(request.id)).token, undefined);
+    await assert.rejects(async () => await mailbox.complete(request.id, 'wrong', { path: 'no' }), /другому worker/);
+    assert.equal((await mailbox.poll('host-2')), null);
+    await mailbox.complete(request.id, claimed.token!, { path: 'ok' });
+    assert.equal((await mailbox.get(request.id)).status, ProjectRequestStatus.Completed);
+    const offline = await mailbox.enqueue({ action: ProjectAction.Inspect, path: '/missing' });
     now += PROJECT_LIMITS.requestMs + 1;
-    assert.equal(mailbox.get(offline.id).status, ProjectRequestStatus.Failed);
-    assert.equal(mailbox.poll('host-1'), null, 'Expired request cannot run later');
+    assert.equal((await mailbox.get(offline.id)).status, ProjectRequestStatus.Failed);
+    assert.equal((await mailbox.poll('host-1')), null, 'Expired request cannot run later');
     assert.ok(registry.definitions().some((entry) => entry.name.endsWith('host_complete') && 'result' in (entry.inputSchema.properties ?? {})));
-  } finally { app.close(); }
+  } finally { await app.close(); }
 });
 
 test('manual build and deploy use the saved checkout and its package scripts', async () => {
   const fixture = await gitFixture();
-  const app = createContainer({ config: { dbPath: ':memory:' }, logger: new SilentLogger() });
+  const app = await createContainer({ config: { dbPath: ':memory:' }, logger: new SilentLogger() });
   try {
     const service = app.automationService;
-    service.configure({ ...service.settings(), repositoryPath: fixture.repository });
+    await service.configure({ ...(await service.settings()), repositoryPath: fixture.repository });
     const mailbox = service.projects;
     const registry = new TrackerToolRegistry(app);
     const worker = new ProjectWorker({ async call<T>(name: string, args?: Record<string, unknown>): Promise<T> {
@@ -79,29 +79,29 @@ test('manual build and deploy use the saved checkout and its package scripts', a
       return JSON.parse(content.text) as T;
     } }, 'script-host');
 
-    assert.throws(() => service.requestProjectScript(fixture.repository, 'build'), /не подключён/);
+    await assert.rejects(async () => await service.requestProjectScript(fixture.repository, 'build'), /не подключён/);
     await worker.tick();
-    assert.throws(() => service.requestProjectScript(fixture.repository + '-other', 'build'), /Сохраните путь/);
-    assert.throws(() => service.requestProjectScript(fixture.repository, 'test'), /build или deploy/);
+    await assert.rejects(async () => await service.requestProjectScript(fixture.repository + '-other', 'build'), /Сохраните путь/);
+    await assert.rejects(async () => await service.requestProjectScript(fixture.repository, 'test'), /build или deploy/);
     const manifest = path.join(fixture.repository, 'package.json');
     await writeFile(manifest, JSON.stringify({ scripts: { build: 'node -p "41 + 1"' } }));
 
-    const build = service.requestProjectScript(fixture.repository, 'build');
-    assert.throws(() => service.requestProjectScript(fixture.repository, 'build'), /ещё выполняется/);
+    const build = await service.requestProjectScript(fixture.repository, 'build');
+    await assert.rejects(async () => await service.requestProjectScript(fixture.repository, 'build'), /ещё выполняется/);
     await worker.tick();
-    assert.match(mailbox.get(build.id).result?.scriptOutput ?? '', /\b42\b/);
+    assert.match((await mailbox.get(build.id)).result?.scriptOutput ?? '', /\b42\b/);
 
-    const missing = service.requestProjectScript(fixture.repository, 'deploy');
+    const missing = await service.requestProjectScript(fixture.repository, 'deploy');
     await worker.tick();
-    assert.equal(mailbox.get(missing.id).status, ProjectRequestStatus.Failed);
-    assert.match(mailbox.get(missing.id).error ?? '', /отсутствует скрипт deploy/);
+    assert.equal((await mailbox.get(missing.id)).status, ProjectRequestStatus.Failed);
+    assert.match((await mailbox.get(missing.id)).error ?? '', /отсутствует скрипт deploy/);
 
     await writeFile(manifest, JSON.stringify({ scripts: { deploy: 'node -p "6 * 7"' } }));
-    const deploy = service.requestProjectScript(fixture.repository, 'deploy');
+    const deploy = await service.requestProjectScript(fixture.repository, 'deploy');
     await worker.tick();
-    assert.equal(mailbox.get(deploy.id).status, ProjectRequestStatus.Completed);
-    assert.match(mailbox.get(deploy.id).result?.scriptOutput ?? '', /\b42\b/);
-  } finally { app.close(); await fixture.dispose(); }
+    assert.equal((await mailbox.get(deploy.id)).status, ProjectRequestStatus.Completed);
+    assert.match((await mailbox.get(deploy.id)).result?.scriptOutput ?? '', /\b42\b/);
+  } finally { await app.close(); await fixture.dispose(); }
 });
 
 test('selecting a package.json scopes scripts and branch research to that application', async () => {
@@ -136,7 +136,7 @@ test('selecting a package.json scopes scripts and branch research to that applic
 
 test('host worker browses folders, reads branches/scripts and creates branch without checkout or overwriting', async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), 'sat-host-project-'));
-  const app = createContainer({ config: { dbPath: ':memory:' }, logger: new SilentLogger() });
+  const app = await createContainer({ config: { dbPath: ':memory:' }, logger: new SilentLogger() });
   try {
     const repo = path.join(root, 'project with spaces'); await mkdir(repo);
     const executor = new ProcessExecutor();
@@ -154,14 +154,14 @@ test('host worker browses folders, reads branches/scripts and creates branch wit
     assert.equal((await pickerWorker.execute({ action: ProjectAction.PickFolder, path: '' })).path, repo);
     const cancelledWorker = new ProjectWorker({ async call<T>(): Promise<T> { throw new Error('not called'); } }, 'picker-fixture', { async pick() { return null; } });
     assert.deepEqual(await cancelledWorker.execute({ action: ProjectAction.PickFolder, path: 'keep-this' }), { path: 'keep-this', cancelled: true });
-    const request = app.automationService.projects.enqueue({ action: ProjectAction.Browse, path: root }); await worker.tick();
-    assert.ok(app.automationService.projects.get(request.id).result!.directories!.some((entry) => entry.name === 'project with spaces'));
+    const request = await app.automationService.projects.enqueue({ action: ProjectAction.Browse, path: root }); await worker.tick();
+    assert.ok((await app.automationService.projects.get(request.id)).result!.directories!.some((entry) => entry.name === 'project with spaces'));
     const inspected = await worker.execute({ action: ProjectAction.Inspect, path: repo });
     assert.deepEqual(inspected.branches, ['main']); assert.deepEqual(inspected.scripts, ['test', 'build:web']);
     assert.deepEqual(inspected.scriptBodies, { test: 'node --test', 'build:web': 'echo build' });
-    const create = app.automationService.projects.enqueue({ action: ProjectAction.CreateBranch, path: repo, baseBranch: 'main', newBranch: 'feature/selected' });
+    const create = await app.automationService.projects.enqueue({ action: ProjectAction.CreateBranch, path: repo, baseBranch: 'main', newBranch: 'feature/selected' });
     await worker.tick();
-    const result = app.automationService.projects.get(create.id);
+    const result = await app.automationService.projects.get(create.id);
     assert.equal(result.status, ProjectRequestStatus.Completed);
     assert.ok(result.result!.branches!.includes('feature/selected'));
     assert.equal((await git(['branch', '--show-current'])).trim(), 'main');
@@ -176,15 +176,15 @@ test('host worker browses folders, reads branches/scripts and creates branch wit
     await git(['switch', 'feature/selected']);
     await writeFile(path.join(repo, 'package.json'), JSON.stringify({ scripts: { dirty: 'echo local' } }));
     const status = await git(['status', '--porcelain']);
-    const research = app.automationService.projects.enqueue({ action: ProjectAction.Research, path: repo, baseBranch: 'main' });
+    const research = await app.automationService.projects.enqueue({ action: ProjectAction.Research, path: repo, baseBranch: 'main' });
     await worker.tick();
-    const passport = app.automationService.projects.get(research.id).result?.passport;
+    const passport = (await app.automationService.projects.get(research.id)).result?.passport;
     assert.equal(passport?.commit, commit);
     assert.deepEqual(passport.skills, ['skills/debug/SKILL.md']);
     assert.ok(passport.development.includes('AGENTS.md'));
     assert.deepEqual(passport.commands, [{ source: 'package.json', names: ['test', 'build:web'] }]);
-    assert.deepEqual(new ProjectRequests(app.repos.meta, app.db).passport(), passport);
+    assert.deepEqual((await new ProjectRequests(app.repos.meta, app.db).passport()), passport);
     assert.equal(await git(['status', '--porcelain']), status);
     assert.equal((await git(['branch', '--show-current'])).trim(), 'feature/selected');
-  } finally { app.close(); await rm(root, { recursive: true, force: true }); }
+  } finally { await app.close(); await rm(root, { recursive: true, force: true }); }
 });

@@ -26,12 +26,12 @@ interface Fixture {
   readonly workDir: string;
 }
 
-function createFixture(): Fixture {
+async function createFixture(): Promise<Fixture> {
   const workDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sat-scheduler-'));
   const backupDir = path.join(workDir, 'data', 'backups');
   const dbPath = path.join(workDir, 'data', 'tracker.db');
 
-  const app = createContainer({
+  const app = await createContainer({
     config: { dbPath, backupDir, idPrefix: 'SAT' },
     db: new NodeSqliteDatabase({ file: dbPath }),
     clock: new StepClock(),
@@ -52,16 +52,16 @@ function ageBackups(directory: string, minutes: number): void {
 describe('BackupScheduler', () => {
   let fixture: Fixture;
 
-  beforeEach(() => {
-    fixture = createFixture();
+  beforeEach(async () => {
+    fixture = (await createFixture());
   });
 
-  afterEach(() => {
-    fixture.app.close();
+  afterEach(async () => {
+    await fixture.app.close();
     fs.rmSync(fixture.workDir, { recursive: true, force: true });
   });
 
-  it('не делает второй снимок, пока не истёк интервал', () => {
+  it('не делает второй снимок, пока не истёк интервал', async () => {
     const scheduler = new BackupScheduler(fixture.app.backupService, {
       enabled: true,
       intervalHours: 12,
@@ -69,12 +69,12 @@ describe('BackupScheduler', () => {
       keep: 20,
     });
 
-    assert.ok(scheduler.runOnce('startup'));
-    assert.equal(scheduler.runOnce('scheduled'), null, 'второй снимок в пределах интервала пропускается');
+    assert.ok((await scheduler.runOnce('startup')));
+    assert.equal((await scheduler.runOnce('scheduled')), null, 'второй снимок в пределах интервала пропускается');
     assert.equal(fixture.app.backupService.list().length, 1);
   });
 
-  it('ограничивает автоматические бэкапы двумя в сутки', () => {
+  it('ограничивает автоматические бэкапы двумя в сутки', async () => {
     const scheduler = new BackupScheduler(fixture.app.backupService, {
       enabled: true,
       intervalHours: 0.05,
@@ -82,8 +82,8 @@ describe('BackupScheduler', () => {
       keep: 20,
     });
 
-    fixture.app.backupService.create('manual');
-    fixture.app.backupService.create('manual');
+    await fixture.app.backupService.create('manual');
+    await fixture.app.backupService.create('manual');
     // Do not age across local midnight: that would test yesterday's quota.
     const startOfToday = new Date();
     startOfToday.setHours(0, 0, 0, 0);
@@ -96,7 +96,7 @@ describe('BackupScheduler', () => {
     assert.equal(fixture.app.backupService.list().length, 2);
   });
 
-  it('ручной бэкап не подчиняется расписанию', () => {
+  it('ручной бэкап не подчиняется расписанию', async () => {
     const scheduler = new BackupScheduler(fixture.app.backupService, {
       enabled: true,
       intervalHours: 12,
@@ -104,14 +104,14 @@ describe('BackupScheduler', () => {
       keep: 20,
     });
 
-    assert.ok(scheduler.runOnce('startup'));
-    for (let index = 0; index < 3; index += 1) fixture.app.backupService.create('manual');
+    assert.ok((await scheduler.runOnce('startup')));
+    for (let index = 0; index < 3; index += 1) await fixture.app.backupService.create('manual');
 
     assert.equal(fixture.app.backupService.list().length, 4);
-    assert.equal(scheduler.runOnce('scheduled'), null);
+    assert.equal((await scheduler.runOnce('scheduled')), null);
   });
 
-  it('считает суточный лимит по календарным суткам, а не по возрасту файлов', () => {
+  it('считает суточный лимит по календарным суткам, а не по возрасту файлов', async () => {
     const scheduler = new BackupScheduler(fixture.app.backupService, {
       enabled: true,
       intervalHours: 12,
@@ -120,7 +120,7 @@ describe('BackupScheduler', () => {
     });
 
     const yesterday = new Date(Date.now() - 30 * 60 * 60 * 1000);
-    const backup = fixture.app.backupService.create('manual');
+    const backup = await fixture.app.backupService.create('manual');
     fs.utimesSync(backup.path, yesterday, yesterday);
 
     assert.equal(scheduler.shouldCreate(new Date()), true, 'вчерашние снимки в лимит не входят');

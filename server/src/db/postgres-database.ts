@@ -1,9 +1,10 @@
-import { postgresQueries, type AsyncDatabase } from './async-database.js';
-import { MessageChannel, Worker, receiveMessageOnPort } from 'node:worker_threads';
-import { resolve } from 'node:path';
-import { execFileSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
-import type { SqlDatabase, SqlStatement, SqlValue } from './sql-database.js';
+import { postgresQueries, KyselyDatabase, type AsyncDatabase } from './async-database.js';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+import { readFile } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
+import { sql } from 'kysely';
+import pg from 'pg';
 
 export function postgresSql(source: string): string {
   let i = 0;
@@ -20,77 +21,90 @@ export function postgresSql(source: string): string {
   return sql;
 }
 
-export class PostgresDatabase implements SqlDatabase {
+export class PostgresDatabase extends KyselyDatabase {
   readonly location = 'postgres';
-  private readonly channel = new MessageChannel();
-  private readonly worker: Worker;
+  protected readonly pool: AsyncDatabase;
+  private readonly schema: string;
   private readonly wake = new Set<() => void>();
-  private depth = 0;
+  private listener?: pg.Client;
+  private closed = false;
+
+  private constructor(name: string) {
+    super();
+    this.schema = 'sat_' + createHash('sha256').update(name).digest('hex').slice(0,24);
+    this.pool = postgresQueries(name);
+  }
+
+  static async open(name: string, create = false): Promise<PostgresDatabase> {
+    const db = new PostgresDatabase(name);
+    try {
+      if (create) {
+        const ddl = await readFile('scripts/postgres/schema.sql','utf8');
+        await db.transaction(async () => {
+          await db.exec('CREATE SCHEMA ' + db.schema);
+          await db.exec(ddl);
+          await db.exec('CREATE TABLE sat_import_info(workspace text PRIMARY KEY, ddl_sha256 text NOT NULL)');
+          await db.prepare("INSERT INTO sat_import_info VALUES (?,'new')").run([name]);
+        });
+      }
+      if (!await db.prepare('SELECT 1 FROM sat_import_info WHERE workspace=?').get([name])) throw Error('Workspace mismatch');
+      await db.exec('CREATE TABLE IF NOT EXISTS sat_schema_versions(version INTEGER PRIMARY KEY)');
+      return db;
+    } catch (error) {
+      await db.close();
+      throw error;
+    }
+  }
+
+  protected override translate(source: string) { return postgresSql(source); }
+  protected override async lock(connection: AsyncDatabase) {
+    await sql`select pg_advisory_xact_lock(hashtextextended(${this.schema},0))`.execute(connection);
+  }
+
+  private notify() { for (const done of this.wake) done(); }
+  private async listen() {
+    if (this.listener || this.closed) return;
+    const client = new pg.Client({connectionString:process.env.DATABASE_URL, connectionTimeoutMillis:10000,
+      password: process.env.PGPASSWORD_FILE ? (await readFile(process.env.PGPASSWORD_FILE,'utf8')).trim() : process.env.PGPASSWORD});
+    if (this.listener || this.closed) return;
+    this.listener = client;
+    const disconnect = () => { if (this.listener === client) this.listener = undefined; };
+    client.on('notification', () => this.notify());
+    client.on('error', disconnect);
+    client.on('end', disconnect);
+    try {
+      await client.connect();
+      await client.query('LISTEN ' + this.schema);
+      this.notify();
+    } catch {
+      disconnect();
+      await client.end().catch(() => {});
+    }
+  }
+
   waitForQueue(): Promise<void> {
     return new Promise(resolve => {
       const done = () => { clearTimeout(timer); this.wake.delete(done); resolve(); };
       const timer = setTimeout(done, 4800);
       this.wake.add(done);
-      this.worker.postMessage('listen');
+      void this.listen().catch(done);
     });
   }
-  private closed = false;
-  private queryDb?: AsyncDatabase;
-  get queries(): AsyncDatabase {
-    if (this.closed) throw Error('Database closed');
-    return this.queryDb ??= postgresQueries(this.name);
+  async getSchemaVersion() {
+    return (await this.prepare('SELECT COALESCE(MAX(version),9) AS version FROM sat_schema_versions').get<{version:number}>())!.version;
   }
-
-  constructor(private readonly name: string, create = false) {
-    const port = this.channel.port2;
-    this.worker = new Worker(resolve('scripts/postgres/worker.mjs'), {
-      workerData: { name, create, port }, transferList: [port], execArgv: [],
-    });
-    this.worker.on('error', err => console.error('PostgreSQL worker',err.message));
-    this.worker.on('message', () => { for (const done of this.wake) done(); });
-    this.worker.unref();
-    try {this.call('open');} catch(e){this.close();throw e;}
+  async setSchemaVersion(version:number) {
+    await this.prepare('INSERT INTO sat_schema_versions(version) VALUES (?)').run([version]);
   }
-
-  private call(sql: string, params: readonly SqlValue[] = []) {
-    if (this.closed) throw Error('Database closed');
-    const signal = new Int32Array(new SharedArrayBuffer(4));
-    const port = this.channel.port1;
-    port.postMessage({sql,params,signal:signal.buffer});
-    if (Atomics.wait(signal,0,0,45000)==='timed-out') { this.close(); throw Error('PostgreSQL timeout'); }
-    const response = receiveMessageOnPort(port)?.message;
-    if (!response?.value) throw Object.assign(Error(response?.error ?? 'PostgreSQL disconnected'),{code:response?.code});
-    return response.value;
-  }
-
-  prepare(source:string): SqlStatement {
-    const sql = postgresSql(source);
-    return {run: p => this.call(sql,p), get: p => this.call(sql,p).rows[0], all: p => this.call(sql,p).rows};
-  }
-
-  exec(sql:string):void {
-    if (/^\s*CREATE TABLE IF NOT EXISTS (skill_access_events|skill_usage_events|mcp_usage_events)\b/.test(sql)) return;
-    this.call(sql);
-  }
-
-  transaction<T>(fn:()=>T):T {
-    if (this.depth) return fn();
-    this.call('BEGIN');
-    this.depth++;
-    try { const result=fn(); this.call('COMMIT'); return result; }
-    catch(e){ if(!this.closed) this.call('ROLLBACK'); throw e; }
-    finally {this.depth--;}
-  }
-  getSchemaVersion(){
-    return this.prepare('SELECT COALESCE(MAX(version),9) AS version FROM sat_schema_versions').get<{version:number}>()!.version;
-  }
-  setSchemaVersion(version:number) {
-    this.prepare('INSERT INTO sat_schema_versions(version) VALUES (?)').run([version]);
-  }
-  backupTo(file:string) {
+  async backupTo(file:string) {
     const env={...process.env};
-    if(env.PGPASSWORD_FILE) env.PGPASSWORD=readFileSync(env.PGPASSWORD_FILE,'utf8').trim();
-    execFileSync('pg_dump',['-Fc','--no-owner','-f',file,...(env.DATABASE_URL ? ['-d',env.DATABASE_URL] : [])],{env});
+    if (env.PGPASSWORD_FILE) env.PGPASSWORD=(await readFile(env.PGPASSWORD_FILE,'utf8')).trim();
+    await promisify(execFile)('pg_dump',['-Fc','--no-owner','-f',file,...(env.DATABASE_URL ? ['-d',env.DATABASE_URL] : [])],{env});
   }
-  close(){ this.closed=true;void this.queryDb?.destroy();this.channel.port1.close();void this.worker.terminate(); }
+  override async close() {
+    this.closed=true;
+    this.notify();
+    await this.listener?.end().catch(() => {});
+    await super.close();
+  }
 }

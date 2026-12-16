@@ -14,7 +14,7 @@ export class RunCleanup {
     const git = (args: string[], cwd?: string) => location.git(['-c', 'core.longpaths=true', ...args], cwd);
     const same = (a: string, b: string) => process.platform === 'win32' ? path.resolve(a).toLowerCase() === path.resolve(b).toLowerCase() : path.resolve(a) === path.resolve(b);
     if (spec.directory && !same(location.directory, spec.directory)) throw new Error('Cleanup path is not this run’s managed workspace.');
-    const coordinator = new RuntimeCoordinator(path.join(location.common, 'sat-runtime', 'coordination.sqlite'));
+    const coordinator = new RuntimeCoordinator(path.join(location.common, 'sat-runtime', 'coordination.json'));
     let lease: Awaited<ReturnType<RuntimeCoordinator['acquire']>>;
     try { lease = await coordinator.acquire(`run:${spec.runId}`, signal); } catch (error) { coordinator.close(); throw error; }
     const result: CleanupResult = { paths: [], branches: [], retainedBranches: [] };

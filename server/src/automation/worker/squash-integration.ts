@@ -28,7 +28,7 @@ interface Receipt extends IntegrationInfo { contextKey: string; checked: boolean
 export class SquashIntegration {
   public constructor(private readonly executor = new ProcessExecutor()) {}
   public async run(job: IntegrationJob): Promise<IntegrationInfo> {
-    const coordinator = new RuntimeCoordinator(path.join(job.common, 'sat-runtime', 'coordination.sqlite'));
+    const coordinator = new RuntimeCoordinator(path.join(job.common, 'sat-runtime', 'coordination.json'));
     const lock = await coordinator.acquire('merge', job.signal);
     const scope = ExecutionScope.current;
     try {

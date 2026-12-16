@@ -8,8 +8,8 @@ import { NodeSqliteDatabase } from '../db/node-sqlite-database.js';
 import { SilentLogger } from '../core/logger.js';
 import { TrackerToolRegistry } from './tools.js';
 
-function createApp(): AppContainer {
-  return createContainer({
+async function createApp(): Promise<AppContainer> {
+  return await createContainer({
     config: { dbPath: ':memory:', idPrefix: 'SAT' },
     db: new NodeSqliteDatabase({ file: ':memory:' }),
     logger: new SilentLogger(),
@@ -24,7 +24,7 @@ const textOf = (result: { content: readonly { type: string; text?: string }[] })
 test('SAT-100: MCP indexes a source and answers a search with citations', async () => {
   const directory = mkdtempSync(path.join(os.tmpdir(), 'sat-kb-mcp-'));
   process.env.SAT_KNOWLEDGE_DIR = directory;
-  const app = createApp();
+  const app = await createApp();
   try {
     const registry = new TrackerToolRegistry(app);
     const indexed = await registry.call('tracker_index_knowledge', {
@@ -50,7 +50,7 @@ test('SAT-100: MCP indexes a source and answers a search with citations', async 
     assert.match(textOf(empty), /нет совпадений/);
   } finally {
     delete process.env.SAT_KNOWLEDGE_DIR;
-    app.close();
+    await app.close();
     rmSync(directory, { recursive: true, force: true });
   }
 });
@@ -58,7 +58,7 @@ test('SAT-100: MCP indexes a source and answers a search with citations', async 
 test('SAT-100: MCP search is read-only and rejects an empty query', async () => {
   const directory = mkdtempSync(path.join(os.tmpdir(), 'sat-kb-mcp2-'));
   process.env.SAT_KNOWLEDGE_DIR = directory;
-  const app = createApp();
+  const app = await createApp();
   try {
     const registry = new TrackerToolRegistry(app);
     const search = registry.definitions().find(definition => definition.name === 'tracker_search_knowledge');
@@ -70,7 +70,7 @@ test('SAT-100: MCP search is read-only and rejects an empty query', async () => 
     assert.match(textOf(bad), /Ошибка/);
   } finally {
     delete process.env.SAT_KNOWLEDGE_DIR;
-    app.close();
+    await app.close();
     rmSync(directory, { recursive: true, force: true });
   }
 });

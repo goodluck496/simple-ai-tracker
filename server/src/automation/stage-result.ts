@@ -39,7 +39,7 @@ function parseResearchPlan(plan: string): unknown {
 export interface StageOutcomeDeps {
   readonly runs: AgentRunRepository;
   readonly tasks: TaskService;
-  readonly attachStageScreenshots: (taskId: string, screenshots: unknown, now: string) => Map<string, string>;
+  readonly attachStageScreenshots: (taskId: string, screenshots: unknown, now: string) => Promise<Map<string, string>>;
   readonly dagFinalStage: (settings: AutomationSettings, analystStage: number) => number;
   readonly syncDagNodeState: (parentRunId: string, nodeKey: string, patch: Partial<TaskDagNode>, now: string) => void;
   readonly completeDagNodeDelivery: (parentRunId: string, nodeKey: string, sourceSha: string, mergedSha: string, now: string) => void;
@@ -66,7 +66,7 @@ export interface StageOutcomeResult {
   readonly taskId: string;
 }
 
-export function processStageOutcome(deps: StageOutcomeDeps, input: StageOutcomeInput): StageOutcomeResult {
+export async function processStageOutcome(deps: StageOutcomeDeps, input: StageOutcomeInput): Promise<StageOutcomeResult> {
   const { run, branch, commitSha, now, checkFailed, checkIds, criterionImages, saboteur } = input;
   let outcome = input.outcome;
   const id = run.id;
@@ -89,7 +89,7 @@ export function processStageOutcome(deps: StageOutcomeDeps, input: StageOutcomeI
   const explicitGraph = run.settings.workflowGraph;
   const node = activeAgent(run);
   const planner = isPlanner(node);
-  const cardBefore = deps.tasks.getTaskCard(taskId);
+  const cardBefore = await deps.tasks.getTaskCard(taskId);
   const taskKey = planReviewKey(cardBefore);
   guardPlan(run, taskKey);
   guardMap(run, codeRequirements(cardBefore));
@@ -118,10 +118,10 @@ export function processStageOutcome(deps: StageOutcomeDeps, input: StageOutcomeI
 
   if (reviewingPlan && !proposal) throw new TrackerError('CONFLICT', 'Нет предложения плана для ревью: сначала должен отработать планировщик (аналитик или разработчик).');
   if (outcome.questions?.some(q => typeof q === 'string' && q.trim())) outcome = { ...outcome, verdict: AgentVerdict.Questions };
-  if (proposal && outcome.verdict === AgentVerdict.Pass && proposal.taskKey !== planReviewKey(deps.tasks.getTaskCard(taskId))) {
+  if (proposal && outcome.verdict === AgentVerdict.Pass && proposal.taskKey !== planReviewKey((await deps.tasks.getTaskCard(taskId)))) {
     outcome = { ...outcome, verdict: AgentVerdict.ChangesRequested, summary: 'Требования или план в карточке изменились после анализа. Подготовь новую версию по актуальной карточке.' };
   }
-  if (run.routing && profile.role !== AgentRole.Router && run.routing.sourceDescription !== (deps.tasks.getTaskCard(taskId).description ?? '')) {
+  if (run.routing && profile.role !== AgentRole.Router && run.routing.sourceDescription !== ((await deps.tasks.getTaskCard(taskId)).description ?? '')) {
     throw new TrackerError('VALIDATION_FAILED', 'Requirements changed after routing; resume the run to refresh routing in the saved worktree.');
   }
 
@@ -152,7 +152,7 @@ export function processStageOutcome(deps: StageOutcomeDeps, input: StageOutcomeI
 
   if (checkIds !== undefined) {
     if (!Array.isArray(checkIds) || !PipelinePolicy.checkAt(run.settings, run.stage, run.feature, Boolean(run.dag))
-      || !verifyRefs(deps.runs.checks(id), checkIds, run, 'stage', commitSha, run.stage)) {
+      || !verifyRefs((await deps.runs.checks(id)), checkIds, run, 'stage', commitSha, run.stage)) {
       throw new TrackerError('VALIDATION_FAILED', 'Stage check evidence does not match the verified SHA and command set.');
     }
     const prior = run.stageChecks ?? [];
@@ -161,13 +161,13 @@ export function processStageOutcome(deps: StageOutcomeDeps, input: StageOutcomeI
   }
 
   if (profile.role === AgentRole.Router && outcome.verdict === AgentVerdict.Pass) {
-    if (run.routingInputDescription !== undefined && run.routingInputDescription !== (deps.tasks.getTaskCard(taskId).description ?? '')) {
+    if (run.routingInputDescription !== undefined && run.routingInputDescription !== ((await deps.tasks.getTaskCard(taskId)).description ?? '')) {
       throw new TrackerError('VALIDATION_FAILED', 'Requirements changed after routing; resume the router with the latest task.');
     }
     let decision;
     try { decision = TaskRouting.parse(outcome.plan ?? '', run.settings, run.stage); }
     catch (error) { throw new TrackerError('VALIDATION_FAILED', String(error)); }
-    const card = deps.tasks.getTaskCard(taskId);
+    const card = await deps.tasks.getTaskCard(taskId);
     if (decision.uncertainty === 'high' && !PipelinePolicy.roles(run.settings).includes(AgentRole.Analyst)) {
       throw new TrackerError('VALIDATION_FAILED', 'High uncertainty requires an analyst or user answers.');
     }
@@ -180,7 +180,7 @@ export function processStageOutcome(deps: StageOutcomeDeps, input: StageOutcomeI
       isChildRun: Boolean(updated.dagParentRunId),
       size: TaskSize.estimate({ title: card.title, description: card.description, plan: card.plan, criteriaCount: decision.brief.criteria.length }),
     }).allowed;
-    deps.runs.event(id, 'routing', JSON.stringify({
+    await deps.runs.event(id, 'routing', JSON.stringify({
       complexity: decision.complexity, risk: decision.risk, uncertainty: decision.uncertainty,
       ...(decision.estimatedFileCount !== undefined ? { estimatedFileCount: decision.estimatedFileCount } : {}),
       replacements: decision.assignments.length, criteria: decision.brief.criteria.length,
@@ -192,8 +192,8 @@ export function processStageOutcome(deps: StageOutcomeDeps, input: StageOutcomeI
   if (!planner && run.routing && PipelinePolicy.reportsAcceptance(run.settings, run.stage, run.feature, Boolean(run.dag)) && outcome.verdict === AgentVerdict.Pass) {
     try {
       const brief = run.routing.decision.brief;
-      const images = Array.isArray(criterionImages) && criterionImages.length ? deps.attachStageScreenshots(taskId, criterionImages, now) : new Map<string, string>();
-      const checks = deps.runs.checks(id).filter(check => checkIds?.includes(check.id));
+      const images = Array.isArray(criterionImages) && criterionImages.length ? (await deps.attachStageScreenshots(taskId, criterionImages, now)) : new Map<string, string>();
+      const checks = (await deps.runs.checks(id)).filter(check => checkIds?.includes(check.id));
       const results = TaskRouting.acceptance(outcome.plan ?? '', brief).map(result => {
         const method = brief.criteria.find(item => item.id === result.id)!.method;
         if (method === 'manual' || result.status !== 'passed') return result;
@@ -225,9 +225,9 @@ export function processStageOutcome(deps: StageOutcomeDeps, input: StageOutcomeI
         updated.summary = outcome.summary;
       }
       if (results.some(r => r.status === 'manual')) {
-        deps.tasks.addComment({ id: taskId, text: 'Требуется ручная проверка: ' + results.filter(r => r.status === 'manual').map(r => r.id).join(', '), kind: 'note', actor: 'agent' });
+        await deps.tasks.addComment({ id: taskId, text: 'Требуется ручная проверка: ' + results.filter(r => r.status === 'manual').map(r => r.id).join(', '), kind: 'note', actor: 'agent' });
       }
-      deps.runs.event(id, 'acceptance', JSON.stringify({
+      await deps.runs.event(id, 'acceptance', JSON.stringify({
         sha: commitSha, total: results.length,
         passed: results.filter(r => r.status === 'passed').length,
         failed: results.filter(r => r.status === 'failed').length,
@@ -251,10 +251,10 @@ export function processStageOutcome(deps: StageOutcomeDeps, input: StageOutcomeI
   }
 
   if (EVIDENCE_AGENT_ROLES.includes(profile.role) || PipelinePolicy.checkAt(run.settings, run.stage, run.feature, Boolean(run.dag))) {
-    deps.tasks.addAttachment(taskId, {
+    await deps.tasks.addAttachment(taskId, {
       kind: 'report',
       name: `${profile.role}-${run.id}-${run.revision}.md`,
-      content: `# ${profile.role}\n\nVerdict: ${outcome.verdict}\nCommit: ${commitSha}\nBranch: ${branch}\n\n${outcome.summary}\n\n## Worker evidence\n${deps.runs.events(id).filter((event) => event.kind === 'progress').slice(-10).map((event) => event.text).join('\n')}`,
+      content: `# ${profile.role}\n\nVerdict: ${outcome.verdict}\nCommit: ${commitSha}\nBranch: ${branch}\n\n${outcome.summary}\n\n## Worker evidence\n${(await deps.runs.events(id)).filter((event) => event.kind === 'progress').slice(-10).map((event) => event.text).join('\n')}`,
     });
   }
 
@@ -276,9 +276,9 @@ export function processStageOutcome(deps: StageOutcomeDeps, input: StageOutcomeI
       throw new TrackerError('VALIDATION_FAILED', 'Questions verdict requires questions.');
     }
     if (profile.role === AgentRole.Analyst && !submitsProposal && outcome.plan?.trim()) {
-      deps.tasks.attachPlan({ id: taskId, planContent: outcome.plan, summary: outcome.summary, statusMode: 'none', actor: 'agent' });
+      await deps.tasks.attachPlan({ id: taskId, planContent: outcome.plan, summary: outcome.summary, statusMode: 'none', actor: 'agent' });
     }
-    deps.tasks.askQuestions({ id: taskId, questions: outcome.questions, actor: 'agent' });
+    await deps.tasks.askQuestions({ id: taskId, questions: outcome.questions, actor: 'agent' });
     updated = { ...updated, status: RunStatus.Waiting, leaseToken: null };
     if (proposal) {
       // Back to the role that wrote the plan, not merely one stage back: a plan may be reviewed
@@ -312,7 +312,7 @@ export function processStageOutcome(deps: StageOutcomeDeps, input: StageOutcomeI
       } else {
         const summary = `Лимит возвратов этапа ${run.stage + 1} исчерпан (${used}/${route.limit}). ${outcome.summary}`;
         if (route.exhausted === 'ask') {
-          deps.tasks.askQuestions({ id: taskId, questions: [`${summary.slice(0, 1200)} Как продолжить проверку?`], actor: 'agent' });
+          await deps.tasks.askQuestions({ id: taskId, questions: [`${summary.slice(0, 1200)} Как продолжить проверку?`], actor: 'agent' });
         }
         updated = { ...updated, status: route.exhausted === 'ask' ? RunStatus.Waiting : RunStatus.Failed, leaseToken: null, summary, lastRoute: { from: run.stage, to: run.stage, kind: 'exhausted' } };
       }
@@ -353,7 +353,7 @@ export function processStageOutcome(deps: StageOutcomeDeps, input: StageOutcomeI
         if (run.workflowState?.activeNodeId === 'market-researcher') ImprovementService.researchEvidence(research);
         else ImprovementService.reviewMarketResearch(research);
       }
-      const parentCard = deps.tasks.getTaskCard(run.taskId);
+      const parentCard = await deps.tasks.getTaskCard(run.taskId);
       const decompPolicy = PipelinePolicy.decompositionMode({
         settings: run.settings, taskType: parentCard.type, routing: updated.routing ?? run.routing, isChildRun: Boolean(run.dagParentRunId),
         size: TaskSize.estimate({ title: parentCard.title, description: parentCard.description, plan: parentCard.plan }),
@@ -382,16 +382,16 @@ export function processStageOutcome(deps: StageOutcomeDeps, input: StageOutcomeI
           }
         }
         if (analysis.plan?.trim()) {
-          deps.tasks.attachPlan({ id: run.taskId, planContent: analysis.plan, summary: outcome.summary, actor: 'agent' });
+          await deps.tasks.attachPlan({ id: run.taskId, planContent: analysis.plan, summary: outcome.summary, actor: 'agent' });
         }
         updated.planProposal = undefined;
         if (updated.planGate && (planner || reviewingPlan)) {
-          updated.planGate.approvedKey = planReviewKey(deps.tasks.getTaskCard(taskId));
+          updated.planGate.approvedKey = planReviewKey((await deps.tasks.getTaskCard(taskId)));
         }
       }
       if (!submitsProposal && parts?.length) {
         if (run.feature || run.dag) throw new TrackerError('CONFLICT', 'Feature or DAG was already decomposed.');
-        const refreshedParent = deps.tasks.getTaskCard(run.taskId);
+        const refreshedParent = await deps.tasks.getTaskCard(run.taskId);
         let draft;
         try {
           draft = Decomposition.buildDraft(parts, {
@@ -406,7 +406,7 @@ export function processStageOutcome(deps: StageOutcomeDeps, input: StageOutcomeI
           ...updated, dag: draft, status: RunStatus.Waiting, leaseToken: null, workerId: null, leaseUntil: null,
           summary: `Подзадачи на согласовании (${draft.nodes.length}). Проверьте порядок и подтвердите запуск на вкладке «План».`,
         };
-        deps.runs.event(id, 'dag_draft', JSON.stringify({ revision: draft.revision, nodes: draft.nodes.length, edges: draft.edges.length }), now);
+        await deps.runs.event(id, 'dag_draft', JSON.stringify({ revision: draft.revision, nodes: draft.nodes.length, edges: draft.edges.length }), now);
       }
     }
     const dagChildDelivery = Boolean(run.dagParentRunId && run.dagNodeKey);
@@ -419,15 +419,15 @@ export function processStageOutcome(deps: StageOutcomeDeps, input: StageOutcomeI
         throw new TrackerError('VALIDATION_FAILED', 'Reviewed DAG child requires a durable squash delivery.');
       }
       updated = { ...updated, status: RunStatus.Merged, leaseToken: null, finishedAt: now };
-      const childCard = deps.tasks.getTaskCard(taskId);
+      const childCard = await deps.tasks.getTaskCard(taskId);
       if (childCard.status !== TaskStatus.InProgress && childCard.status !== TaskStatus.Testing && childCard.status !== TaskStatus.Review) {
-        deps.tasks.setStatus({ id: taskId, status: TaskStatus.InProgress, actor: 'agent' });
+        await deps.tasks.setStatus({ id: taskId, status: TaskStatus.InProgress, actor: 'agent' });
       }
-      if (deps.tasks.getTaskCard(taskId).status === TaskStatus.InProgress) {
-        deps.tasks.setStatus({ id: taskId, status: TaskStatus.Testing, actor: 'agent' });
+      if ((await deps.tasks.getTaskCard(taskId)).status === TaskStatus.InProgress) {
+        await deps.tasks.setStatus({ id: taskId, status: TaskStatus.Testing, actor: 'agent' });
       }
-      if (deps.tasks.getTaskCard(taskId).status !== TaskStatus.Review) {
-        deps.tasks.setStatus({ id: taskId, status: TaskStatus.Review, actor: 'agent' });
+      if ((await deps.tasks.getTaskCard(taskId)).status !== TaskStatus.Review) {
+        await deps.tasks.setStatus({ id: taskId, status: TaskStatus.Review, actor: 'agent' });
       }
       deps.completeDagNodeDelivery(run.dagParentRunId!, run.dagNodeKey!, delivery.sourceSha, commitSha, now);
     }
@@ -437,8 +437,8 @@ export function processStageOutcome(deps: StageOutcomeDeps, input: StageOutcomeI
         throw new TrackerError('VALIDATION_FAILED', 'Reviewed child requires a durable squash delivery.');
       }
       updated.feature = { ...run.feature!, children: run.feature!.children.map(c => c.key === child.key ? { ...c, state: 'merged', sourceSha: delivery.sourceSha, mergedSha: commitSha } : c) };
-      deps.tasks.setStatus({ id: taskId, status: TaskStatus.Testing, actor: 'agent' });
-      deps.tasks.setStatus({ id: taskId, status: TaskStatus.Review, actor: 'agent' });
+      await deps.tasks.setStatus({ id: taskId, status: TaskStatus.Testing, actor: 'agent' });
+      await deps.tasks.setStatus({ id: taskId, status: TaskStatus.Review, actor: 'agent' });
     }
     if (!run.settings.workflowGraph && updated.dag?.phase !== 'draft' && !(dagChildDelivery && profile.role === AgentRole.Reviewer)) {
       const next = PipelinePolicy.passStage(run.settings, run.stage);
@@ -452,26 +452,26 @@ export function processStageOutcome(deps: StageOutcomeDeps, input: StageOutcomeI
       if (updated.stage >= updated.settings.pipeline.length) {
         const writes = PipelinePolicy.writes(run.settings);
         if (writes) {
-          const status = deps.tasks.getTaskCard(run.taskId).status;
-          if (status !== TaskStatus.InProgress && status !== TaskStatus.Testing) deps.tasks.setStatus({ id: run.taskId, status: TaskStatus.InProgress, actor: 'agent' });
-          if (deps.tasks.getTaskCard(run.taskId).status === TaskStatus.InProgress) deps.tasks.setStatus({ id: run.taskId, status: TaskStatus.Testing, actor: 'agent' });
-          deps.tasks.setStatus({ id: run.taskId, status: TaskStatus.Review, actor: 'agent' });
+          const status = (await deps.tasks.getTaskCard(run.taskId)).status;
+          if (status !== TaskStatus.InProgress && status !== TaskStatus.Testing) await deps.tasks.setStatus({ id: run.taskId, status: TaskStatus.InProgress, actor: 'agent' });
+          if ((await deps.tasks.getTaskCard(run.taskId)).status === TaskStatus.InProgress) await deps.tasks.setStatus({ id: run.taskId, status: TaskStatus.Testing, actor: 'agent' });
+          await deps.tasks.setStatus({ id: run.taskId, status: TaskStatus.Review, actor: 'agent' });
         }
-        const finalTask = deps.tasks.getTaskCard(run.taskId);
+        const finalTask = await deps.tasks.getTaskCard(run.taskId);
         const hasManualCriterion = updated.acceptance?.results.some(r => r.status === 'manual') ?? false;
         const canAutoMerge = writes && run.settings.autoMergeTrusted === true && run.settings.mergePolicy === MergePolicy.Local
           && run.trustedExecution === true && !finalTask.requiresManualTest && !hasManualCriterion && !checkFailed
           && PipelinePolicy.roles(run.settings).includes(AgentRole.Reviewer);
         if (canAutoMerge) {
           updated = { ...updated, status: RunStatus.Integrating, acceptedSha: commitSha };
-          deps.runs.event(id, 'auto_merge', 'Доверенный запуск без ручных критериев: автоматическая передача на локальное squash-слияние.', now);
+          await deps.runs.event(id, 'auto_merge', 'Доверенный запуск без ручных критериев: автоматическая передача на локальное squash-слияние.', now);
         } else {
           updated = { ...updated, status: RunStatus.Review, leaseToken: null };
         }
       }
     }
     if (profile.role === AgentRole.Designer && outcome.plan?.trim()) {
-      deps.tasks.addAttachment(taskId, { name: `design-spec-${taskId}.md`, content: outcome.plan.trim(), kind: 'report' }, 'agent');
+      await deps.tasks.addAttachment(taskId, { name: `design-spec-${taskId}.md`, content: outcome.plan.trim(), kind: 'report' }, 'agent');
     }
   }
 

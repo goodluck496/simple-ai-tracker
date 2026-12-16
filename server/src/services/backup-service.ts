@@ -51,7 +51,7 @@ export class BackupService {
   }
 
   /** Создаёт новый бэкап и возвращает его описание. */
-  public create(reason = 'manual'): BackupRecord {
+  public async create(reason = 'manual'): Promise<BackupRecord> {
     this.ensureDirectory();
     const name = `tracker-${this.timestamp()}.db`;
     const target = path.join(this.directory, name);
@@ -59,7 +59,7 @@ export class BackupService {
     // VACUUM INTO can leave a partial file on failure. Publish only verified snapshots.
     const temporary = target + '.' + randomUUID() + '.partial';
     try {
-      this.db.backupTo(temporary);
+      await this.db.backupTo(temporary);
       this.verify(temporary);
       fs.renameSync(temporary, target);
     } finally {
@@ -154,12 +154,12 @@ export class BackupService {
    * продолжит работать со старым файлом. Перед заменой создаётся снимок текущего
    * состояния (`pre-restore`), чтобы откат был обратим.
    */
-  public restore(name: string, options: { readonly connection?: { close(): void } } = {}): RestoreResult {
+  public async restore(name: string, options: { readonly connection?: { close(): void } } = {}): Promise<RestoreResult> {
     if (this.db.location === 'postgres') throw new Error('Restore PostgreSQL into an empty database using db:pg:restore');
     const source = this.require(name);
     this.verify(source.path);
-    const preRestore = this.create('pre-restore');
-    options.connection?.close();
+    const preRestore = await this.create('pre-restore');
+    await options.connection?.close();
     this.swapDatabaseFile(source);
 
     this.logger?.warn('База восстановлена из бэкапа', { from: source.name, dbPath: this.config.dbPath });

@@ -1,3 +1,4 @@
+import { asyncList } from '../core/async-list.js';
 import { createHash, randomUUID } from 'node:crypto';
 import {
   ACTIVE_RUN_STATUSES,
@@ -39,35 +40,35 @@ export interface RunQueueLeaseDeps {
   readonly skillLibrary: SkillLibrary;
   readonly projectTeam: ProjectTeamSettings;
   readonly projects: () => ProjectRequests;
-  readonly settings: () => AutomationSettings;
-  readonly taskTeam: (id: string) => { overridden: boolean; settings: AutomationSettings };
-  readonly activeTaskIds: () => string[];
-  readonly runWatchdog: (automatic?: boolean) => { requeued: string[]; failed: string[] };
-  readonly claimReadyDagNode: (workerId: string, now: string) => AgentRun | null;
-  readonly syncDagNodeState: (parentRunId: string, nodeKey: string, patch: Partial<TaskDagNode>, now: string) => void;
+  readonly settings: () => Promise<AutomationSettings>;
+  readonly taskTeam: (id: string) => Promise<{ overridden: boolean; settings: AutomationSettings }>;
+  readonly activeTaskIds: () => Promise<string[]>;
+  readonly runWatchdog: (automatic?: boolean) => Promise<{ requeued: string[]; failed: string[] }>;
+  readonly claimReadyDagNode: (workerId: string, now: string) => Promise<AgentRun | null>;
+  readonly syncDagNodeState: (parentRunId: string, nodeKey: string, patch: Partial<TaskDagNode>, now: string) => Promise<void>;
 }
 
 export class RunQueueLeaseService {
   public constructor(private readonly deps: RunQueueLeaseDeps) {}
 
-  public enqueue(taskId: string, draft?: unknown, persistSettings = true, expectedSnapshotId?: string): AgentRun {
-    return this.createRun(taskId, draft, undefined, persistSettings, expectedSnapshotId);
+  public async enqueue(taskId: string, draft?: unknown, persistSettings = true, expectedSnapshotId?: string): Promise<AgentRun> {
+    return await this.createRun(taskId, draft, undefined, persistSettings, expectedSnapshotId);
   }
 
-  public findBatchReceipt(taskIds: unknown, draft?: unknown, requestId?: unknown): AgentRun[] | null {
+  public async findBatchReceipt(taskIds: unknown, draft?: unknown, requestId?: unknown): Promise<AgentRun[] | null> {
     if (requestId === undefined || typeof requestId !== 'string' || !/^[a-f0-9-]{36}$/i.test(requestId)) return null;
     const key = 'automation_batch_' + requestId;
-    const receipt = this.deps.repos.meta.get(key);
+    const receipt = await this.deps.repos.meta.get(key);
     if (!receipt) return null;
     const fingerprint = createHash('sha256').update(JSON.stringify({ taskIds, draft })).digest('hex');
     const saved = JSON.parse(receipt) as { fingerprint: string; ids: string[] };
     if (saved.fingerprint !== fingerprint) {
       throw new TrackerError('CONFLICT', 'Этот идентификатор группы уже использован с другим составом или настройками.');
     }
-    return saved.ids.map(id => publicRun(requireRun(this.deps.runs, this.deps.projects(), id)));
+    return (await asyncList.map(saved.ids, async id => publicRun((await requireRun(this.deps.runs, this.deps.projects(), id)))));
   }
 
-  public enqueueBatch(taskIds: unknown, draft?: unknown, requestId?: unknown, expectedSnapshotIds?: Record<string, string>): AgentRun[] {
+  public async enqueueBatch(taskIds: unknown, draft?: unknown, requestId?: unknown, expectedSnapshotIds?: Record<string, string>): Promise<AgentRun[]> {
     if (
       !Array.isArray(taskIds)
       || !taskIds.length
@@ -82,33 +83,33 @@ export class RunQueueLeaseService {
     }
     const key = requestId ? 'automation_batch_' + requestId : undefined;
     const fingerprint = createHash('sha256').update(JSON.stringify({ taskIds, draft })).digest('hex');
-    return this.deps.runs.db.transaction(() => {
-      const receipt = key ? this.deps.repos.meta.get(key) : undefined;
+    return await this.deps.runs.db.transaction(async () => {
+      const receipt = key ? (await this.deps.repos.meta.get(key)) : undefined;
       if (receipt) {
         const saved = JSON.parse(receipt) as { fingerprint: string; ids: string[] };
         if (saved.fingerprint !== fingerprint) {
           throw new TrackerError('CONFLICT', 'Этот идентификатор группы уже использован с другим составом или настройками.');
         }
-        return saved.ids.map(id => publicRun(requireRun(this.deps.runs, this.deps.projects(), id)));
+        return (await asyncList.map(saved.ids, async id => publicRun((await requireRun(this.deps.runs, this.deps.projects(), id)))));
       }
-      const runs = taskIds.map((id: string) => {
+      const runs = (await asyncList.map(taskIds, async (id: string) => {
         try {
-          return this.createRun(id, draft, undefined, false, expectedSnapshotIds?.[id]);
+          return await this.createRun(id, draft, undefined, false, expectedSnapshotIds?.[id]);
         } catch (error) {
           if (error instanceof TrackerError) {
             throw new TrackerError(error.code, `${id}: ${error.message} Ни одна задача из группы не добавлена в очередь.`);
           }
           throw error;
         }
-      });
-      if (key) this.deps.repos.meta.set(key, JSON.stringify({ fingerprint, ids: runs.map(run => run.id) }));
+      }));
+      if (key) await this.deps.repos.meta.set(key, JSON.stringify({ fingerprint, ids: runs.map(run => run.id) }));
       return runs;
     });
   }
 
-  public createRun(taskId: string, draft?: unknown, previous?: AgentRun, persistSettings = true, expectedSnapshotId?: string): AgentRun {
-    return this.deps.runs.db.transaction(() => {
-      const task = this.deps.tasks.getTaskCard(taskId);
+  public async createRun(taskId: string, draft?: unknown, previous?: AgentRun, persistSettings = true, expectedSnapshotId?: string): Promise<AgentRun> {
+    return await this.deps.runs.db.transaction(async () => {
+      const task = await this.deps.tasks.getTaskCard(taskId);
       if (task.openQuestionsCount || task.status === TaskStatus.Done) {
         throw new TrackerError('CONFLICT', 'Resolve task questions before starting automation.');
       }
@@ -119,7 +120,7 @@ export class RunQueueLeaseService {
       ) {
         throw new TrackerError('CONFLICT', 'Start a new run from backlog, planning or ready; resume an existing run for work already in progress.');
       }
-      const settings = new AutomationSettingsValidator().validate(draft === undefined ? this.deps.taskTeam(taskId).settings : draft);
+      const settings = new AutomationSettingsValidator().validate(draft === undefined ? (await this.deps.taskTeam(taskId)).settings : draft);
       if (
         integrationRestart
         && (settings.repositoryPath.replace(/\\/g, '/') !== previous.settings.repositoryPath.replace(/\\/g, '/')
@@ -133,7 +134,7 @@ export class RunQueueLeaseService {
       if (PipelinePolicy.needsPlan(settings, !!task.plan)) {
         throw new TrackerError('VALIDATION_FAILED', 'Task needs an existing plan or an analyst before development.');
       }
-      if (this.deps.activeTaskIds().includes(taskId)) {
+      if ((await this.deps.activeTaskIds()).includes(taskId)) {
         throw new TrackerError('CONFLICT', 'Task already has an active run or belongs to an executing feature.');
       }
       const now = this.deps.clock.now();
@@ -163,7 +164,7 @@ export class RunQueueLeaseService {
         }
       }
       if (expectedSnapshotId) {
-        const hostStatus = this.deps.projects().status();
+        const hostStatus = await this.deps.projects().status();
         const currentSnapshotId = computeLaunchSnapshotId({
           workspaceId: this.deps.workspace,
           task,
@@ -196,11 +197,11 @@ export class RunQueueLeaseService {
         trustedExecution,
         decompositionAllowed: PipelinePolicy.decompositionMode({ settings: runSettings, taskType: task.type, isChildRun: false,
           size: TaskSize.estimate({ title: task.title, description: task.description, plan: task.plan }) }).allowed,
-        ...(settings.skillBindings?.length ? { skillVersions: this.deps.skillLibrary.versions(settings.skillBindings).map(ref => {
+        ...(settings.skillBindings?.length ? { skillVersions: (await asyncList.map((await this.deps.skillLibrary.versions(settings.skillBindings)), async ref => {
           if (!settings.workflowGraph?.nodes.some(n => n.kind === 'agent' && n.requireCodeMap)) return ref;
-          const { name, description } = this.deps.skillLibrary.read(ref);
+          const { name, description } = await this.deps.skillLibrary.read(ref);
           return { ...ref, name, description: description.slice(0, 320) };
-        }) } : {}),
+        })) } : {}),
         branch: null, commitSha: null, summary: '', restartedFromId: previous?.id, usageAttempts: [],
       };
       if (integrationRestart) {
@@ -210,46 +211,46 @@ export class RunQueueLeaseService {
         run.mergeMessage = previous.mergeMessage;
         run.acceptedSha = previous.acceptedSha;
       }
-      this.deps.runs.save(run);
-      this.deps.runs.event(run.id, RunStatus.Queued, 'Run queued with an immutable settings snapshot.', now);
-      if (draft !== undefined && persistSettings) this.deps.projectTeam.save(settings);
+      await this.deps.runs.save(run);
+      await this.deps.runs.event(run.id, RunStatus.Queued, 'Run queued with an immutable settings snapshot.', now);
+      if (draft !== undefined && persistSettings) await this.deps.projectTeam.save(settings);
       return publicRun(run);
     });
   }
 
-  public restart(id: string, expectedSnapshotId?: string): AgentRun {
-    return this.deps.runs.db.transaction(() => {
-      this.expireLeases();
-      const previous = requireRun(this.deps.runs, this.deps.projects(), id);
+  public async restart(id: string, expectedSnapshotId?: string): Promise<AgentRun> {
+    return await this.deps.runs.db.transaction(async () => {
+      await this.expireLeases();
+      const previous = await requireRun(this.deps.runs, this.deps.projects(), id);
       if (!RESUMABLE_RUN_STATUSES.includes(previous.status)) {
         throw new TrackerError('CONFLICT', 'Остановите текущий запуск перед повторным запуском.');
       }
-      if (this.deps.tasks.getTaskCard(previous.taskId).openQuestionsCount) {
+      if ((await this.deps.tasks.getTaskCard(previous.taskId)).openQuestionsCount) {
         throw new TrackerError('CONFLICT', 'Сначала ответьте на вопросы в карточке задачи.');
       }
       if (previous.status === RunStatus.Waiting) {
         const now = this.deps.clock.now();
-        this.deps.runs.save({ ...previous, status: RunStatus.Cancelled, leaseToken: null, updatedAt: now, finishedAt: now });
+        await this.deps.runs.save({ ...previous, status: RunStatus.Cancelled, leaseToken: null, updatedAt: now, finishedAt: now });
       }
-      const next = this.createRun(previous.taskId, this.deps.taskTeam(previous.taskId).settings, previous, false, expectedSnapshotId);
-      this.deps.runs.event(previous.id, 'restarted', `Новый запуск с начала: ${next.id}. Используются сохранённые настройки команды.`, this.deps.clock.now());
+      const next = await this.createRun(previous.taskId, (await this.deps.taskTeam(previous.taskId)).settings, previous, false, expectedSnapshotId);
+      await this.deps.runs.event(previous.id, 'restarted', `Новый запуск с начала: ${next.id}. Используются сохранённые настройки команды.`, this.deps.clock.now());
       return next;
     });
   }
 
-  public claim(workerId: string): AgentRun | null {
+  public async claim(workerId: string): Promise<AgentRun | null> {
     if (!workerId.trim()) throw new TrackerError('VALIDATION_FAILED', 'Worker ID is required.');
-    return this.deps.runs.db.transaction(() => {
+    return await this.deps.runs.db.transaction(async () => {
       const now = this.deps.clock.now();
-      this.expireLeases();
-      const run = this.deps.runs.nextQueued();
-      if (!run) return this.deps.claimReadyDagNode(workerId, now);
+      await this.expireLeases();
+      const run = await this.deps.runs.nextQueued();
+      if (!run) return await this.deps.claimReadyDagNode(workerId, now);
       let mergeReviewRequired = run.mergeReviewRequired;
       if (run.stage >= run.settings.pipeline.length && run.settings.mergePolicy === MergePolicy.Local) {
-        const task = this.deps.tasks.getTaskCard(run.taskId);
+        const task = await this.deps.tasks.getTaskCard(run.taskId);
         if (!task.openQuestionsCount && task.status === TaskStatus.Ready) {
-          this.deps.tasks.setStatus({ id: run.taskId, status: TaskStatus.InProgress, actor: 'agent' });
-          this.deps.tasks.setStatus({ id: run.taskId, status: TaskStatus.Testing, actor: 'agent' });
+          await this.deps.tasks.setStatus({ id: run.taskId, status: TaskStatus.InProgress, actor: 'agent' });
+          await this.deps.tasks.setStatus({ id: run.taskId, status: TaskStatus.Testing, actor: 'agent' });
           mergeReviewRequired = true;
         }
       }
@@ -270,18 +271,18 @@ export class RunQueueLeaseService {
         progressAt: undefined,
         lastMessage: '',
       };
-      this.deps.runs.save(claimed);
+      await this.deps.runs.save(claimed);
       if (claimed.dagParentRunId && claimed.dagNodeKey) {
-        this.deps.syncDagNodeState(claimed.dagParentRunId, claimed.dagNodeKey, { status: 'running', childRunId: claimed.id, error: undefined }, now);
+        await this.deps.syncDagNodeState(claimed.dagParentRunId, claimed.dagNodeKey, { status: 'running', childRunId: claimed.id, error: undefined }, now);
       }
       return claimed;
     });
   }
 
-  public heartbeat(id: string, token: string, recovery = false, publication = false): AgentRun {
-    return this.deps.runs.db.transaction(() => {
+  public async heartbeat(id: string, token: string, recovery = false, publication = false): Promise<AgentRun> {
+    return await this.deps.runs.db.transaction(async () => {
       const now = this.deps.clock.now();
-      const run = ownedRun(this.deps.runs, this.deps.projects(), this.deps.tasks, now, id, token);
+      const run = await ownedRun(this.deps.runs, this.deps.projects(), this.deps.tasks, now, id, token);
       const reason = RunBudget.reason(run, Date.parse(now));
       if (reason && !(run.status === RunStatus.Integrating && ((recovery && run.stage >= run.settings.pipeline.length)
         || (publication && run.integration?.state === 'publishing')))) {
@@ -295,19 +296,19 @@ export class RunQueueLeaseService {
         heartbeatAt: now,
         leaseUntil: new Date(new Date(now).getTime() + LEASE_MS).toISOString(),
       };
-      this.deps.runs.save(updated);
+      await this.deps.runs.save(updated);
       return updated;
     });
   }
 
-  public progress(id: string, token: string, text: string, phase?: RunPhase): void {
-    this.deps.runs.db.transaction(() => {
+  public async progress(id: string, token: string, text: string, phase?: RunPhase): Promise<void> {
+    await this.deps.runs.db.transaction(async () => {
       const now = this.deps.clock.now();
-      const merging = requireRun(this.deps.runs, this.deps.projects(), id);
+      const merging = await requireRun(this.deps.runs, this.deps.projects(), id);
       const run = phase === RunPhase.Merge && merging.status === RunStatus.Review && merging.leaseToken === token && !!token
         && !!merging.leaseUntil && merging.leaseUntil >= now
         ? merging
-        : ownedRun(this.deps.runs, this.deps.projects(), this.deps.tasks, now, id, token);
+        : (await ownedRun(this.deps.runs, this.deps.projects(), this.deps.tasks, now, id, token));
       if (phase && !RUN_PHASES.includes(phase)) throw new TrackerError('VALIDATION_FAILED', 'Unknown execution phase.');
       const message = RunProgressText.format(text);
       const nextPhase = phase ?? run.phase;
@@ -322,7 +323,7 @@ export class RunQueueLeaseService {
         nodeStatus: WorkflowNodeStatus.Pulsing,
         nodeProgressPercent: WorkflowEngine.estimateProgress(nextPhase, run.status, undefined, undefined, prevWf.nodeProgressPercent),
       };
-      this.deps.runs.save({
+      await this.deps.runs.save({
         ...run,
         budgetElapsedMs: RunBudget.elapsed(run, Date.parse(now)),
         budgetUpdatedAt: now,
@@ -333,19 +334,19 @@ export class RunQueueLeaseService {
         phase: nextPhase,
         phaseStartedAt: phase && phase !== run.phase ? now : run.phaseStartedAt,
       });
-      this.deps.runs.event(id, phase ? 'phase' : 'progress', text, now);
+      await this.deps.runs.event(id, phase ? 'phase' : 'progress', text, now);
     });
   }
 
-  public cancel(id: string): void {
-    this.deps.runs.db.transaction(() => {
-      const run = requireRun(this.deps.runs, this.deps.projects(), id);
+  public async cancel(id: string): Promise<void> {
+    await this.deps.runs.db.transaction(async () => {
+      const run = await requireRun(this.deps.runs, this.deps.projects(), id);
       if (!ACTIVE_RUN_STATUSES.includes(run.status)) throw new TrackerError('CONFLICT', 'Run is not active.');
       if (run.status === RunStatus.Integrating && run.integration?.state === 'publishing') {
         throw new TrackerError('CONFLICT', 'Squash publication is already authorized; wait for its result before cancelling.');
       }
       const now = this.deps.clock.now();
-      this.deps.runs.save({
+      await this.deps.runs.save({
         ...run,
         budgetElapsedMs: RunBudget.elapsed(run, Date.parse(now)),
         budgetUpdatedAt: now,
@@ -355,18 +356,18 @@ export class RunQueueLeaseService {
         finishedAt: now,
         userCancelledAt: now,
       });
-      this.deps.runs.event(id, RunStatus.Cancelled, 'Остановлено пользователем. Worker отменит текущую операцию после проверки lease.', now);
+      await this.deps.runs.event(id, RunStatus.Cancelled, 'Остановлено пользователем. Worker отменит текущую операцию после проверки lease.', now);
     });
   }
 
-  public dequeue(id: string): void {
-    this.deps.runs.db.transaction(() => {
-      const run = requireRun(this.deps.runs, this.deps.projects(), id);
+  public async dequeue(id: string): Promise<void> {
+    await this.deps.runs.db.transaction(async () => {
+      const run = await requireRun(this.deps.runs, this.deps.projects(), id);
       if (run.status !== RunStatus.Queued) {
         throw new TrackerError('CONFLICT', 'Запуск уже покинул очередь. Обновите состояние; выполняющийся запуск можно остановить отдельно.');
       }
       const now = this.deps.clock.now();
-      this.deps.runs.save({
+      await this.deps.runs.save({
         ...run,
         status: RunStatus.Cancelled,
         leaseToken: null,
@@ -375,18 +376,18 @@ export class RunQueueLeaseService {
         finishedAt: now,
         userCancelledAt: now,
       });
-      this.deps.runs.event(id, RunStatus.Cancelled, 'Убрано из очереди пользователем. Задача и журнал сохранены.', now);
+      await this.deps.runs.event(id, RunStatus.Cancelled, 'Убрано из очереди пользователем. Задача и журнал сохранены.', now);
     });
   }
 
-  public expireLeases(): void {
-    if ((this.deps.settings().autonomySafety?.watchdogStaleMinutes ?? 0) > 0) {
-      this.deps.runWatchdog(true);
+  public async expireLeases(): Promise<void> {
+    if (((await this.deps.settings()).autonomySafety?.watchdogStaleMinutes ?? 0) > 0) {
+      await this.deps.runWatchdog(true);
     }
     const now = this.deps.clock.now();
-    for (const run of this.deps.runs.running()) {
+    for (const run of (await this.deps.runs.running())) {
       if ((run.status === RunStatus.Running || run.status === RunStatus.Integrating) && run.leaseUntil && run.leaseUntil < now) {
-        this.deps.runs.save({
+        await this.deps.runs.save({
           ...run,
           budgetElapsedMs: RunBudget.elapsed(run, Date.parse(run.leaseUntil)),
           budgetUpdatedAt: now,
@@ -397,7 +398,7 @@ export class RunQueueLeaseService {
           finishedAt: now,
           summary: 'Worker lease expired. Resume explicitly after checking its process.',
         });
-        this.deps.runs.event(run.id, RunStatus.Interrupted, 'Worker lease expired; no automatic duplicate execution.', now);
+        await this.deps.runs.event(run.id, RunStatus.Interrupted, 'Worker lease expired; no automatic duplicate execution.', now);
       }
     }
   }

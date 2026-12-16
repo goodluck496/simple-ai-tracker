@@ -284,7 +284,7 @@ test('SAT-118 (S3): Blind projection excludes all Developer rationale/canaries a
 
 test('SAT-118 (S5+S6): End-to-end Saboteur red -> Developer fix -> green -> Check, plus blind prompt, gray-zone rollback, typecheck repair limit and resume', async () => {
   const repo = await initTempRepo();
-  const app = createContainer({ config: { dbPath: ':memory:' }, logger: new SilentLogger() });
+  const app = await createContainer({ config: { dbPath: ':memory:' }, logger: new SilentLogger() });
   try {
     const tasks = app.taskService;
     const service = app.automationService;
@@ -304,17 +304,17 @@ test('SAT-118 (S5+S6): End-to-end Saboteur red -> Developer fix -> green -> Chec
       saboteurTestRun: { command: process.execPath, args: ['scripts/saboteur-test.mjs', '{files}'] },
     };
     const graph = WORKFLOW_PRESETS.find(p => p.id === 'saboteur-adversarial')!.build(settingsBase);
-    service.configure({ ...settingsBase, workflowGraph: graph });
+    await service.configure({ ...settingsBase, workflowGraph: graph });
 
-    const task = tasks.createTask({
+    const task = await tasks.createTask({
       title: 'Clamp negative edge-case',
       description: 'AC-1: clamp(n) must return 0 for negative values and 100 for values > 100.',
     });
-    tasks.attachPlan({ id: task.id, planContent: '# Plan\n1. Update clamp in src/calc.mjs\nCANARY_DEV_PLAN_SECRET', summary: 'Plan', actor: 'agent' });
-    tasks.askQuestions({ id: task.id, questions: ['What should clamp(-5) return?'], actor: 'agent' });
-    const qId = tasks.getTaskCard(task.id).questions.find(q => !q.answeredAt)!.id;
-    tasks.answerQuestions({ id: task.id, answers: [{ questionId: qId, answer: 'ANSWER_CLAMP_ZERO' }] });
-    tasks.addComment({ id: task.id, text: 'CANARY_CARD_COMMENT_SECRET', actor: 'agent' });
+    await tasks.attachPlan({ id: task.id, planContent: '# Plan\n1. Update clamp in src/calc.mjs\nCANARY_DEV_PLAN_SECRET', summary: 'Plan', actor: 'agent' });
+    await tasks.askQuestions({ id: task.id, questions: ['What should clamp(-5) return?'], actor: 'agent' });
+    const qId = (await tasks.getTaskCard(task.id)).questions.find(q => !q.answeredAt)!.id;
+    await tasks.answerQuestions({ id: task.id, answers: [{ questionId: qId, answer: 'ANSWER_CLAMP_ZERO' }] });
+    await tasks.addComment({ id: task.id, text: 'CANARY_CARD_COMMENT_SECRET', actor: 'agent' });
 
     const observedSaboteurJobs: { prompt: string; workOrder: string; projectMcp: unknown }[] = [];
     let devCalls = 0;
@@ -387,29 +387,29 @@ test('SAT-118 (S5+S6): End-to-end Saboteur red -> Developer fix -> green -> Chec
     };
 
     const registry = { get: () => fakeRunner } as unknown as AgentRunnerRegistry;
-    const queued = service.enqueue(task.id);
+    const queued = await service.enqueue(task.id);
     const channel: TrackerChannel = {
       workspace: 'test',
       async call<T>(name: string, args: Record<string, unknown>): Promise<T> {
         switch (name) {
-          case AutomationTool.Claim: return service.claim(String(args.workerId)) as T;
-          case AutomationTool.Heartbeat: return service.heartbeat(String(args.id), String(args.leaseToken)) as T;
-          case AutomationTool.Progress: service.progress(String(args.id), String(args.leaseToken), String(args.text), args.phase as never); return { ok: true } as T;
-          case AutomationTool.Checkout: service.checkout(String(args.id), String(args.leaseToken), args.result as never); return { ok: true } as T;
-          case AutomationTool.CheckExecution: return service.checkExecution(String(args.id), String(args.leaseToken), args.result, args.phase === 'begin') as T;
-          case AutomationTool.BeginStage: return { attemptId: service.beginStage(String(args.id), String(args.leaseToken)) } as T;
-          case AutomationTool.Usage: service.usage(String(args.id), String(args.leaseToken), String(args.attemptId), args.usage as never, Boolean(args.complete)); return { ok: true } as T;
+          case AutomationTool.Claim: return (await service.claim(String(args.workerId))) as T;
+          case AutomationTool.Heartbeat: return (await service.heartbeat(String(args.id), String(args.leaseToken))) as T;
+          case AutomationTool.Progress: await service.progress(String(args.id), String(args.leaseToken), String(args.text), args.phase as never); return { ok: true } as T;
+          case AutomationTool.Checkout: await service.checkout(String(args.id), String(args.leaseToken), args.result as never); return { ok: true } as T;
+          case AutomationTool.CheckExecution: return (await service.checkExecution(String(args.id), String(args.leaseToken), args.result, args.phase === 'begin')) as T;
+          case AutomationTool.BeginStage: return { attemptId: (await service.beginStage(String(args.id), String(args.leaseToken))) } as T;
+          case AutomationTool.Usage: await service.usage(String(args.id), String(args.leaseToken), String(args.attemptId), args.usage as never, Boolean(args.complete)); return { ok: true } as T;
           case AutomationTool.CompleteStage: {
             const res = args.result as { screenshots?: unknown; checkFailed?: boolean; checkIds?: string[]; criterionImages?: unknown; workflowReceipts?: never[]; saboteur?: never } | undefined;
-            return service.completeWorkerStage(
+            return (await service.completeWorkerStage(
               [String(args.id), String(args.leaseToken), args.outcome as never, String(args.branch), String(args.commitSha),
                 res?.screenshots, Boolean(res?.checkFailed), res?.checkIds, res?.criterionImages],
               res?.workflowReceipts ?? [],
               res?.saboteur,
-            ) as T;
+            )) as T;
           }
-          case AutomationTool.Fail: service.fail(String(args.id), String(args.leaseToken), String(args.text), args.error as string | undefined, args.result); return { ok: true } as T;
-          case 'tracker_get_task': return app.contextService.build(String(args.id)) as T;
+          case AutomationTool.Fail: await service.fail(String(args.id), String(args.leaseToken), String(args.text), args.error as string | undefined, args.result); return { ok: true } as T;
+          case 'tracker_get_task': return (await app.contextService.build(String(args.id))) as T;
           default: return { ok: true } as T;
         }
       },
@@ -418,7 +418,7 @@ test('SAT-118 (S5+S6): End-to-end Saboteur red -> Developer fix -> green -> Chec
     const worker = new PipelineWorker(channel, 'worker-1', exec, registry);
     await worker.tick();
 
-    const finalDetail = service.detail(queued.id);
+    const finalDetail = await service.detail(queued.id);
     assert.equal(finalDetail.run.status, 'review', `Expected review, got ${finalDetail.run.status}: ${finalDetail.run.summary}`);
     assert.equal(devCalls, 2);
     assert.equal(saboteurCalls, 2);
@@ -440,14 +440,14 @@ test('SAT-118 (S5+S6): End-to-end Saboteur red -> Developer fix -> green -> Chec
     assert.ok(attacks.some(a => a.file === 'clamp-negative.spec.ts' && a.outcome === 'fixed' && a.redSha && a.greenSha && a.redSha !== a.greenSha));
     assert.ok(attacks.some(a => a.file === 'clamp-upper.spec.ts' && a.outcome === 'passed' && a.greenSha));
   } finally {
-    app.close();
+    await app.close();
     await fs.rm(repo, { recursive: true, force: true });
   }
 });
 
 test('SAT-118 (S5): Gray-zone questions roll back test; typecheck allows exactly 1 repair even in trustedExecution; resume avoids duplicate commit', async () => {
   const repo = await initTempRepo();
-  const app = createContainer({ config: { dbPath: ':memory:' }, logger: new SilentLogger() });
+  const app = await createContainer({ config: { dbPath: ':memory:' }, logger: new SilentLogger() });
   try {
     const tasks = app.taskService;
     const service = app.automationService;
@@ -467,7 +467,7 @@ test('SAT-118 (S5): Gray-zone questions roll back test; typecheck allows exactly
       saboteurTestRun: { command: process.execPath, args: ['scripts/saboteur-test.mjs', '{files}'] },
     };
     const graph = WORKFLOW_PRESETS.find(p => p.id === 'saboteur-adversarial')!.build(settingsBase);
-    service.configure({ ...settingsBase, workflowGraph: graph });
+    await service.configure({ ...settingsBase, workflowGraph: graph });
 
     const makeChannel = (failOnceOnSaboteurComplete = false): TrackerChannel => {
       let failedOnce = false;
@@ -475,29 +475,29 @@ test('SAT-118 (S5): Gray-zone questions roll back test; typecheck allows exactly
         workspace: 'test',
         async call<T>(name: string, args: Record<string, unknown>): Promise<T> {
           switch (name) {
-            case AutomationTool.Claim: return service.claim(String(args.workerId)) as T;
-            case AutomationTool.Heartbeat: return service.heartbeat(String(args.id), String(args.leaseToken)) as T;
-            case AutomationTool.Progress: service.progress(String(args.id), String(args.leaseToken), String(args.text), args.phase as never); return { ok: true } as T;
-            case AutomationTool.Checkout: service.checkout(String(args.id), String(args.leaseToken), args.result as never); return { ok: true } as T;
-          case AutomationTool.CheckExecution: return service.checkExecution(String(args.id), String(args.leaseToken), args.result, args.phase === 'begin') as T;
-            case AutomationTool.BeginStage: return { attemptId: service.beginStage(String(args.id), String(args.leaseToken)) } as T;
-            case AutomationTool.Usage: service.usage(String(args.id), String(args.leaseToken), String(args.attemptId), args.usage as never, Boolean(args.complete)); return { ok: true } as T;
+            case AutomationTool.Claim: return (await service.claim(String(args.workerId))) as T;
+            case AutomationTool.Heartbeat: return (await service.heartbeat(String(args.id), String(args.leaseToken))) as T;
+            case AutomationTool.Progress: await service.progress(String(args.id), String(args.leaseToken), String(args.text), args.phase as never); return { ok: true } as T;
+            case AutomationTool.Checkout: await service.checkout(String(args.id), String(args.leaseToken), args.result as never); return { ok: true } as T;
+          case AutomationTool.CheckExecution: return (await service.checkExecution(String(args.id), String(args.leaseToken), args.result, args.phase === 'begin')) as T;
+            case AutomationTool.BeginStage: return { attemptId: (await service.beginStage(String(args.id), String(args.leaseToken))) } as T;
+            case AutomationTool.Usage: await service.usage(String(args.id), String(args.leaseToken), String(args.attemptId), args.usage as never, Boolean(args.complete)); return { ok: true } as T;
             case AutomationTool.CompleteStage: {
-              const run = service.detail(String(args.id)).run;
+              const run = (await service.detail(String(args.id))).run;
               if (failOnceOnSaboteurComplete && !failedOnce && run.workflowState?.activeNodeId === 'node-saboteur') {
                 failedOnce = true;
                 throw new Error('Simulated crash between Saboteur commit and CompleteStage');
               }
               const res = args.result as { screenshots?: unknown; checkFailed?: boolean; checkIds?: string[]; criterionImages?: unknown; workflowReceipts?: never[]; saboteur?: never } | undefined;
-              return service.completeWorkerStage(
+              return (await service.completeWorkerStage(
                 [String(args.id), String(args.leaseToken), args.outcome as never, String(args.branch), String(args.commitSha),
                   res?.screenshots, Boolean(res?.checkFailed), res?.checkIds, res?.criterionImages],
                 res?.workflowReceipts ?? [],
                 res?.saboteur,
-              ) as T;
+              )) as T;
             }
-            case AutomationTool.Fail: service.fail(String(args.id), String(args.leaseToken), String(args.text), args.error as string | undefined, args.result); return { ok: true } as T;
-            case 'tracker_get_task': return app.contextService.build(String(args.id)) as T;
+            case AutomationTool.Fail: await service.fail(String(args.id), String(args.leaseToken), String(args.text), args.error as string | undefined, args.result); return { ok: true } as T;
+            case 'tracker_get_task': return (await app.contextService.build(String(args.id))) as T;
             default: return { ok: true } as T;
           }
         },
@@ -505,9 +505,9 @@ test('SAT-118 (S5): Gray-zone questions roll back test; typecheck allows exactly
     };
 
     // Scenario A: Gray zone -> questions + rollback of speculative test
-    const tGray = tasks.createTask({ title: 'Gray zone test', description: 'Clamp NaN behavior unspecified' });
-    tasks.attachPlan({ id: tGray.id, planContent: '# Plan\n1. Implement', summary: 'Plan', actor: 'agent' });
-    const grayRun = service.enqueue(tGray.id);
+    const tGray = await tasks.createTask({ title: 'Gray zone test', description: 'Clamp NaN behavior unspecified' });
+    await tasks.attachPlan({ id: tGray.id, planContent: '# Plan\n1. Implement', summary: 'Plan', actor: 'agent' });
+    const grayRun = await service.enqueue(tGray.id);
     const grayRunner: AgentRunner = {
       id: RunnerId.Codex,
       async run(job: AgentJob): Promise<RunnerResult> {
@@ -519,17 +519,17 @@ test('SAT-118 (S5): Gray-zone questions roll back test; typecheck allows exactly
       },
     };
     await new PipelineWorker(makeChannel(), 'w-gray', exec, { get: () => grayRunner } as unknown as AgentRunnerRegistry).tick();
-    const grayDetail = service.detail(grayRun.id);
+    const grayDetail = await service.detail(grayRun.id);
     assert.equal(grayDetail.run.status, 'waiting');
-    assert.equal(tasks.getTaskCard(tGray.id).questions.filter(q => !q.answeredAt).length, 1);
+    assert.equal((await tasks.getTaskCard(tGray.id)).questions.filter(q => !q.answeredAt).length, 1);
     const grayWorktree = grayDetail.run.checkout!.worktreePath;
     await assert.rejects(() => fs.access(path.join(grayWorktree, 'gray.spec.ts')), 'Speculative test must be rolled back');
 
     // Scenario B: Repeated typecheck error -> exactly 1 repair attempt even in trustedExecution, then blocked
-    const tTc = tasks.createTask({ title: 'Typecheck limit in trusted', description: 'Check 1 repair attempt' });
-    tasks.attachPlan({ id: tTc.id, planContent: '# Plan\n1. Implement', summary: 'Plan', actor: 'agent' });
-    tasks.updateTask({ id: tTc.id, trustedExecution: true, actor: 'user' });
-    const tcRun = service.enqueue(tTc.id);
+    const tTc = await tasks.createTask({ title: 'Typecheck limit in trusted', description: 'Check 1 repair attempt' });
+    await tasks.attachPlan({ id: tTc.id, planContent: '# Plan\n1. Implement', summary: 'Plan', actor: 'agent' });
+    await tasks.updateTask({ id: tTc.id, trustedExecution: true, actor: 'user' });
+    const tcRun = await service.enqueue(tTc.id);
     let tcSaboteurCalls = 0;
     const tcRunner: AgentRunner = {
       id: RunnerId.Codex,
@@ -544,13 +544,13 @@ test('SAT-118 (S5): Gray-zone questions roll back test; typecheck allows exactly
     };
     await new PipelineWorker(makeChannel(), 'w-tc', exec, { get: () => tcRunner } as unknown as AgentRunnerRegistry).tick();
     assert.equal(tcSaboteurCalls, 2, 'Saboteur must get exactly 1 initial call + 1 repair attempt even in trustedExecution');
-    assert.equal(service.detail(tcRun.id).run.status, 'failed');
-    assert.match(service.detail(tcRun.id).run.summary, /проверку типов/i);
+    assert.equal((await service.detail(tcRun.id)).run.status, 'failed');
+    assert.match((await service.detail(tcRun.id)).run.summary, /проверку типов/i);
 
     // Scenario C: Crash between Saboteur green commit and CompleteStage -> resume delivers without calling Saboteur again
-    const tRes = tasks.createTask({ title: 'Resume after Saboteur commit', description: 'Check no duplicate commit' });
-    tasks.attachPlan({ id: tRes.id, planContent: '# Plan\n1. Implement', summary: 'Plan', actor: 'agent' });
-    const resRun = service.enqueue(tRes.id);
+    const tRes = await tasks.createTask({ title: 'Resume after Saboteur commit', description: 'Check no duplicate commit' });
+    await tasks.attachPlan({ id: tRes.id, planContent: '# Plan\n1. Implement', summary: 'Plan', actor: 'agent' });
+    const resRun = await service.enqueue(tRes.id);
     let resSaboteurCalls = 0;
     const resRunner: AgentRunner = {
       id: RunnerId.Codex,
@@ -564,14 +564,14 @@ test('SAT-118 (S5): Gray-zone questions roll back test; typecheck allows exactly
       },
     };
     await new PipelineWorker(makeChannel(true), 'w-res-1', exec, { get: () => resRunner } as unknown as AgentRunnerRegistry).tick();
-    assert.equal(service.detail(resRun.id).run.status, 'failed');
+    assert.equal((await service.detail(resRun.id)).run.status, 'failed');
     assert.equal(resSaboteurCalls, 1);
-    service.resume(resRun.id);
+    await service.resume(resRun.id);
     await new PipelineWorker(makeChannel(false), 'w-res-2', exec, { get: () => resRunner } as unknown as AgentRunnerRegistry).tick();
     assert.equal(resSaboteurCalls, 1, 'Resume must restore committed Saboteur checkpoint without recalling Saboteur');
-    assert.equal(service.detail(resRun.id).run.status, 'review');
+    assert.equal((await service.detail(resRun.id)).run.status, 'review');
   } finally {
-    app.close();
+    await app.close();
     await fs.rm(repo, { recursive: true, force: true });
   }
 });

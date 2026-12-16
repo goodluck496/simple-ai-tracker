@@ -95,15 +95,15 @@ test('catalog errors never expose remote bodies, secret headers or raw CLI outpu
   await assert.rejects(new WorkerModelCatalog(new CatalogExecutor(), fetch, {}).list({ connection, runner: RunnerId.ModelApi }), /SAT_KEY/);
   await assert.rejects(new WorkerModelCatalog(new CatalogExecutor(), async () => Response.json({ wrong: [] }), { SAT_KEY: 'private-key' }).list({ connection, runner: RunnerId.ModelApi }), /некорректный каталог/);
 });
-test('model mailbox validates a draft connection without requiring configured agents or saving settings', () => {
-  const app = createContainer({ config: { dbPath: ':memory:' }, logger: new SilentLogger() });
+test('model mailbox validates a draft connection without requiring configured agents or saving settings', async () => {
+  const app = await createContainer({ config: { dbPath: ':memory:' }, logger: new SilentLogger() });
   try {
     const mailbox = app.automationService.projects;
-    assert.throws(() => mailbox.enqueue({ action: ProjectAction.Models, path: '' }), /подключение/);
-    assert.throws(() => mailbox.enqueue({ action: ProjectAction.Models, path: '', catalog: { runner: RunnerId.ModelApi, connection: { ...native, kind: ProviderKind.OpenAICompatible, baseUrl: 'https://user:secret@example.invalid' } } }), /URL/);
-    assert.throws(() => mailbox.enqueue({ action: ProjectAction.Models, path: '', catalog: { runner: RunnerId.ModelApi, connection: native } }), /типу подключения/);
-    const request = mailbox.enqueue({ action: ProjectAction.Models, path: '', catalog: { runner: RunnerId.Codex, connection: native } });
+    await assert.rejects(async () => await mailbox.enqueue({ action: ProjectAction.Models, path: '' }), /подключение/);
+    await assert.rejects(async () => await mailbox.enqueue({ action: ProjectAction.Models, path: '', catalog: { runner: RunnerId.ModelApi, connection: { ...native, kind: ProviderKind.OpenAICompatible, baseUrl: 'https://user:secret@example.invalid' } } }), /URL/);
+    await assert.rejects(async () => await mailbox.enqueue({ action: ProjectAction.Models, path: '', catalog: { runner: RunnerId.ModelApi, connection: native } }), /типу подключения/);
+    const request = await mailbox.enqueue({ action: ProjectAction.Models, path: '', catalog: { runner: RunnerId.Codex, connection: native } });
     assert.deepEqual(request.catalog, { runner: RunnerId.Codex, connection: { ...native, baseUrl: undefined, credentialEnv: undefined, reasoningEffort: undefined } });
-    assert.deepEqual(app.automationService.settings(), DEFAULT_AUTOMATION_SETTINGS);
-  } finally { app.close(); }
+    assert.deepEqual((await app.automationService.settings()), DEFAULT_AUTOMATION_SETTINGS);
+  } finally { await app.close(); }
 });

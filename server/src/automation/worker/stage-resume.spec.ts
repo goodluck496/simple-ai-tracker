@@ -12,15 +12,15 @@ import { DEFAULT_AUTOMATION_SETTINGS, type AgentJob } from '../../../../shared/a
 
 test('worker publishes partial notes before automatic recovery, resumes same stage conversation and isolates later roles', async () => {
   const fixture = await gitFixture();
-  const app = createContainer({ config: { dbPath: ':memory:' }, logger: new SilentLogger() });
+  const app = await createContainer({ config: { dbPath: ':memory:' }, logger: new SilentLogger() });
   const tools = new TrackerToolRegistry(app); let calls = 0;
   try {
-    app.automationService.configure({ ...structuredClone(DEFAULT_AUTOMATION_SETTINGS), repositoryPath: fixture.repository, baseBranch: 'master',
+    await app.automationService.configure({ ...structuredClone(DEFAULT_AUTOMATION_SETTINGS), repositoryPath: fixture.repository, baseBranch: 'master',
       connections: [{ id: 'n', label: 'Native', kind: 'native', supportsImages: false }],
       agents: (['analyst', 'developer', 'reviewer'] as const).map(role => ({ id: role, role, runner: 'antigravity', model: 'fixture', connectionId: 'n', instructions: '' })),
       pipeline: ['analyst', 'developer', 'reviewer'], checks: [{ command: process.execPath, args: ['--version'] }] });
-    const task = app.taskService.createTask({ title: 'Resume fixture' });
-    const run = app.automationService.enqueue(task.id);
+    const task = await app.taskService.createTask({ title: 'Resume fixture' });
+    const run = await app.automationService.enqueue(task.id);
     class Runners extends AgentRunnerRegistry {
       public override get() { return { id: 'antigravity' as const, async run(job: AgentJob) {
         calls++;
@@ -50,8 +50,8 @@ test('worker publishes partial notes before automatic recovery, resumes same sta
       if (result.isError) throw new Error(text); return JSON.parse(text) as T;
     } }, 'resume-fixture', fixture.executor, new Runners());
     await worker().tick();
-    assert.equal(app.automationService.detail(run.id).run.status, 'review');
+    assert.equal((await app.automationService.detail(run.id)).run.status, 'review');
     assert.equal(calls, 4);
-    assert.equal(app.automationService.detail(run.id).events.filter(e => e.kind === 'checkpoint').length, 1, 'No replay duplicates');
-  } finally { app.close(); await fixture.dispose(); }
+    assert.equal((await app.automationService.detail(run.id)).events.filter(e => e.kind === 'checkpoint').length, 1, 'No replay duplicates');
+  } finally { await app.close(); await fixture.dispose(); }
 });

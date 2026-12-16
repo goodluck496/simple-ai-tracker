@@ -12,8 +12,8 @@ import { TaskStatus } from '../../../shared/tasks/status.js';
 import { checkFingerprint, checksMatch } from './check-evidence.js';
 import type { AgentRunRepository } from './run-repository.js';
 
-export function collectMetrics(runs: AgentRunRepository, period: ImprovementPeriod, asOf: string): ImprovementMetrics {
-  const cohort = runs.cohort(period);
+export async function collectMetrics(runs: AgentRunRepository, period: ImprovementPeriod, asOf: string): Promise<ImprovementMetrics> {
+  const cohort = await runs.cohort(period);
   const attempts = new Map<string, string[]>();
   for (const run of cohort) {
     const ids = attempts.get(run.taskId) ?? [];
@@ -53,7 +53,7 @@ export function collectMetrics(runs: AgentRunRepository, period: ImprovementPeri
       e.runs++;
       return e;
     });
-    const occurrences = runs.occurrences(run.id);
+    const occurrences = await runs.occurrences(run.id);
     wfEntry.failures += occurrences.filter(item => !item.journalOnly).length;
     metrics.occurrences.push(...occurrences);
     if (ACTIVE_RUN_STATUSES.includes(run.status)) { metrics.active++; continue; }
@@ -61,7 +61,7 @@ export function collectMetrics(runs: AgentRunRepository, period: ImprovementPeri
     const stages = run.settings.pipeline.map((_, index) => index).filter(stage => PipelinePolicy.checkAt(run.settings, stage, run.feature, Boolean(run.dag)));
     const candidateRequired = run.settings.mergePolicy === MergePolicy.Local;
     if (!run.settings.checks.length || (!stages.length && !candidateRequired)) { metrics.noRequiredChecks++; continue; }
-    const checks = runs.checks(run.id);
+    const checks = await runs.checks(run.id);
     const candidate = run.integration;
     const stagePassed = stages.every(stage => {
       const verification = run.stageChecks?.find(result => result.stage === stage && result.revision === run.revision && result.sha === run.commitSha);
@@ -85,15 +85,15 @@ export function collectMetrics(runs: AgentRunRepository, period: ImprovementPeri
     } else metrics.unknown++;
   }
   for (const taskId of taskIds) {
-    const task = runs.db.prepare('SELECT status FROM tasks WHERE id = ?').get<{ status: string }>([taskId]);
-    const accepted = task?.status === TaskStatus.Done ? runs.acceptedByUser(taskId) : undefined;
-    const history = runs.taskHistory(taskId);
+    const task = await runs.db.prepare('SELECT status FROM tasks WHERE id = ?').get<{ status: string }>([taskId]);
+    const accepted = task?.status === TaskStatus.Done ? (await runs.acceptedByUser(taskId)) : undefined;
+    const history = await runs.taskHistory(taskId);
     if (accepted) {
       metrics.acceptance.numerator++;
       const started = history.filter(run => run.startedAt && run.startedAt <= accepted.at);
       const firstAttempt = started.length === 1 && readyForUser(started[0]) && started[0].revision === 0
-        && !runs.occurrences(started[0].id).some(item => item.at <= accepted.at)
-        && !runs.checks(started[0].id).some(check => check.at <= accepted.at
+        && !(await runs.occurrences(started[0].id)).some(item => item.at <= accepted.at)
+        && !(await runs.checks(started[0].id)).some(check => check.at <= accepted.at
           && (check.outcome.kind === 'launch_error' || (check.outcome.kind === 'exit' && check.outcome.code !== 0)));
       if (firstAttempt) metrics.acceptedFirstAttempt++;
       for (const wf of byWf.values()) {
@@ -105,7 +105,7 @@ export function collectMetrics(runs: AgentRunRepository, period: ImprovementPeri
     } else if (task?.status === TaskStatus.Review && history.some(readyForUser)) metrics.awaitingAcceptance++;
   }
   metrics.occurrences.sort((a, b) => b.at.localeCompare(a.at) || b.eventId - a.eventId);
-  const audits = runs.stageAudits(period);
+  const audits = await runs.stageAudits(period);
   if (audits.length) {
     const findingCounts = new Map<string, { signal: string; suggestion: string; count: number }>();
     let repeatedReads = 0;

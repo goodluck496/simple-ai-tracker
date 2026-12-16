@@ -47,27 +47,27 @@ export interface WorkflowStageExecutionDeps {
   readonly projects: () => ProjectRequests;
   readonly receipts: WorkflowReceiptHandler;
   readonly dagFinalStage: (settings: AutomationSettings, analystStage: number) => number;
-  readonly syncDagNodeState: (parentRunId: string, nodeKey: string, patch: Partial<TaskDagNode>, now: string) => void;
-  readonly completeDagNodeDelivery: (parentRunId: string, nodeKey: string, sourceSha: string, mergedSha: string, now: string) => void;
+  readonly syncDagNodeState: (parentRunId: string, nodeKey: string, patch: Partial<TaskDagNode>, now: string) => Promise<void>;
+  readonly completeDagNodeDelivery: (parentRunId: string, nodeKey: string, sourceSha: string, mergedSha: string, now: string) => Promise<void>;
 }
 
 export class WorkflowStageExecutionService {
   public constructor(private readonly deps: WorkflowStageExecutionDeps) {}
 
-  public beginWorkerStage(id: string, token: string, resolver: boolean, input?: AgentContextInput) {
-    return this.deps.runs.db.transaction(() => {
-      const attemptId = this.beginStage(id, token, resolver, !!input && !resolver);
+  public async beginWorkerStage(id: string, token: string, resolver: boolean, input?: AgentContextInput) {
+    return await this.deps.runs.db.transaction(async () => {
+      const attemptId = await this.beginStage(id, token, resolver, !!input && !resolver);
       if (!input || resolver) return { ok: true, attemptId };
-      const run = this.deps.runs.get(id)!;
+      const run = (await this.deps.runs.get(id))!;
       const taskId = Decomposition.child(run)?.taskId ?? run.taskId;
-      return { ok: true, attemptId, ...new AgentContexts(this.deps.runs).start(run, taskId, attemptId, input) };
+      return { ok: true, attemptId, ...(await new AgentContexts(this.deps.runs).start(run, taskId, attemptId, input)) };
     });
   }
 
-  public beginStage(id: string, token: string, resolver = false, capture = false): string {
-    return this.deps.runs.db.transaction(() => {
+  public async beginStage(id: string, token: string, resolver = false, capture = false): Promise<string> {
+    return await this.deps.runs.db.transaction(async () => {
       const now = this.deps.clock.now();
-      const run = ownedRun(this.deps.runs, this.deps.projects(), this.deps.tasks, now, id, token);
+      const run = await ownedRun(this.deps.runs, this.deps.projects(), this.deps.tasks, now, id, token);
       const reason = RunBudget.reason(run, Date.parse(now), true);
       if (reason) throw new TrackerError('CONFLICT', reason);
       if (resolver !== (run.status === RunStatus.Integrating)) {
@@ -82,30 +82,30 @@ export class WorkflowStageExecutionService {
       const agent = resolver ? run.settings.agents.find(entry => entry.role === AgentRole.Developer) : TaskRouting.profile(run.settings, run.stage, run.routing);
       if (!agent) throw new TrackerError('CONFLICT', 'Pipeline has no current stage.');
       if (run.feature) {
-        const parent = this.deps.tasks.getTaskCard(run.taskId);
+        const parent = await this.deps.tasks.getTaskCard(run.taskId);
         if (parent.openQuestionsCount || parent.status === TaskStatus.Done) {
           throw new TrackerError('CONFLICT', 'Resolve the parent feature state/questions before dispatching children.');
         }
       }
-      const task = this.deps.tasks.getTaskCard(Decomposition.child(run)?.taskId ?? run.taskId);
+      const task = await this.deps.tasks.getTaskCard(Decomposition.child(run)?.taskId ?? run.taskId);
       const node = activeAgent(run);
       if (!resolver) {
         guardPlan(run, planReviewKey(task));
         guardMap(run, codeRequirements(task));
       }
       if (task.openQuestionsCount) throw new TrackerError('CONFLICT', 'Task has unanswered questions.');
-      if (agent.role === AgentRole.Analyst) this.deps.tasks.setStatus({ id: task.id, status: TaskStatus.Planning, actor: 'agent' });
+      if (agent.role === AgentRole.Analyst) await this.deps.tasks.setStatus({ id: task.id, status: TaskStatus.Planning, actor: 'agent' });
       if (WRITABLE_AGENT_ROLES.includes(agent.role) && !resolver) {
-        this.deps.tasks.setStatus({ id: task.id, status: agent.role === AgentRole.Developer && (!task.plan || isPlanner(node)) ? TaskStatus.Planning : TaskStatus.InProgress, actor: 'agent' });
+        await this.deps.tasks.setStatus({ id: task.id, status: agent.role === AgentRole.Developer && (!task.plan || isPlanner(node)) ? TaskStatus.Planning : TaskStatus.InProgress, actor: 'agent' });
       }
       if (agent.role === AgentRole.Tester && task.status === TaskStatus.InProgress) {
-        this.deps.tasks.setStatus({ id: task.id, status: TaskStatus.Testing, actor: 'agent' });
+        await this.deps.tasks.setStatus({ id: task.id, status: TaskStatus.Testing, actor: 'agent' });
       }
       const attempt: UsageAttempt = {
         id: randomUUID(), kind: resolver ? 'resolver' : 'pipeline', stage: run.stage, revision: run.revision,
         role: agent.role, runner: agent.runner, model: agent.model, startedAt: now, updatedAt: now, finished: false,
       };
-      const legacyUsageMissing = run.usageAttempts === undefined && (run.stage > 0 || run.revision > 0 || this.deps.runs.events(id).some((event) => event.kind === 'stage'));
+      const legacyUsageMissing = run.usageAttempts === undefined && (run.stage > 0 || run.revision > 0 || (await this.deps.runs.events(id)).some((event) => event.kind === 'stage'));
       const graph = WorkflowEngine.resolveGraph(run.settings);
       const prevWf = run.workflowState ?? WorkflowEngine.initialState(graph, now);
       const activeNodeId = run.settings.workflowGraph ? prevWf.activeNodeId : WorkflowEngine.resolveStageNodeId(graph, run.stage, RunPhase.Agent);
@@ -128,7 +128,7 @@ export class WorkflowStageExecutionService {
         subNodeProgressPercent: initialSubExpanded.state?.nodeProgressPercent ?? 15,
         subTrace: initialSubExpanded.state?.trace ?? [],
       };
-      this.deps.runs.save({
+      await this.deps.runs.save({
         ...run, planAttempt: node && (node.requireCodeMap || isPlanner(node) || run.planGate?.nextReviewer === node.id)
           ? { nodeId: node.id, taskKey: planReviewKey(task) } : undefined,
         ...(agent.role === AgentRole.Router ? { routingInputDescription: task.description ?? '' } : {}),
@@ -137,15 +137,15 @@ export class WorkflowStageExecutionService {
         budgetElapsedMs: RunBudget.elapsed(run, Date.parse(now)), budgetUpdatedAt: now,
         usageIncomplete: run.usageIncomplete || legacyUsageMissing, usageAttempts: [...(run.usageAttempts ?? []), attempt],
       });
-      this.deps.runs.event(id, 'stage', `${agent.role}: ${agent.runner} / ${agent.model}`, this.deps.clock.now());
+      await this.deps.runs.event(id, 'stage', `${agent.role}: ${agent.runner} / ${agent.model}`, this.deps.clock.now());
       return attempt.id;
     });
   }
 
-  public checkpoint(id: string, token: string, attemptId: string, value: unknown): StageMemory {
-    return this.deps.runs.db.transaction(() => {
+  public async checkpoint(id: string, token: string, attemptId: string, value: unknown): Promise<StageMemory> {
+    return await this.deps.runs.db.transaction(async () => {
       const now = this.deps.clock.now();
-      const run = ownedRun(this.deps.runs, this.deps.projects(), this.deps.tasks, now, id, token);
+      const run = await ownedRun(this.deps.runs, this.deps.projects(), this.deps.tasks, now, id, token);
       const attempt = run.usageAttempts?.at(-1);
       if (!attempt || attempt.id !== attemptId || attempt.finished || attempt.kind !== 'pipeline' || attempt.stage !== run.stage || attempt.revision !== run.revision) {
         throw new TrackerError('CONFLICT', 'Checkpoint belongs to an inactive agent attempt.');
@@ -171,17 +171,17 @@ export class WorkflowStageExecutionService {
       const memory: StageMemory = { key: input.key, taskId, stage: run.stage, revision: run.revision, updatedAt: now, note, conversationId };
       let workPlan = run.workPlan;
       const plan = note ? StageNotes.plan(note) : undefined;
-      if (!isPlanner(activeAgent(run)) && attempt.role === AgentRole.Developer && plan && !this.deps.tasks.getTaskCard(taskId).plan) {
-        this.deps.tasks.attachPlan({ id: taskId, planContent: plan, summary: note!.summary, statusMode: 'none', actor: 'agent' });
-        const saved = this.deps.tasks.getTaskCard(taskId).plan!;
+      if (!isPlanner(activeAgent(run)) && attempt.role === AgentRole.Developer && plan && !(await this.deps.tasks.getTaskCard(taskId)).plan) {
+        await this.deps.tasks.attachPlan({ id: taskId, planContent: plan, summary: note!.summary, statusMode: 'none', actor: 'agent' });
+        const saved = (await this.deps.tasks.getTaskCard(taskId)).plan!;
         workPlan = { taskId, version: saved.version, contentHash: createHash('sha256').update(JSON.stringify(saved.content)).digest('hex'), stage: run.stage, revision: run.revision };
-        this.deps.tasks.setStatus({ id: taskId, status: TaskStatus.InProgress, actor: 'agent' });
+        await this.deps.tasks.setStatus({ id: taskId, status: TaskStatus.InProgress, actor: 'agent' });
       }
       const wfGraphForSub = run.workflowState ? WorkflowEngine.resolveGraph(run.settings) : undefined;
       const activeAgentNode = wfGraphForSub && run.workflowState?.activeNodeId ? wfGraphForSub.nodes.find(n => n.id === run.workflowState!.activeNodeId) : undefined;
       const subGraphBase = activeAgentNode?.kind === WorkflowNodeKind.Agent && activeAgentNode.subGraph
         ? activeAgentNode.subGraph : AgentPlaybooks.defaultForRole(attempt.role, run.settings.pipeline[run.stage] ?? attempt.role);
-      const currentTaskPlan = this.deps.tasks.getTaskCard(taskId).plan?.content;
+      const currentTaskPlan = (await this.deps.tasks.getTaskCard(taskId)).plan?.content;
       const expandedSub = run.workflowState ? AgentPlaybooks.expandPlanSteps(subGraphBase, currentTaskPlan, note?.completedSteps ?? [], true) : undefined;
       const wfCheckpoint = run.workflowState ? {
         ...run.workflowState,
@@ -196,24 +196,24 @@ export class WorkflowStageExecutionService {
         subNodeProgressPercent: expandedSub?.state?.nodeProgressPercent ?? run.workflowState.subNodeProgressPercent ?? 25,
         subTrace: expandedSub?.state?.trace ?? run.workflowState.subTrace ?? [],
       } : undefined;
-      this.deps.runs.save({
+      await this.deps.runs.save({
         ...run, stageMemory: memory, workPlan, updatedAt: now,
         ...(wfCheckpoint ? { workflowState: wfCheckpoint } : {}),
         usageAttempts: run.usageAttempts?.map(item => item.id === attemptId ? { ...item, nativeSessionId: conversationId } : item),
       });
       if (changed && note) {
-        if (attempt.contextNodeId) new AgentContexts(this.deps.runs).checkpoint(attempt.id, note);
-        this.deps.tasks.addComment({ id: taskId, text: `[CHECKPOINT ${attempt.role} · ${id.slice(0, 8)} · этап ${run.stage + 1}]\n${StageNotes.format(note)}`, kind: 'note', actor: 'agent' });
-        this.deps.runs.event(id, 'checkpoint', `Промежуточный результат ${attempt.role} сохранён в карточке ${taskId}.`, now);
+        if (attempt.contextNodeId) await new AgentContexts(this.deps.runs).checkpoint(attempt.id, note);
+        await this.deps.tasks.addComment({ id: taskId, text: `[CHECKPOINT ${attempt.role} · ${id.slice(0, 8)} · этап ${run.stage + 1}]\n${StageNotes.format(note)}`, kind: 'note', actor: 'agent' });
+        await this.deps.runs.event(id, 'checkpoint', `Промежуточный результат ${attempt.role} сохранён в карточке ${taskId}.`, now);
       }
       return memory;
     });
   }
 
-  public usage(id: string, token: string, attemptId: string, usage: unknown, finished: boolean): void {
-    this.deps.runs.db.transaction(() => {
+  public async usage(id: string, token: string, attemptId: string, usage: unknown, finished: boolean): Promise<void> {
+    await this.deps.runs.db.transaction(async () => {
       const now = this.deps.clock.now();
-      const run = ownedRun(this.deps.runs, this.deps.projects(), this.deps.tasks, now, id, token);
+      const run = await ownedRun(this.deps.runs, this.deps.projects(), this.deps.tasks, now, id, token);
       const attempts = run.usageAttempts ?? [];
       const attempt = attempts.find((a) => a.id === attemptId);
       if (!attempt) throw new TrackerError('CONFLICT', 'Unknown usage attempt.');
@@ -227,68 +227,68 @@ export class WorkflowStageExecutionService {
         if (!terminalAggregate && (sample.inputTokens < attempt.usage.inputTokens || sample.outputTokens < attempt.usage.outputTokens
           || sample.reportedRequests < attempt.usage.reportedRequests || sample.missingRequests < attempt.usage.missingRequests)) return;
       }
-      this.deps.runs.save({
+      await this.deps.runs.save({
         ...run,
         usageAttempts: attempts.map((a) => a.id !== attemptId ? a : { ...a, updatedAt: now, finished: a.finished || finished, usage: sample ?? a.usage }),
       });
     });
   }
 
-  public completeWorkflowNode(id: string, token: string, branch: string, sha: string, value: unknown): AgentRun {
-    return this.deps.receipts.completeWorkflowNode(id, token, branch, sha, value);
+  public async completeWorkflowNode(id: string, token: string, branch: string, sha: string, value: unknown): Promise<AgentRun> {
+    return await this.deps.receipts.completeWorkflowNode(id, token, branch, sha, value);
   }
 
-  public completeWorkerStage(
+  public async completeWorkerStage(
     args: [id: string, token: string, outcome: AgentOutcome, branch: string, sha: string,
       screenshots?: unknown, checkFailed?: boolean, checkIds?: string[], criterionImages?: unknown],
     receipts: WorkflowNodeReceipt[],
     saboteur?: SaboteurRunState,
-  ): AgentRun | { workflowNode: WorkflowNodeRequest } {
+  ): Promise<AgentRun | { workflowNode: WorkflowNodeRequest }> {
     try {
       const [id, token, outcome, branch, sha, screenshots, checkFailed, checkIds, criterionImages] = args;
-      return this.completeStage(id, token, outcome, branch, sha, screenshots, checkFailed, checkIds, criterionImages, receipts, saboteur);
+      return await this.completeStage(id, token, outcome, branch, sha, screenshots, checkFailed, checkIds, criterionImages, receipts, saboteur);
     } catch (error) {
       if (error instanceof WorkflowNodePending) return { workflowNode: error.request };
       throw error;
     }
   }
 
-  public completeStage(
+  public async completeStage(
     id: string, token: string, outcome: AgentOutcome, branch: string, commitSha: string,
     screenshots?: unknown, checkFailed = false, checkIds?: string[], criterionImages?: unknown,
     receipts?: WorkflowNodeReceipt[], saboteur?: SaboteurRunState,
-  ): AgentRun {
-    return this.deps.runs.db.transaction(() => {
+  ): Promise<AgentRun> {
+    return await this.deps.runs.db.transaction(async () => {
       const now = this.deps.clock.now();
-      const run = ownedRun(this.deps.runs, this.deps.projects(), this.deps.tasks, now, id, token);
-      const processed = processStageOutcome(
+      const run = await ownedRun(this.deps.runs, this.deps.projects(), this.deps.tasks, now, id, token);
+      const processed = await processStageOutcome(
         {
           runs: this.deps.runs,
           tasks: this.deps.tasks,
-          attachStageScreenshots: (taskId, imgs, ts) => this.deps.receipts.attachStageScreenshots(taskId, imgs, ts),
+          attachStageScreenshots: async (taskId, imgs, ts) => await this.deps.receipts.attachStageScreenshots(taskId, imgs, ts),
           dagFinalStage: this.deps.dagFinalStage,
           syncDagNodeState: this.deps.syncDagNodeState,
           completeDagNodeDelivery: this.deps.completeDagNodeDelivery,
         },
         { run, outcome, branch, commitSha, now, checkFailed, checkIds, criterionImages, saboteur },
       );
-      new AgentContexts(this.deps.runs).finish(run, processed.outcome, commitSha, now);
+      await new AgentContexts(this.deps.runs).finish(run, processed.outcome, commitSha, now);
       // Both DAG and workflow stages commit here. Pending workflow gates roll back this transaction.
       const usage = { runId: id, taskId: processed.taskId, role: processed.profile.role };
       if (Array.isArray(outcome.usedSkills) && outcome.usedSkills.length) {
         const skillIds = (run.skillVersions ?? []).map(s => s.id).filter(skill => outcome.usedSkills!.includes(skill));
-        new SkillUsageTracker(this.deps.runs.db).record({ ...usage, skillIds, usedAt: now });
+        await new SkillUsageTracker(this.deps.runs.db).record({ ...usage, skillIds, usedAt: now });
       }
       if (Array.isArray(outcome.mcpCalls) && outcome.mcpCalls.length) {
         const tracker = new McpUsageTracker(this.deps.runs.db);
         for (const call of outcome.mcpCalls.slice(0, 500)) {
           if (typeof call?.serverName !== 'string' || typeof call.toolName !== 'string' || typeof call.ok !== 'boolean') continue;
-          tracker.record({ ...usage, serverName: call.serverName, toolName: call.toolName, ok: call.ok,
+          await tracker.record({ ...usage, serverName: call.serverName, toolName: call.toolName, ok: call.ok,
             durationMs: Number.isFinite(call.durationMs) ? call.durationMs : undefined, calledAt: now });
         }
       }
       processed.updated.agentThreads = saveThread(run, processed.taskId, processed.outcome);
-      const updated = processed.repeatPlan ? processed.updated : applyStageWorkflowTransition({
+      const updated = processed.repeatPlan ? processed.updated : (await applyStageWorkflowTransition({
         runs: this.deps.runs,
         tasks: this.deps.tasks,
         run,
@@ -301,12 +301,12 @@ export class WorkflowStageExecutionService {
         now,
         checkFailed,
         receipts,
-      });
-      this.deps.runs.save(updated);
+      }));
+      await this.deps.runs.save(updated);
       if (updated.lastRoute && updated.lastRoute !== run.lastRoute) {
         const { from, to, kind } = updated.lastRoute;
         const destination = to >= run.settings.pipeline.length ? 'ручная приёмка' : `этап ${to + 1}`;
-        this.deps.runs.event(
+        await this.deps.runs.event(
           id, 'route',
           kind === 'exhausted' ? updated.summary
             : `Этап ${from + 1} → ${destination}. ${kind === 'retry' ? `Возврат ${updated.routeRetries?.[from]}/${PipelinePolicy.route(run.settings, from)?.retry?.limit ?? run.settings.maxRevisions}. ${processed.outcome.summary}` : 'Проверка пройдена.'}`,
@@ -315,15 +315,15 @@ export class WorkflowStageExecutionService {
       }
       if (run.dagParentRunId && run.dagNodeKey) {
         if (updated.status === RunStatus.Failed || updated.status === RunStatus.Waiting) {
-          this.deps.syncDagNodeState(run.dagParentRunId, run.dagNodeKey, { status: 'failed', error: updated.summary }, now);
+          await this.deps.syncDagNodeState(run.dagParentRunId, run.dagNodeKey, { status: 'failed', error: updated.summary }, now);
         } else if (processed.outcome.verdict === AgentVerdict.ChangesRequested && updated.status === RunStatus.Running) {
-          this.deps.syncDagNodeState(run.dagParentRunId, run.dagNodeKey, { status: 'running', error: undefined }, now);
+          await this.deps.syncDagNodeState(run.dagParentRunId, run.dagNodeKey, { status: 'running', error: undefined }, now);
         }
       }
-      const eventId = this.deps.runs.event(id, updated.status === RunStatus.Failed ? 'failed' : processed.outcome.verdict, updated.summary, now);
+      const eventId = await this.deps.runs.event(id, updated.status === RunStatus.Failed ? 'failed' : processed.outcome.verdict, updated.summary, now);
       if (processed.outcome.verdict === AgentVerdict.ChangesRequested || updated.status === RunStatus.Failed) {
-        const failedCheck = this.deps.receipts.failedCheck(run, 'stage', commitSha);
-        this.deps.receipts.recordFailure(
+        const failedCheck = await this.deps.receipts.failedCheck(run, 'stage', commitSha);
+        await this.deps.receipts.recordFailure(
           run, failedCheck?.eventId ?? eventId, now,
           failedCheck ? 'Обязательная проверка завершилась отказом.' : 'Этап потребовал исправления по итогам проверки.',
           processed.outcome.verdict === AgentVerdict.ChangesRequested, commitSha, failedCheck?.attempt, undefined,
@@ -333,20 +333,20 @@ export class WorkflowStageExecutionService {
           },
         );
       }
-      this.deps.tasks.addComment({ id: processed.taskId, text: `[AGENT ${processed.profile.role}] ${processed.outcome.summary}\nBranch: ${branch}\nCommit: ${commitSha}`, kind: 'note', actor: 'agent' });
-      if (screenshots !== undefined) this.deps.receipts.attachStageScreenshots(processed.taskId, screenshots, now);
+      await this.deps.tasks.addComment({ id: processed.taskId, text: `[AGENT ${processed.profile.role}] ${processed.outcome.summary}\nBranch: ${branch}\nCommit: ${commitSha}`, kind: 'note', actor: 'agent' });
+      if (screenshots !== undefined) await this.deps.receipts.attachStageScreenshots(processed.taskId, screenshots, now);
       return updated;
     });
   }
 
-  public fail(id: string, token: string, message: string, recoveryError?: string, evidence?: unknown): void {
-    this.deps.runs.db.transaction(() => {
-      const run = requireRun(this.deps.runs, this.deps.projects(), id);
+  public async fail(id: string, token: string, message: string, recoveryError?: string, evidence?: unknown): Promise<void> {
+    await this.deps.runs.db.transaction(async () => {
+      const run = await requireRun(this.deps.runs, this.deps.projects(), id);
       if (!token || run.leaseToken !== token || !OWNED_RUN_STATUSES.includes(run.status)) {
         throw new TrackerError('CONFLICT', 'Run is no longer owned by this worker.');
       }
       const now = this.deps.clock.now();
-      this.deps.runs.save({
+      await this.deps.runs.save({
         ...run,
         budgetElapsedMs: RunBudget.elapsed(run, Date.parse(now)),
         budgetUpdatedAt: now,
@@ -360,10 +360,10 @@ export class WorkflowStageExecutionService {
         integration: run.integration ? { ...run.integration, state: 'blocked', error: message } : undefined,
         finishedAt: now, leaseToken: null, updatedAt: now, summary: message,
       });
-      const eventId = this.deps.runs.event(id, RunStatus.Failed, message, now);
+      const eventId = await this.deps.runs.event(id, RunStatus.Failed, message, now);
       const phase = run.status === RunStatus.Integrating ? 'candidate' : 'stage';
       const sha = (phase === 'candidate' ? run.integration?.candidateSha : run.commitSha) ?? undefined;
-      const check = this.deps.receipts.failedCheck(run, phase, sha);
+      const check = await this.deps.receipts.failedCheck(run, phase, sha);
       const suppliedScripts = (evidence as { missingCheckScripts?: unknown } | undefined)?.missingCheckScripts;
       const configured = configuredCheckScripts(run.settings.checks);
       const missing = Array.isArray(suppliedScripts) && suppliedScripts.length && suppliedScripts.every(name =>
@@ -373,19 +373,19 @@ export class WorkflowStageExecutionService {
         key: createHash('sha256').update(JSON.stringify(['missing_check_scripts', run.settings.repositoryPath, run.settings.baseBranch, missing])).digest('hex'),
         description: `В package.json отсутствуют скрипты ${missing.join(', ')}.`,
       };
-      this.deps.receipts.recordFailure(
+      await this.deps.receipts.recordFailure(
         run, cause ? eventId : check?.eventId ?? eventId, now,
         cause ? 'Проверка наличия обязательных скриптов остановила запуск.' : check ? 'Обязательная проверка завершилась отказом.' : 'Выполнение остановлено с ошибкой.',
         !!check || !!cause, check?.sha ?? sha, check?.attempt ?? run.integration?.attempt, cause || undefined, { diagnostic: message },
       );
-      this.deps.tasks.addComment({ id: run.taskId, text: `[AUTOMATION FAILED] ${message}`, actor: 'agent' });
+      await this.deps.tasks.addComment({ id: run.taskId, text: `[AUTOMATION FAILED] ${message}`, actor: 'agent' });
       if (run.dagParentRunId && run.dagNodeKey) {
-        this.deps.syncDagNodeState(run.dagParentRunId, run.dagNodeKey, { status: 'failed', error: message }, now);
+        await this.deps.syncDagNodeState(run.dagParentRunId, run.dagNodeKey, { status: 'failed', error: message }, now);
       }
       const failScreenshots = (evidence as { screenshots?: unknown } | undefined)?.screenshots;
       if (Array.isArray(failScreenshots) && failScreenshots.length) {
         const failTaskId = Decomposition.child(run)?.taskId ?? run.taskId;
-        try { this.deps.receipts.attachStageScreenshots(failTaskId, failScreenshots, now); } catch { /* Best-effort screenshot preservation on failure. */ }
+        try { await this.deps.receipts.attachStageScreenshots(failTaskId, failScreenshots, now); } catch { /* Best-effort screenshot preservation on failure. */ }
       }
     });
   }

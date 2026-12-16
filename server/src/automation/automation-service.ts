@@ -80,79 +80,79 @@ export class AutomationService {
     this.dag = new RunDagService({ runs, tasks, clock, projects });
     this.history = new RunHistoryService({
       runs, repos, tasks, clock, workspace, images, projects,
-      expireLeases: () => this.queueLease.expireLeases(),
+      expireLeases: async () => await this.queueLease.expireLeases(),
     });
     this.watchdog = new AutonomyWatchdogService({
       runs, tasks, clock, projectTeam,
-      settings: () => this.config.settings(),
-      activeTaskIds: () => this.history.activeTaskIds(),
-      enqueue: (taskId, draft, persist) => this.enqueueBackgroundWithPreflight(taskId, draft, persist),
+      settings: async () => await this.config.settings(),
+      activeTaskIds: async () => await this.history.activeTaskIds(),
+      enqueue: async (taskId, draft, persist) => await this.enqueueBackgroundWithPreflight(taskId, draft, persist),
     });
     this.queueLease = new RunQueueLeaseService({
       runs, repos, tasks, clock, workspace, skillLibrary, projectTeam, projects,
-      settings: () => this.config.settings(),
-      taskTeam: (id) => this.config.taskTeam(id),
-      activeTaskIds: () => this.history.activeTaskIds(),
-      runWatchdog: (automatic) => this.watchdog.runWatchdog(automatic),
-      claimReadyDagNode: (workerId, now) => this.dag.claimReadyDagNode(workerId, now),
-      syncDagNodeState: (parentRunId, nodeKey, patch, now) => this.dag.syncDagNodeState(parentRunId, nodeKey, patch, now),
+      settings: async () => await this.config.settings(),
+      taskTeam: async (id) => await this.config.taskTeam(id),
+      activeTaskIds: async () => await this.history.activeTaskIds(),
+      runWatchdog: async (automatic) => await this.watchdog.runWatchdog(automatic),
+      claimReadyDagNode: async (workerId, now) => await this.dag.claimReadyDagNode(workerId, now),
+      syncDagNodeState: async (parentRunId, nodeKey, patch, now) => await this.dag.syncDagNodeState(parentRunId, nodeKey, patch, now),
     });
     this.resumeService = new RunResumeService({
       runs, tasks, clock, projects,
-      settings: () => this.config.settings(),
-      syncDagNodeState: (parentRunId, nodeKey, patch, now) => this.dag.syncDagNodeState(parentRunId, nodeKey, patch, now),
+      settings: async () => await this.config.settings(),
+      syncDagNodeState: async (parentRunId, nodeKey, patch, now) => await this.dag.syncDagNodeState(parentRunId, nodeKey, patch, now),
     });
     this.doctorRepair = new DoctorRepairService({
       runs, repos, tasks, clock, workspace, improvements, projects,
-      settings: () => this.config.settings(),
-      activeTaskIds: () => this.history.activeTaskIds(),
-      enqueue: (taskId, draft, persist) => this.enqueueBackgroundWithPreflight(taskId, draft, persist),
+      settings: async () => await this.config.settings(),
+      activeTaskIds: async () => await this.history.activeTaskIds(),
+      enqueue: async (taskId, draft, persist) => await this.enqueueBackgroundWithPreflight(taskId, draft, persist),
       enqueueWithPreflight: (taskId, draft, persist, options) => this.enqueueWithPreflight(taskId, draft, persist, options),
-      resume: (id, profileId, model, repair) => this.resumeService.resume(id, profileId, model, repair),
+      resume: async (id, profileId, model, repair) => await this.resumeService.resume(id, profileId, model, repair),
     });
     this.receipts = new WorkflowReceiptHandler({
       runs, repos, tasks, clock, workspace, images, improvements, skillLibrary, projects,
-      evaluateSelfImprovement: (sourceTaskId) => this.doctorRepair.evaluateSelfImprovement(sourceTaskId),
+      evaluateSelfImprovement: async (sourceTaskId) => await this.doctorRepair.evaluateSelfImprovement(sourceTaskId),
     });
     this.stageExecution = new WorkflowStageExecutionService({
       runs, tasks, clock, projects, receipts: this.receipts,
       dagFinalStage: (settings, analystStage) => this.dag.dagFinalStage(settings, analystStage),
-      syncDagNodeState: (parentRunId, nodeKey, patch, now) => this.dag.syncDagNodeState(parentRunId, nodeKey, patch, now),
-      completeDagNodeDelivery: (parentRunId, nodeKey, sourceSha, mergedSha, now) =>
-        this.dag.completeDagNodeDelivery(parentRunId, nodeKey, sourceSha, mergedSha, now),
+      syncDagNodeState: async (parentRunId, nodeKey, patch, now) => await this.dag.syncDagNodeState(parentRunId, nodeKey, patch, now),
+      completeDagNodeDelivery: async (parentRunId, nodeKey, sourceSha, mergedSha, now) =>
+        await this.dag.completeDagNodeDelivery(parentRunId, nodeKey, sourceSha, mergedSha, now),
     });
     this.cleanupService = new RunCleanupService({
       runs, tasks, clock, workspace, projects,
-      reviewTaskAccept: (taskId) => { this.reviewAcceptance.reviewTask(taskId, 'accept'); },
+      reviewTaskAccept: async (taskId) => { await this.reviewAcceptance.reviewTask(taskId, 'accept'); },
     });
     this.reviewAcceptance = new TaskReviewAcceptanceService({
       runs, tasks, clock, projects,
-      settings: () => this.config.settings(),
-      createRun: (taskId, draft, prev, persist) => this.queueLease.createRun(taskId, draft, prev, persist),
-      resume: (id) => this.resumeService.resume(id),
-      cleanup: (id, discard) => this.cleanupService.cleanup(id, discard),
-      recordFailure: (run, eventId, at, fact, tech, sha, attempt) =>
-        this.receipts.recordFailure(run, eventId, at, fact, tech, sha, attempt),
+      settings: async () => await this.config.settings(),
+      createRun: async (taskId, draft, prev, persist) => await this.queueLease.createRun(taskId, draft, prev, persist),
+      resume: async (id) => await this.resumeService.resume(id),
+      cleanup: async (id, discard) => await this.cleanupService.cleanup(id, discard),
+      recordFailure: async (run, eventId, at, fact, tech, sha, attempt) =>
+        await this.receipts.recordFailure(run, eventId, at, fact, tech, sha, attempt),
       reviewMarketResearch: (input) => this.reviewMarketResearch(input),
-      approveMarketResearch: (input, reviewKey) => this.approveMarketResearch(input, reviewKey),
+      approveMarketResearch: async (input, reviewKey) => await this.approveMarketResearch(input, reviewKey),
     });
   }
 
-  public settings(): AutomationSettings { return this.config.settings(); }
-  public configure(input: unknown, revision?: unknown, adopt = false): AutomationSettings { return this.config.configure(input, revision, adopt); }
-  public publishTeam(input: unknown, revision: unknown) { return this.config.publishTeam(input, revision); }
-  public taskTeam(id: string, input?: unknown) { return this.config.taskTeam(id, input); }
-  public requestProjectScript(path: unknown, script: unknown) { return this.config.requestProjectScript(path, script); }
+  public async settings(): Promise<AutomationSettings> { return await this.config.settings(); }
+  public async configure(input: unknown, revision?: unknown, adopt = false): Promise<AutomationSettings> { return await this.config.configure(input, revision, adopt); }
+  public async publishTeam(input: unknown, revision: unknown) { return await this.config.publishTeam(input, revision); }
+  public async taskTeam(id: string, input?: unknown) { return await this.config.taskTeam(id, input); }
+  public async requestProjectScript(path: unknown, script: unknown) { return await this.config.requestProjectScript(path, script); }
   public preflight(runId?: string): Promise<PreflightReport> { return this.config.preflight(runId); }
   public launchPreflight(taskId: string, draft?: unknown, options?: { probeTimeoutMs?: number; pollIntervalMs?: number; skipWorkerProbes?: boolean }) { return this.config.launchPreflight(taskId, draft, options); }
 
-  public autonomySafetyStatus(): AutonomySafetyStatus { return this.watchdog.autonomySafetyStatus(); }
-  public resetCircuitBreaker(): AutonomySafetyStatus { return this.watchdog.resetCircuitBreaker(); }
-  public runWatchdog(automatic = false): { requeued: string[]; failed: string[] } { return this.watchdog.runWatchdog(automatic); }
-  public handleTaskChanged(taskId: string, reason: 'status' | 'update'): AgentRun[] { return this.watchdog.handleTaskChanged(taskId, reason); }
+  public async autonomySafetyStatus(): Promise<AutonomySafetyStatus> { return await this.watchdog.autonomySafetyStatus(); }
+  public async resetCircuitBreaker(): Promise<AutonomySafetyStatus> { return await this.watchdog.resetCircuitBreaker(); }
+  public async runWatchdog(automatic = false): Promise<{ requeued: string[]; failed: string[] }> { return await this.watchdog.runWatchdog(automatic); }
+  public async handleTaskChanged(taskId: string, reason: 'status' | 'update'): Promise<AgentRun[]> { return await this.watchdog.handleTaskChanged(taskId, reason); }
 
-  public applyImprovementProposal(input: { kind: string; causeKey?: string; title: string; rationale: string; targetId?: string; enqueueMeta?: boolean }): { taskId: string; run?: AgentRun } {
-    return this.doctorRepair.applyImprovementProposal(input);
+  public async applyImprovementProposal(input: { kind: string; causeKey?: string; title: string; rationale: string; targetId?: string; enqueueMeta?: boolean }): Promise<{ taskId: string; run?: AgentRun }> {
+    return await this.doctorRepair.applyImprovementProposal(input);
   }
   public applyImprovementProposalWithPreflight(
     input: { kind: string; causeKey?: string; title: string; rationale: string; targetId?: string; enqueueMeta?: boolean },
@@ -160,8 +160,8 @@ export class AutomationService {
   ): Promise<{ taskId: string; run?: AgentRun }> {
     return this.doctorRepair.applyImprovementProposalWithPreflight(input, options);
   }
-  public evaluateSelfImprovement(sourceTaskId?: string): { triggered: { taskId: string; runId?: string }[] } {
-    return this.doctorRepair.evaluateSelfImprovement(sourceTaskId);
+  public async evaluateSelfImprovement(sourceTaskId?: string): Promise<{ triggered: { taskId: string; runId?: string }[] }> {
+    return await this.doctorRepair.evaluateSelfImprovement(sourceTaskId);
   }
   public evaluateSelfImprovementWithPreflight(
     sourceTaskId?: string,
@@ -173,17 +173,17 @@ export class AutomationService {
   public applyFix(id: string): Promise<AgentRun> { return this.doctorRepair.applyFix(id); }
   public discardFix(id: string): Promise<AgentRun> { return this.doctorRepair.discardFix(id); }
 
-  public recordStageAudit(record: StageAuditRecord): void { this.history.recordStageAudit(record); }
-  public list(taskId?: string): AgentRun[] { return this.history.list(taskId); }
-  public archive(): AgentRun[] { return this.history.archive(); }
-  public hide(id: string): void { this.history.hide(id); }
-  public restore(id: string): void { this.history.restore(id); }
-  public logPage(id: string, after = 0) { return this.history.logPage(id, after); }
-  public metrics(period: Partial<ImprovementPeriod> = {}) { return this.history.metrics(period); }
-  public detail(id: string, eventId?: number) { return this.history.detail(id, eventId); }
-  public decisionDiff(id: string, diffText?: string): DecisionDiffReport {
-    const run = requireRun(this.runs, this.projects, id);
-    const task = this.tasks.getTaskCard(run.taskId);
+  public async recordStageAudit(record: StageAuditRecord): Promise<void> { await this.history.recordStageAudit(record); }
+  public async list(taskId?: string): Promise<AgentRun[]> { return await this.history.list(taskId); }
+  public async archive(): Promise<AgentRun[]> { return await this.history.archive(); }
+  public async hide(id: string): Promise<void> { await this.history.hide(id); }
+  public async restore(id: string): Promise<void> { await this.history.restore(id); }
+  public async logPage(id: string, after = 0) { return await this.history.logPage(id, after); }
+  public async metrics(period: Partial<ImprovementPeriod> = {}) { return await this.history.metrics(period); }
+  public async detail(id: string, eventId?: number) { return await this.history.detail(id, eventId); }
+  public async decisionDiff(id: string, diffText?: string): Promise<DecisionDiffReport> {
+    const run = await requireRun(this.runs, this.projects, id);
+    const task = await this.tasks.getTaskCard(run.taskId);
     return buildDecisionDiff({
       run,
       diffText,
@@ -191,19 +191,19 @@ export class AutomationService {
       now: this.clock.now(),
     });
   }
-  public activeTaskIds(): string[] { return this.history.activeTaskIds(); }
-  public queue(includeHistory?: boolean, taskId?: string): QueueSnapshot { return this.history.queue(includeHistory, taskId); }
+  public async activeTaskIds(): Promise<string[]> { return await this.history.activeTaskIds(); }
+  public async queue(includeHistory?: boolean, taskId?: string): Promise<QueueSnapshot> { return await this.history.queue(includeHistory, taskId); }
 
-  public enqueue(taskId: string, draft?: unknown, persistSettings = true, expectedSnapshotId?: string): AgentRun { return this.queueLease.enqueue(taskId, draft, persistSettings, expectedSnapshotId); }
-  public enqueueBatch(taskIds: unknown, draft?: unknown, requestId?: unknown): AgentRun[] { return this.queueLease.enqueueBatch(taskIds, draft, requestId); }
+  public async enqueue(taskId: string, draft?: unknown, persistSettings = true, expectedSnapshotId?: string): Promise<AgentRun> { return await this.queueLease.enqueue(taskId, draft, persistSettings, expectedSnapshotId); }
+  public async enqueueBatch(taskIds: unknown, draft?: unknown, requestId?: unknown): Promise<AgentRun[]> { return await this.queueLease.enqueueBatch(taskIds, draft, requestId); }
 
-  private enqueueBackgroundWithPreflight(taskId: string, draft?: unknown, persistSettings = false): AgentRun | undefined {
+  private async enqueueBackgroundWithPreflight(taskId: string, draft?: unknown, persistSettings = false): Promise<AgentRun | undefined> {
     if (this.pendingBackgroundEnqueues.has(taskId)) return undefined;
-    const hostStatus = this.projects.status();
+    const hostStatus = await this.projects.status();
     if (!hostStatus.online) {
-      const task = this.tasks.getTaskCard(taskId);
+      const task = await this.tasks.getTaskCard(taskId);
       const settings = new AutomationSettingsValidator().validate(
-        draft === undefined ? this.config.taskTeam(taskId).settings : draft,
+        draft === undefined ? (await this.config.taskTeam(taskId)).settings : draft,
       );
       const snapshotId = computeLaunchSnapshotId({
         workspaceId: this.workspace,
@@ -212,7 +212,7 @@ export class AutomationService {
         workerId: hostStatus.workerId,
         workerOnline: false,
       });
-      return this.queueLease.enqueue(taskId, draft, persistSettings, snapshotId);
+      return await this.queueLease.enqueue(taskId, draft, persistSettings, snapshotId);
     }
     this.pendingBackgroundEnqueues.add(taskId);
     void this.enqueueWithPreflight(taskId, draft, persistSettings)
@@ -239,7 +239,7 @@ export class AutomationService {
         { report },
       );
     }
-    return this.queueLease.enqueue(taskId, draft, persistSettings, report.snapshotId);
+    return await this.queueLease.enqueue(taskId, draft, persistSettings, report.snapshotId);
   }
 
   public async enqueueBatchWithPreflight(
@@ -248,7 +248,7 @@ export class AutomationService {
     requestId?: unknown,
     options?: { probeTimeoutMs?: number; pollIntervalMs?: number },
   ): Promise<AgentRun[]> {
-    const existing = this.queueLease.findBatchReceipt(taskIds, draft, requestId);
+    const existing = await this.queueLease.findBatchReceipt(taskIds, draft, requestId);
     if (existing) return existing;
     if (
       !Array.isArray(taskIds)
@@ -256,7 +256,7 @@ export class AutomationService {
       || taskIds.some(id => typeof id !== 'string' || !id.trim())
       || new Set(taskIds).size !== taskIds.length
     ) {
-      return this.queueLease.enqueueBatch(taskIds, draft, requestId);
+      return await this.queueLease.enqueueBatch(taskIds, draft, requestId);
     }
     const snapshotIds: Record<string, string> = {};
     for (const id of taskIds as string[]) {
@@ -270,24 +270,24 @@ export class AutomationService {
       }
       snapshotIds[id] = report.snapshotId;
     }
-    return this.queueLease.enqueueBatch(taskIds, draft, requestId, snapshotIds);
+    return await this.queueLease.enqueueBatch(taskIds, draft, requestId, snapshotIds);
   }
-  public restart(id: string): AgentRun { return this.queueLease.restart(id); }
+  public async restart(id: string): Promise<AgentRun> { return await this.queueLease.restart(id); }
   public async restartWithPreflight(
     id: string,
     options?: { probeTimeoutMs?: number; pollIntervalMs?: number },
   ): Promise<AgentRun> {
-    this.queueLease.expireLeases();
-    const previous = requireRun(this.runs, this.projects, id);
+    await this.queueLease.expireLeases();
+    const previous = await requireRun(this.runs, this.projects, id);
     if (!RESUMABLE_RUN_STATUSES.includes(previous.status)) {
       throw new TrackerError('CONFLICT', 'Остановите текущий запуск перед повторным запуском.');
     }
-    if (this.tasks.getTaskCard(previous.taskId).openQuestionsCount) {
+    if ((await this.tasks.getTaskCard(previous.taskId)).openQuestionsCount) {
       throw new TrackerError('CONFLICT', 'Сначала ответьте на вопросы в карточке задачи.');
     }
     const integrationRestart = previous.stage >= previous.settings.pipeline.length
       && previous.settings.mergePolicy === MergePolicy.Local;
-    const teamSettings = this.config.taskTeam(previous.taskId).settings;
+    const teamSettings = (await this.config.taskTeam(previous.taskId)).settings;
     const report = await this.config.launchPreflight(previous.taskId, teamSettings, {
       ...options,
       skipWorkerProbes: integrationRestart,
@@ -299,48 +299,48 @@ export class AutomationService {
         { report },
       );
     }
-    return this.queueLease.restart(id, report.snapshotId);
+    return await this.queueLease.restart(id, report.snapshotId);
   }
-  public claim(workerId: string): AgentRun | null { return this.queueLease.claim(workerId); }
-  public heartbeat(id: string, token: string, recovery = false, publication = false): AgentRun { return this.queueLease.heartbeat(id, token, recovery, publication); }
-  public progress(id: string, token: string, text: string, phase?: RunPhase): void { this.queueLease.progress(id, token, text, phase); }
-  public checkout(id: string, token: string, input: unknown): void { this.receipts.checkout(id, token, input); }
-  public checkExecution(id: string, token: string, input: unknown, begin = false) { return this.receipts.checkExecution(id, token, input, begin); }
-  public cancel(id: string): void { this.queueLease.cancel(id); }
-  public dequeue(id: string): void { this.queueLease.dequeue(id); }
+  public async claim(workerId: string): Promise<AgentRun | null> { return await this.queueLease.claim(workerId); }
+  public async heartbeat(id: string, token: string, recovery = false, publication = false): Promise<AgentRun> { return await this.queueLease.heartbeat(id, token, recovery, publication); }
+  public async progress(id: string, token: string, text: string, phase?: RunPhase): Promise<void> { await this.queueLease.progress(id, token, text, phase); }
+  public async checkout(id: string, token: string, input: unknown): Promise<void> { await this.receipts.checkout(id, token, input); }
+  public async checkExecution(id: string, token: string, input: unknown, begin = false) { return await this.receipts.checkExecution(id, token, input, begin); }
+  public async cancel(id: string): Promise<void> { await this.queueLease.cancel(id); }
+  public async dequeue(id: string): Promise<void> { await this.queueLease.dequeue(id); }
 
-  public handleQuestionsAnswered(taskId: string): AgentRun | undefined { return this.resumeService.handleQuestionsAnswered(taskId); }
-  public changeStageProfile(id: string, stage: unknown, profileId: unknown, model?: unknown, expectedProfileId?: unknown): AgentRun {
-    return this.resumeService.changeStageProfile(id, stage, profileId, model, expectedProfileId);
+  public async handleQuestionsAnswered(taskId: string): Promise<AgentRun | undefined> { return await this.resumeService.handleQuestionsAnswered(taskId); }
+  public async changeStageProfile(id: string, stage: unknown, profileId: unknown, model?: unknown, expectedProfileId?: unknown): Promise<AgentRun> {
+    return await this.resumeService.changeStageProfile(id, stage, profileId, model, expectedProfileId);
   }
-  public resume(id: string, replacementProfileId?: unknown, replacementModel?: unknown, repair = false, refreshChecks = false, retryCurrent = false): AgentRun {
-    return this.resumeService.resume(id, replacementProfileId, replacementModel, repair, refreshChecks, retryCurrent);
+  public async resume(id: string, replacementProfileId?: unknown, replacementModel?: unknown, repair = false, refreshChecks = false, retryCurrent = false): Promise<AgentRun> {
+    return await this.resumeService.resume(id, replacementProfileId, replacementModel, repair, refreshChecks, retryCurrent);
   }
-  public extendBudget(id: string, input: unknown): AgentRun { return this.resumeService.extendBudget(id, input); }
+  public async extendBudget(id: string, input: unknown): Promise<AgentRun> { return await this.resumeService.extendBudget(id, input); }
 
-  public beginWorkerStage(id: string, token: string, resolver: boolean, input?: import('../../../shared/automation/agent-context.js').AgentContextInput) {
-    return this.stageExecution.beginWorkerStage(id, token, resolver, input);
+  public async beginWorkerStage(id: string, token: string, resolver: boolean, input?: import('../../../shared/automation/agent-context.js').AgentContextInput) {
+    return await this.stageExecution.beginWorkerStage(id, token, resolver, input);
   }
-  public agentContext(runId: string, attemptId: string) {
-    return new AgentContexts(this.runs).get(runId, attemptId);
+  public async agentContext(runId: string, attemptId: string) {
+    return await new AgentContexts(this.runs).get(runId, attemptId);
   }
-  public beginStage(id: string, token: string, resolver = false): string { return this.stageExecution.beginStage(id, token, resolver); }
-  public checkpoint(id: string, token: string, attemptId: string, value: unknown): StageMemory { return this.stageExecution.checkpoint(id, token, attemptId, value); }
-  public usage(id: string, token: string, attemptId: string, usage: unknown, finished: boolean): void { this.stageExecution.usage(id, token, attemptId, usage, finished); }
-  public completeWorkflowNode(id: string, token: string, branch: string, sha: string, value: unknown): AgentRun {
-    return this.stageExecution.completeWorkflowNode(id, token, branch, sha, value);
+  public async beginStage(id: string, token: string, resolver = false): Promise<string> { return await this.stageExecution.beginStage(id, token, resolver); }
+  public async checkpoint(id: string, token: string, attemptId: string, value: unknown): Promise<StageMemory> { return await this.stageExecution.checkpoint(id, token, attemptId, value); }
+  public async usage(id: string, token: string, attemptId: string, usage: unknown, finished: boolean): Promise<void> { await this.stageExecution.usage(id, token, attemptId, usage, finished); }
+  public async completeWorkflowNode(id: string, token: string, branch: string, sha: string, value: unknown): Promise<AgentRun> {
+    return await this.stageExecution.completeWorkflowNode(id, token, branch, sha, value);
   }
   public async skillMetrics(): Promise<SkillUsageMetric[]> {
     await indexUsageJournal(this.runs.db);
-    return new SkillUsageTracker(this.runs.db).metrics(this.skillLibrary.list());
+    return new SkillUsageTracker(this.runs.db).metrics((await this.skillLibrary.list()));
   }
 
   public async mcpMetrics(): Promise<McpUsageMetric[]> {
     await indexUsageJournal(this.runs.db);
-    return new McpUsageTracker(this.runs.db).metrics(this.config.settings().mcpServers ?? []);
+    return new McpUsageTracker(this.runs.db).metrics((await this.config.settings()).mcpServers ?? []);
   }
 
-  public recordMcpCall(input: {
+  public async recordMcpCall(input: {
     serverName: string;
     toolName: string;
     runId: string;
@@ -348,56 +348,56 @@ export class AutomationService {
     role: string;
     ok: boolean;
     durationMs?: number;
-  }): void {
-    new McpUsageTracker(this.runs.db).record({ ...input, calledAt: this.clock.now() });
+  }): Promise<void> {
+    await new McpUsageTracker(this.runs.db).record({ ...input, calledAt: this.clock.now() });
   }
 
-  public completeWorkerStage(
+  public async completeWorkerStage(
     args: [id: string, token: string, outcome: AgentOutcome, branch: string, sha: string,
       screenshots?: unknown, checkFailed?: boolean, checkIds?: string[], criterionImages?: unknown],
     receipts: WorkflowNodeReceipt[],
     saboteur?: SaboteurRunState,
-  ): AgentRun | { workflowNode: WorkflowNodeRequest } {
-    return this.stageExecution.completeWorkerStage(args, receipts, saboteur);
+  ): Promise<AgentRun | { workflowNode: WorkflowNodeRequest }> {
+    return await this.stageExecution.completeWorkerStage(args, receipts, saboteur);
   }
-  public completeStage(
+  public async completeStage(
     id: string, token: string, outcome: AgentOutcome, branch: string, commitSha: string,
     screenshots?: unknown, checkFailed = false, checkIds?: string[], criterionImages?: unknown,
     receipts?: WorkflowNodeReceipt[], saboteur?: SaboteurRunState,
-  ): AgentRun {
-    return this.stageExecution.completeStage(id, token, outcome, branch, commitSha, screenshots, checkFailed, checkIds, criterionImages, receipts, saboteur);
+  ): Promise<AgentRun> {
+    return await this.stageExecution.completeStage(id, token, outcome, branch, commitSha, screenshots, checkFailed, checkIds, criterionImages, receipts, saboteur);
   }
-  public fail(id: string, token: string, message: string, recoveryError?: string, evidence?: unknown): void {
-    this.stageExecution.fail(id, token, message, recoveryError, evidence);
+  public async fail(id: string, token: string, message: string, recoveryError?: string, evidence?: unknown): Promise<void> {
+    await this.stageExecution.fail(id, token, message, recoveryError, evidence);
   }
-  public stageSkills(id: string, token: string) { return this.receipts.stageSkills(id, token); }
-  public reviewEvidence(id: string, token: string): { name: string; base64: string }[] { return this.receipts.reviewEvidence(id, token); }
+  public async stageSkills(id: string, token: string) { return await this.receipts.stageSkills(id, token); }
+  public async reviewEvidence(id: string, token: string): Promise<{ name: string; base64: string }[]> { return await this.receipts.reviewEvidence(id, token); }
 
-  public integration(id: string, token: string, input: unknown): void { this.reviewAcceptance.integration(id, token, input); }
-  public acceptManually(id: string): AgentRun { return this.reviewAcceptance.acceptManually(id); }
-  public reviewTask(taskId: string, decision: 'accept' | 'rework', feedback?: unknown): AgentRun { return this.reviewAcceptance.reviewTask(taskId, decision, feedback); }
-  public merged(id: string, token: string): void { this.reviewAcceptance.merged(id, token); }
-  public requestDiff(id: string, wholeRun: boolean) { return this.reviewAcceptance.requestDiff(id, wholeRun); }
-  public requestPreviewPatch(taskId: string, rollback: boolean, deploy = false, runId?: string) {
-    return this.reviewAcceptance.requestPreviewPatch(taskId, rollback, deploy, runId);
+  public async integration(id: string, token: string, input: unknown): Promise<void> { await this.reviewAcceptance.integration(id, token, input); }
+  public async acceptManually(id: string): Promise<AgentRun> { return await this.reviewAcceptance.acceptManually(id); }
+  public async reviewTask(taskId: string, decision: 'accept' | 'rework', feedback?: unknown): Promise<AgentRun> { return await this.reviewAcceptance.reviewTask(taskId, decision, feedback); }
+  public async merged(id: string, token: string): Promise<void> { await this.reviewAcceptance.merged(id, token); }
+  public async requestDiff(id: string, wholeRun: boolean) { return await this.reviewAcceptance.requestDiff(id, wholeRun); }
+  public async requestPreviewPatch(taskId: string, rollback: boolean, deploy = false, runId?: string) {
+    return await this.reviewAcceptance.requestPreviewPatch(taskId, rollback, deploy, runId);
   }
-  public taskReviewState(taskId: string): TaskReviewState { return this.reviewAcceptance.taskReviewState(taskId); }
+  public async taskReviewState(taskId: string): Promise<TaskReviewState> { return await this.reviewAcceptance.taskReviewState(taskId); }
 
   /** SAT-99: исследование рынка проверяется и подтверждается как ровно одна карточка-эксперимент. */
   public reviewMarketResearch(input: unknown) { return ImprovementService.reviewMarketResearch(input); }
-  public approveMarketResearch(input: unknown, reviewKey: unknown) {
-    return this.improvements.approveMarketResearch(input, reviewKey, (title, rationale) => {
-      const { taskId } = this.applyImprovementProposal({ title, rationale, kind: 'market-research' });
+  public async approveMarketResearch(input: unknown, reviewKey: unknown) {
+    return await this.improvements.approveMarketResearch(input, reviewKey, async (title, rationale) => {
+      const { taskId } = await this.applyImprovementProposal({ title, rationale, kind: 'market-research' });
       return { taskId };
     });
   }
 
-  public cleanup(id: string, discard = false) { return this.cleanupService.cleanup(id, discard); }
-  public completeHost(id: string, token: string, result?: ProjectResult, error?: string): void { this.cleanupService.completeHost(id, token, result, error); }
-  public deleteRun(id: string, force = false): void { this.cleanupService.deleteRun(id, force); }
+  public async cleanup(id: string, discard = false) { return await this.cleanupService.cleanup(id, discard); }
+  public async completeHost(id: string, token: string, result?: ProjectResult, error?: string): Promise<void> { await this.cleanupService.completeHost(id, token, result, error); }
+  public async deleteRun(id: string, force = false): Promise<void> { await this.cleanupService.deleteRun(id, force); }
 
-  public getTaskDag(taskId: string) { return this.dag.getTaskDag(taskId); }
-  public getRunDag(runId: string) { return this.dag.getRunDag(runId); }
-  public updateDagEdges(runId: string, expectedRevision: unknown, edges: unknown) { return this.dag.updateDagEdges(runId, expectedRevision, edges); }
-  public confirmDag(runId: string, expectedRevision?: unknown) { return this.dag.confirmDag(runId, expectedRevision); }
+  public async getTaskDag(taskId: string) { return await this.dag.getTaskDag(taskId); }
+  public async getRunDag(runId: string) { return await this.dag.getRunDag(runId); }
+  public async updateDagEdges(runId: string, expectedRevision: unknown, edges: unknown) { return await this.dag.updateDagEdges(runId, expectedRevision, edges); }
+  public async confirmDag(runId: string, expectedRevision?: unknown) { return await this.dag.confirmDag(runId, expectedRevision); }
 }

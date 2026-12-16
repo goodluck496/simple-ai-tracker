@@ -51,25 +51,25 @@ export interface TaskPatch {
 }
 
 export interface TaskRepository {
-  findById(id: string): Task | null;
-  exists(id: string): boolean;
-  insert(record: CreateTaskRecord): Task;
-  update(id: string, patch: TaskPatch): Task | null;
-  delete(id: string): boolean;
+  findById(id: string): Promise<Task | null>;
+  exists(id: string): Promise<boolean>;
+  insert(record: CreateTaskRecord): Promise<Task>;
+  update(id: string, patch: TaskPatch): Promise<Task | null>;
+  delete(id: string): Promise<boolean>;
   /** Следующий свободный числовой номер задачи. */
-  nextSeq(): number;
+  nextSeq(): Promise<number>;
   /** Максимальная позиция в колонке статуса (для вставки в конец). */
-  maxPosition(status: TaskStatus): number;
+  maxPosition(status: TaskStatus): Promise<number>;
   /** Позиции соседей в колонке, отсортированные по возрастанию. */
-  listPositionsInStatus(status: TaskStatus): readonly { readonly id: string; readonly position: number }[];
+  listPositionsInStatus(status: TaskStatus): Promise<readonly { readonly id: string; readonly position: number }[]>;
 }
 
 /** Порт: чтение задач в виде карточек/списков с агрегатами. */
 export interface TaskQueryRepository {
-  listSummaries(filters: TaskFilters): TaskSummary[];
-  listSummariesByIds(ids: readonly string[]): TaskSummary[];
-  getSummary(id: string): TaskSummary | null;
-  countByStatus(): Record<string, number>;
+  listSummaries(filters: TaskFilters): Promise<TaskSummary[]>;
+  listSummariesByIds(ids: readonly string[]): Promise<TaskSummary[]>;
+  getSummary(id: string): Promise<TaskSummary | null>;
+  countByStatus(): Promise<Record<string, number>>;
 }
 
 export interface NewComment {
@@ -81,9 +81,9 @@ export interface NewComment {
 }
 
 export interface CommentRepository {
-  add(comment: NewComment): TaskComment;
-  listByTask(taskId: string, limit?: number): TaskComment[];
-  countByTask(taskId: string): number;
+  add(comment: NewComment): Promise<TaskComment>;
+  listByTask(taskId: string, limit?: number): Promise<TaskComment[]>;
+  countByTask(taskId: string): Promise<number>;
 }
 
 export interface NewQuestion {
@@ -95,13 +95,13 @@ export interface NewQuestion {
 }
 
 export interface QuestionRepository {
-  add(question: NewQuestion): TaskQuestion;
-  listByTask(taskId: string): TaskQuestion[];
-  findById(questionId: number): TaskQuestion | null;
-  answer(questionId: number, answer: string, answeredBy: string, answeredAt: string): TaskQuestion | null;
+  add(question: NewQuestion): Promise<TaskQuestion>;
+  listByTask(taskId: string): Promise<TaskQuestion[]>;
+  findById(questionId: number): Promise<TaskQuestion | null>;
+  answer(questionId: number, answer: string, answeredBy: string, answeredAt: string): Promise<TaskQuestion | null>;
   /** Удаляет вопрос (пользователь может снять лишний). */
-  removeById(questionId: number): boolean;
-  countOpen(taskId: string): number;
+  removeById(questionId: number): Promise<boolean>;
+  countOpen(taskId: string): Promise<number>;
 }
 
 export interface NewAttachment {
@@ -116,20 +116,20 @@ export interface NewAttachment {
 
 export interface AttachmentRepository {
   /** Добавляет вложение; для kind='plan' версия инкрементируется, прошлые планы теряют is_current. */
-  add(attachment: NewAttachment): TaskAttachment;
-  listByTask(taskId: string): TaskAttachment[];
-  currentPlan(taskId: string): TaskAttachment | null;
-  planHistory(taskId: string): PlanRevision[];
-  countByTask(taskId: string): number;
+  add(attachment: NewAttachment): Promise<TaskAttachment>;
+  listByTask(taskId: string): Promise<TaskAttachment[]>;
+  currentPlan(taskId: string): Promise<TaskAttachment | null>;
+  planHistory(taskId: string): Promise<PlanRevision[]>;
+  countByTask(taskId: string): Promise<number>;
   /** Удаляет вложение по id. */
-  removeAttachment(attachmentId: number): boolean;
+  removeAttachment(attachmentId: number): Promise<boolean>;
 }
 
 export interface ImageRepository {
-  add(taskId: string, url: string, createdAt: string): TaskImage;
-  listByTask(taskId: string): TaskImage[];
+  add(taskId: string, url: string, createdAt: string): Promise<TaskImage>;
+  listByTask(taskId: string): Promise<TaskImage[]>;
   /** Полная замена набора скриншотов карточки (используется формой редактирования). */
-  replaceForTask(taskId: string, urls: readonly string[], createdAt: string): TaskImage[];
+  replaceForTask(taskId: string, urls: readonly string[], createdAt: string): Promise<TaskImage[]>;
 }
 
 export interface NewLink {
@@ -140,11 +140,11 @@ export interface NewLink {
 }
 
 export interface LinkRepository {
-  add(link: NewLink): TaskLink;
-  remove(taskId: string, linkedTaskId: string, relation?: LinkRelation): number;
-  listByTask(taskId: string): TaskLink[];
+  add(link: NewLink): Promise<TaskLink>;
+  remove(taskId: string, linkedTaskId: string, relation?: LinkRelation): Promise<number>;
+  listByTask(taskId: string): Promise<TaskLink[]>;
   /** Обратные связи: карточки, которые ссылаются на данную. */
-  listIncoming(taskId: string): TaskLink[];
+  listIncoming(taskId: string): Promise<TaskLink[]>;
 }
 
 export interface NewEvent {
@@ -157,40 +157,40 @@ export interface NewEvent {
 }
 
 export interface EventRepository {
-  add(event: NewEvent): TaskEvent;
-  listByTask(taskId: string, limit?: number): TaskEvent[];
+  add(event: NewEvent): Promise<TaskEvent>;
+  listByTask(taskId: string, limit?: number): Promise<TaskEvent[]>;
 }
 
 export interface TagRepository {
-  listAll(): Tag[];
-  listWithStats(): TagWithStats[];
-  findByName(name: string): Tag | null;
-  upsert(name: string, color: string, description: string, createdAt: string): Tag;
-  update(id: number, patch: { color?: string; description?: string }): Tag | null;
-  removeByName(name: string): boolean;
-  attachToTask(taskId: string, tagId: number): void;
-  detachFromTask(taskId: string, tagId: number): void;
-  replaceTaskTags(taskId: string, tagIds: readonly number[]): void;
-  listByTask(taskId: string): Tag[];
-  listByTasks(taskIds: readonly string[]): Map<string, Tag[]>;
+  listAll(): Promise<Tag[]>;
+  listWithStats(): Promise<TagWithStats[]>;
+  findByName(name: string): Promise<Tag | null>;
+  upsert(name: string, color: string, description: string, createdAt: string): Promise<Tag>;
+  update(id: number, patch: { color?: string; description?: string }): Promise<Tag | null>;
+  removeByName(name: string): Promise<boolean>;
+  attachToTask(taskId: string, tagId: number): Promise<void>;
+  detachFromTask(taskId: string, tagId: number): Promise<void>;
+  replaceTaskTags(taskId: string, tagIds: readonly number[]): Promise<void>;
+  listByTask(taskId: string): Promise<Tag[]>;
+  listByTasks(taskIds: readonly string[]): Promise<Map<string, Tag[]>>;
 }
 
 export interface SearchIndex {
   /** Переиндексирует одну карточку (заголовок, описание, комментарии, теги). */
-  reindexTask(taskId: string): void;
-  removeTask(taskId: string): void;
+  reindexTask(taskId: string): Promise<void>;
+  removeTask(taskId: string): Promise<void>;
   /**
    * Полнотекстовый поиск, возвращает ID в порядке релевантности.
    * `scopes` — набор полей: заголовок, описание, комментарии, теги и/или ID.
    */
-  search(query: string, scopes: readonly SearchScope[] | SearchScope, limit: number): string[];
-  rebuildAll(): number;
+  search(query: string, scopes: readonly SearchScope[] | SearchScope, limit: number): Promise<string[]>;
+  rebuildAll(): Promise<number>;
 }
 
 export interface MetaRepository {
-  get(key: string): string | null;
-  set(key: string, value: string): void;
-  all(): Record<string, string>;
+  get(key: string): Promise<string | null>;
+  set(key: string, value: string): Promise<void>;
+  all(): Promise<Record<string, string>>;
 }
 
 /** Набор всех портов хранилища. */

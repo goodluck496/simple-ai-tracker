@@ -82,35 +82,35 @@ test('model API sums every tool-loop response and exposes missing or failed late
 test('usage checkpoints are lease-protected, idempotent, persistent and retained across resume but not restart', async () => {
   const root = mkdtempSync(path.join(os.tmpdir(), 'sat-usage-store-'));
   const config = { appRoot: root, dbPath: path.join(root, 'tracker.db') };
-  let app = createContainer({ config, logger: new SilentLogger() });
+  let app = await createContainer({ config, logger: new SilentLogger() });
   try {
     const s = app.automationService; const settings = structuredClone(DEFAULT_AUTOMATION_SETTINGS);
     settings.repositoryPath = '/fixture'; settings.connections = [{ id: 'native', kind: 'native', label: 'Fixture', supportsImages: false }];
     const roles = ['analyst', 'developer', 'tester', 'reviewer'] as const;
     settings.agents = roles.map((role) => ({ id: role, role, runner: 'codex', model: 'fixture', connectionId: 'native', instructions: '' }));
-    settings.pipeline = [...roles]; settings.checks = [{ command: 'npm', args: ['test'] }]; s.configure(settings);
-    const task = app.taskService.createTask({ title: 'Token fixture' }); const run = s.enqueue(task.id); const owned = s.claim('worker')!; const token = owned.leaseToken!;
+    settings.pipeline = [...roles]; settings.checks = [{ command: 'npm', args: ['test'] }]; await s.configure(settings);
+    const task = await app.taskService.createTask({ title: 'Token fixture' }); const run = await s.enqueue(task.id); const owned = (await s.claim('worker'))!; const token = owned.leaseToken!;
     const tools = new TrackerToolRegistry(app);
     const begin = await tools.call(AutomationTool.BeginStage, { id: run.id, leaseToken: token });
     const attemptId = JSON.parse(begin.content[0].type === 'text' ? begin.content[0].text : '{}').attemptId as string;
     assert.ok(attemptId);
-    assert.throws(() => s.usage(run.id, 'wrong', attemptId, sample, false), /lease/);
-    assert.throws(() => s.usage(run.id, token, 'unknown', sample, false), /Unknown/);
-    assert.throws(() => s.usage(run.id, token, attemptId, { ...sample, inputTokens: -1 }, false), /Invalid/);
+    await assert.rejects(async () => await s.usage(run.id, 'wrong', attemptId, sample, false), /lease/);
+    await assert.rejects(async () => await s.usage(run.id, token, 'unknown', sample, false), /Unknown/);
+    await assert.rejects(async () => await s.usage(run.id, token, attemptId, { ...sample, inputTokens: -1 }, false), /Invalid/);
     const update = { id: run.id, leaseToken: token, attemptId, usage: sample, finished: false };
     assert.ok(!(await tools.call(AutomationTool.Usage, update)).isError);
     await tools.call(AutomationTool.Usage, update);
-    s.usage(run.id, token, attemptId, { ...sample, inputTokens: 80 }, false);
-    assert.equal(s.queue().items[0].tokenUsage!.totalTokens, 120);
-    s.fail(run.id, token, 'fixture failure'); s.resume(run.id);
-    const resumed = s.claim('worker')!; const next = s.beginStage(run.id, resumed.leaseToken!);
-    s.usage(run.id, resumed.leaseToken!, next, sample, true);
-    assert.equal(s.queue().items[0].tokenUsage!.totalTokens, 240);
-    assert.equal(s.queue().items[0].tokenUsage!.partial, true);
-    s.fail(run.id, resumed.leaseToken!, 'stop');
-    const restarted = s.restart(run.id); assert.equal(TokenMeter.summary(restarted.usageAttempts).measuredAttempts, 0);
-    app.close(); app = createContainer({ config, logger: new SilentLogger() });
-    const attempts = app.automationService.detail(run.id).run.usageAttempts!;
+    await s.usage(run.id, token, attemptId, { ...sample, inputTokens: 80 }, false);
+    assert.equal((await s.queue()).items[0].tokenUsage!.totalTokens, 120);
+    await s.fail(run.id, token, 'fixture failure'); await s.resume(run.id);
+    const resumed = (await s.claim('worker'))!; const next = await s.beginStage(run.id, resumed.leaseToken!);
+    await s.usage(run.id, resumed.leaseToken!, next, sample, true);
+    assert.equal((await s.queue()).items[0].tokenUsage!.totalTokens, 240);
+    assert.equal((await s.queue()).items[0].tokenUsage!.partial, true);
+    await s.fail(run.id, resumed.leaseToken!, 'stop');
+    const restarted = await s.restart(run.id); assert.equal(TokenMeter.summary(restarted.usageAttempts).measuredAttempts, 0);
+    await app.close(); app = (await createContainer({ config, logger: new SilentLogger() }));
+    const attempts = (await app.automationService.detail(run.id)).run.usageAttempts!;
     assert.equal(attempts.length, 2); assert.equal(TokenMeter.summary(attempts).totalTokens, 240);
-  } finally { app.close(); rmSync(root, { recursive: true, force: true }); }
+  } finally { await app.close(); rmSync(root, { recursive: true, force: true }); }
 });

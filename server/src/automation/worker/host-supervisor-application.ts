@@ -16,7 +16,7 @@ export class HostSupervisorApplication {
   public async run(): Promise<void> {
     const workspace = process.env.SAT_WORKSPACE ?? 'default'; const id = process.env.SAT_WORKER_ID ?? randomUUID();
     const hostDir = getRuntimeHostDirectory(workspace, process.env.SAT_MCP_COMMAND, process.env.SAT_MCP_ARGS);
-    const coordinator = new RuntimeCoordinator(path.join(hostDir, 'coordination.sqlite'));
+    const coordinator = new RuntimeCoordinator(path.join(hostDir, 'coordination.json'));
     let lease = coordinator.tryAcquire('host');
     if (!lease && process.env.SAT_KEEP_EXISTING_HOST === '1') {
       coordinator.close();

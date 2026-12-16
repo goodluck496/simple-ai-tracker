@@ -1,4 +1,4 @@
-import { executeAsync, executeSync, type Plan } from '../repository-plan.js';
+import { executeAsync, type Plan } from '../repository-plan.js';
 import type { Repositories } from '../../domain/ports.js';
 import type { SqlDatabase } from '../sql-database.js';
 import { TaskQueryRepositoryPlan, TaskRepositoryPlan } from './task.repository.js';
@@ -29,22 +29,16 @@ export function plans(db: SqlDatabase) {
   };
 }
 
-type Methods<T, Async extends boolean> = {
-  [K in keyof T]: T[K] extends (...args: infer A) => infer R
-    ? (...args: A) => Async extends true ? Promise<R> : R : never;
-};
-type Store<Async extends boolean> = { [K in keyof Repositories]: Methods<Repositories[K], Async> };
-export type AsyncRepositories = Store<true>;
 type Plans = { [K in keyof Repositories]: {
   [M in keyof Repositories[K]]: Repositories[K][M] extends (...args: infer A) => infer R
-    ? (...args: A) => Plan<R> : never;
+    ? (...args: A) => Plan<Awaited<R>> : never;
 } };
 
 const mutations = new Set(['insert','update','delete','add','remove','set','answer','removeById',
   'removeAttachment','replaceForTask','upsert','removeByName','attachToTask','detachFromTask',
   'replaceTaskTags','reindexTask','removeTask','rebuildAll']);
 
-function bind<Async extends boolean>(db: SqlDatabase, asyncMode: Async): Store<Async> {
+export function createRepositories(db: SqlDatabase): Repositories {
   const definitions: Plans = plans(db);
   const store: Record<string,object> = {};
   for (const [name, repo] of Object.entries(definitions)) {
@@ -55,14 +49,10 @@ function bind<Async extends boolean>(db: SqlDatabase, asyncMode: Async): Store<A
         return (...args: unknown[]) => {
           const plan = method.apply(target,args);
           const write = mutations.has(String(key));
-          if (asyncMode) return executeAsync(db,plan,write);
-          return write ? db.transaction(() => executeSync(db,plan)) : executeSync(db,plan);
+          return executeAsync(db,plan,write);
         };
       },
     });
   }
-  return store as Store<Async>;
+  return store as unknown as Repositories;
 }
-
-export function createRepositories(db: SqlDatabase): Repositories { return bind(db,false); }
-export function createAsyncRepositories(db: SqlDatabase): AsyncRepositories { return bind(db,true); }

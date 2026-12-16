@@ -8,8 +8,8 @@ import { NodeSqliteDatabase } from '../db/node-sqlite-database.js';
 import { SilentLogger } from '../core/logger.js';
 import { ImportService, detectCommentKind, eventTypeForCommentKind, mapLegacyStatus } from './import-service.js';
 
-function createApp(): AppContainer {
-  return createContainer({
+async function createApp(): Promise<AppContainer> {
+  return await createContainer({
     config: { dbPath: ':memory:' },
     db: new NodeSqliteDatabase({ file: ':memory:' }),
     logger: new SilentLogger(),
@@ -85,10 +85,10 @@ function createLegacyFixture(): string {
 }
 
 describe('ImportService (legacy JSON → SQLite)', () => {
-  it('переносит задачи, теги, комментарии, вопросы, планы и связи', () => {
-    const app = createApp();
+  it('переносит задачи, теги, комментарии, вопросы, планы и связи', async () => {
+    const app = await createApp();
     const sourceDir = createLegacyFixture();
-    const report = new ImportService(app.repos, undefined, new SilentLogger()).importFromJson({ sourceDir });
+    const report = await new ImportService(app.repos, undefined, new SilentLogger()).importFromJson({ sourceDir });
 
     assert.equal(report.tasksImported, 2);
     assert.equal(report.tasksSkipped, 0);
@@ -99,12 +99,12 @@ describe('ImportService (legacy JSON → SQLite)', () => {
     assert.equal(report.tagsImported, 1);
     assert.equal(report.links, 1);
 
-    const feature = app.taskService.getTaskCard('MS-1');
+    const feature = await app.taskService.getTaskCard('MS-1');
     assert.equal(feature.status, 'in_progress', 'legacy progress → in_progress');
     assert.equal(feature.type, 'feature');
     assert.deepEqual(feature.tags.map((tag) => tag.name), ['voxel']);
 
-    const child = app.taskService.getTaskCard('MS-2');
+    const child = await app.taskService.getTaskCard('MS-2');
     assert.equal(child.parentId, 'MS-1');
     assert.equal(child.status, 'questions', 'legacy pending → questions');
     assert.equal(child.plan?.version, 1);
@@ -116,28 +116,28 @@ describe('ImportService (legacy JSON → SQLite)', () => {
     assert.equal(child.images.length, 1);
 
     // decisionLog должен быть непустым: события восстановлены из комментариев.
-    const context = app.contextService.build('MS-2');
+    const context = await app.contextService.build('MS-2');
     assert.ok(context.decisionLog.some((entry) => entry.type === 'clarification'));
     assert.ok(context.decisionLog.some((entry) => entry.type === 'plan_attached'));
     assert.ok(context.decisionLog.some((entry) => entry.type === 'status_changed'));
-    app.close();
+    await app.close();
   });
 
-  it('идемпотентен: повторный импорт не дублирует задачи, replace очищает базу', () => {
-    const app = createApp();
+  it('идемпотентен: повторный импорт не дублирует задачи, replace очищает базу', async () => {
+    const app = await createApp();
     const sourceDir = createLegacyFixture();
     const service = new ImportService(app.repos, undefined, new SilentLogger());
 
-    service.importFromJson({ sourceDir });
-    const second = service.importFromJson({ sourceDir });
+    await service.importFromJson({ sourceDir });
+    const second = await service.importFromJson({ sourceDir });
     assert.equal(second.tasksImported, 0);
     assert.equal(second.tasksSkipped, 2);
-    assert.equal(app.taskService.getStats().total, 2);
+    assert.equal((await app.taskService.getStats()).total, 2);
 
-    const replaced = service.importFromJson({ sourceDir, replace: true });
+    const replaced = await service.importFromJson({ sourceDir, replace: true });
     assert.equal(replaced.tasksImported, 2);
-    assert.equal(app.taskService.getStats().total, 2);
-    app.close();
+    assert.equal((await app.taskService.getStats()).total, 2);
+    await app.close();
   });
 
   it('мапит legacy-статусы и определяет виды комментариев', () => {

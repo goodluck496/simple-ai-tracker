@@ -17,7 +17,7 @@ import { WorkflowNodePending } from './automation-shared.js';
 import type { AgentRunRepository } from './run-repository.js';
 import { validateWorkflowReceipt } from './workflow-receipt.js';
 
-export function stageConditions(wfTask: ReturnType<TaskService['getTaskCard']>, updated: AgentRun, outcome: AgentOutcome) {
+export function stageConditions(wfTask: Awaited<ReturnType<TaskService['getTaskCard']>>, updated: AgentRun, outcome: AgentOutcome) {
   return {
     taskType: wfTask.type,
     complexity: updated.routing?.decision.complexity,
@@ -52,7 +52,7 @@ export interface StageWorkflowTransitionInput {
   readonly receipts?: WorkflowNodeReceipt[];
 }
 
-export function applyStageWorkflowTransition(input: StageWorkflowTransitionInput): AgentRun {
+export async function applyStageWorkflowTransition(input: StageWorkflowTransitionInput): Promise<AgentRun> {
   const { runs, tasks, run, outcome, profile, taskId, commitSha, now, checkFailed, receipts } = input;
   const id = run.id;
   let updated = input.updated;
@@ -68,7 +68,7 @@ export function applyStageWorkflowTransition(input: StageWorkflowTransitionInput
         : outcome.verdict === AgentVerdict.Questions
           ? WorkflowEdgeTrigger.Questions
           : WorkflowEdgeTrigger.Blocked;
-  const wfTask = tasks.getTaskCard(taskId);
+  const wfTask = await tasks.getTaskCard(taskId);
   const wfConditionCtx = input.planContext ?? stageConditions(wfTask, updated, outcome);
   let wfStepped = WorkflowEngine.step(wfGraph, wfBase, {
     trigger: wfTrigger,
@@ -116,7 +116,7 @@ export function applyStageWorkflowTransition(input: StageWorkflowTransitionInput
         }
         graphCheckFailed ||= trigger === WorkflowEdgeTrigger.CheckFailed || trigger === WorkflowEdgeTrigger.Error;
         if (trigger === WorkflowEdgeTrigger.Error || trigger === WorkflowEdgeTrigger.CheckFailed) updated.summary = summary.slice(0, 400);
-        runs.event(id, 'workflow_action', summary.slice(0, 400), now);
+        await runs.event(id, 'workflow_action', summary.slice(0, 400), now);
         wfStepped = WorkflowEngine.step(wfGraph, wfStepped.state, {
           trigger, now, summary, checkEvidence: result.checkEvidence, conditionContext: wfConditionCtx,
         });
@@ -131,7 +131,7 @@ export function applyStageWorkflowTransition(input: StageWorkflowTransitionInput
             && !wfTask.requiresManualTest && !hasManualCriterion && !checkFailed && !graphCheckFailed;
           if (canMergeAction) {
             updated = { ...updated, status: RunStatus.Integrating, acceptedSha: commitSha, finishedAt: undefined };
-            runs.event(id, 'auto_merge', `Узел графа «${nextNode.label}» запустил локальное squash-слияние.`, now);
+            await runs.event(id, 'auto_merge', `Узел графа «${nextNode.label}» запустил локальное squash-слияние.`, now);
             break;
           }
         }
@@ -145,7 +145,7 @@ export function applyStageWorkflowTransition(input: StageWorkflowTransitionInput
             : `Действие «${nextNode.label}» (${nextNode.action}) не выполнено: нет подтверждённого результата или обработчика.`;
         if (!supported) updated.summary = summary;
         graphCheckFailed ||= !supported;
-        runs.event(id, 'workflow_action', summary, now);
+        await runs.event(id, 'workflow_action', summary, now);
         wfStepped = WorkflowEngine.step(wfGraph, wfStepped.state, {
           trigger: supported ? WorkflowEdgeTrigger.Pass : WorkflowEdgeTrigger.Error,
           now, summary, conditionContext: wfConditionCtx,
@@ -163,16 +163,16 @@ export function applyStageWorkflowTransition(input: StageWorkflowTransitionInput
       throw new TrackerError('CONFLICT', 'Workflow exceeded the functional node limit for one stage.');
     }
 
-    const finalizeReviewOrMerge = () => {
+    const finalizeReviewOrMerge = async () => {
       const writes = PipelinePolicy.writes(run.settings);
       if (run.routing && writes && (!updated.acceptance || updated.acceptance.sha !== commitSha || updated.acceptance.results.some(r => r.status === 'failed'))) {
         throw new TrackerError('VALIDATION_FAILED', 'Current commit has no passing acceptance report.');
       }
       if (writes) {
-        const status = tasks.getTaskCard(run.taskId).status;
-        if (status !== TaskStatus.InProgress && status !== TaskStatus.Testing) tasks.setStatus({ id: run.taskId, status: TaskStatus.InProgress, actor: 'agent' });
-        if (tasks.getTaskCard(run.taskId).status === TaskStatus.InProgress) tasks.setStatus({ id: run.taskId, status: TaskStatus.Testing, actor: 'agent' });
-        tasks.setStatus({ id: run.taskId, status: TaskStatus.Review, actor: 'agent' });
+        const status = (await tasks.getTaskCard(run.taskId)).status;
+        if (status !== TaskStatus.InProgress && status !== TaskStatus.Testing) await tasks.setStatus({ id: run.taskId, status: TaskStatus.InProgress, actor: 'agent' });
+        if ((await tasks.getTaskCard(run.taskId)).status === TaskStatus.InProgress) await tasks.setStatus({ id: run.taskId, status: TaskStatus.Testing, actor: 'agent' });
+        await tasks.setStatus({ id: run.taskId, status: TaskStatus.Review, actor: 'agent' });
       }
       const hasManualCriterion = updated.acceptance?.results.some(r => r.status === 'manual') ?? false;
       const canAutoMergeGraph = writes && run.settings.autoMergeTrusted === true && run.settings.mergePolicy === MergePolicy.Local
@@ -189,9 +189,9 @@ export function applyStageWorkflowTransition(input: StageWorkflowTransitionInput
       };
     } else if (wfStepped.outcome === 'waiting_human') {
       const isReviewNode = wfStepped.nextNode?.kind === WorkflowNodeKind.Human && wfStepped.nextNode.humanKind === 'review';
-      updated = isReviewNode ? finalizeReviewOrMerge() : { ...updated, status: RunStatus.Waiting, leaseToken: null };
+      updated = isReviewNode ? (await finalizeReviewOrMerge()) : { ...updated, status: RunStatus.Waiting, leaseToken: null };
     } else if (wfStepped.outcome === 'completed' && updated.status !== RunStatus.Integrating) {
-      updated = finalizeReviewOrMerge();
+      updated = (await finalizeReviewOrMerge());
     } else if ((wfStepped.outcome === 'continue' || wfStepped.outcome === 'escalated') && wfStepped.nextNode?.kind === WorkflowNodeKind.Agent) {
       const nextAgent = wfStepped.nextNode;
       let targetStage = WorkflowEngine.resolveStageIndex(wfGraph, nextAgent.id, updated.settings);
@@ -207,7 +207,7 @@ export function applyStageWorkflowTransition(input: StageWorkflowTransitionInput
           acceptedSha: run.acceptedSha, finishedAt: undefined, stage: targetStage,
           revision: isRetry ? run.revision + 1 : updated.revision,
         };
-        runs.event(id, 'route', `Граф: ${wfBase.activeNodeId ?? `этап ${run.stage + 1}`} → ${nextAgent.label} (${nextAgent.id}).`, now);
+        await runs.event(id, 'route', `Граф: ${wfBase.activeNodeId ?? `этап ${run.stage + 1}`} → ${nextAgent.label} (${nextAgent.id}).`, now);
       }
     }
   }

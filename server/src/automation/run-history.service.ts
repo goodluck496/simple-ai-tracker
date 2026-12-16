@@ -1,3 +1,4 @@
+import { asyncList } from '../core/async-list.js';
 import {
   ACTIVE_RUN_STATUSES,
   MergePolicy,
@@ -35,55 +36,55 @@ export interface RunHistoryDeps {
   readonly workspace: string;
   readonly images?: ImageService;
   readonly projects: () => ProjectRequests;
-  readonly expireLeases: () => void;
+  readonly expireLeases: () => Promise<void>;
 }
 
 export class RunHistoryService {
   public constructor(private readonly deps: RunHistoryDeps) {}
 
-  public recordStageAudit(record: StageAuditRecord): void {
-    this.deps.runs.recordStageAudit(record);
+  public async recordStageAudit(record: StageAuditRecord): Promise<void> {
+    await this.deps.runs.recordStageAudit(record);
   }
 
-  public list(taskId?: string): AgentRun[] {
-    return this.deps.runs.db.transaction(() => {
-      this.deps.expireLeases();
-      return this.deps.runs.list(taskId).map((run) => publicRun(run));
+  public async list(taskId?: string): Promise<AgentRun[]> {
+    return await this.deps.runs.db.transaction(async () => {
+      await this.deps.expireLeases();
+      return (await this.deps.runs.list(taskId)).map((run) => publicRun(run));
     });
   }
 
-  public archive(): AgentRun[] {
-    return this.deps.runs.db.transaction(() => {
-      this.deps.expireLeases();
-      return this.deps.runs.archived().map((run) => publicRun(run));
+  public async archive(): Promise<AgentRun[]> {
+    return await this.deps.runs.db.transaction(async () => {
+      await this.deps.expireLeases();
+      return (await this.deps.runs.archived()).map((run) => publicRun(run));
     });
   }
 
-  public hide(id: string): void {
-    this.deps.runs.db.transaction(() => {
-      this.deps.expireLeases();
-      const run = requireRun(this.deps.runs, this.deps.projects(), id);
+  public async hide(id: string): Promise<void> {
+    await this.deps.runs.db.transaction(async () => {
+      await this.deps.expireLeases();
+      const run = await requireRun(this.deps.runs, this.deps.projects(), id);
       if (ACTIVE_RUN_STATUSES.includes(run.status)) {
         throw new TrackerError('CONFLICT', 'Active runs cannot be hidden; remove or stop the run first.');
       }
-      this.deps.runs.archive(id, this.deps.clock.now());
+      await this.deps.runs.archive(id, this.deps.clock.now());
     });
   }
 
-  public restore(id: string): void {
-    this.deps.runs.db.transaction(() => {
-      requireRun(this.deps.runs, this.deps.projects(), id);
-      this.deps.runs.restore(id);
+  public async restore(id: string): Promise<void> {
+    await this.deps.runs.db.transaction(async () => {
+      await requireRun(this.deps.runs, this.deps.projects(), id);
+      await this.deps.runs.restore(id);
     });
   }
 
-  public logPage(id: string, after = 0) {
-    requireRun(this.deps.runs, this.deps.projects(), id);
-    return this.deps.runs.eventPage(id, after);
+  public async logPage(id: string, after = 0) {
+    await requireRun(this.deps.runs, this.deps.projects(), id);
+    return await this.deps.runs.eventPage(id, after);
   }
 
-  public metrics(period: Partial<ImprovementPeriod> = {}) {
-    return this.deps.runs.db.transaction(() => {
+  public async metrics(period: Partial<ImprovementPeriod> = {}) {
+    return await this.deps.runs.db.transaction(async () => {
       const asOf = this.deps.clock.now();
       const end = period.to ?? asOf;
       const from = period.from ?? (Number.isFinite(Date.parse(end)) ? new Date(Date.parse(end) - 30 * 86400000).toISOString() : '');
@@ -97,72 +98,72 @@ export class RunHistoryService {
       if (!Number.isFinite(startAt) || !Number.isFinite(endAt) || startAt >= endAt) {
         throw new TrackerError('VALIDATION_FAILED', 'Укажите корректные даты начала и конца периода. Начало должно быть раньше конца.');
       }
-      return collectMetrics(this.deps.runs, { from: new Date(startAt).toISOString(), to: new Date(endAt).toISOString() }, asOf);
+      return await collectMetrics(this.deps.runs, { from: new Date(startAt).toISOString(), to: new Date(endAt).toISOString() }, asOf);
     });
   }
 
-  public detail(id: string, eventId?: number) {
-    return this.deps.runs.db.transaction(() => {
-      this.deps.expireLeases();
+  public async detail(id: string, eventId?: number) {
+    return await this.deps.runs.db.transaction(async () => {
+      await this.deps.expireLeases();
       const projects = this.deps.projects();
-      const run = requireRun(this.deps.runs, projects, id);
+      const run = await requireRun(this.deps.runs, projects, id);
       return {
         run: runWithAvailableImages(run, this.deps.workspace, this.deps.images),
-        item: this.queueItem(run, this.deps.runs.list()),
-        events: this.deps.runs.events(id),
-        selectedEvent: eventId === undefined ? undefined : this.deps.runs.eventById(id, eventId),
-        selectedOccurrence: eventId === undefined ? undefined : this.deps.runs.occurrence(id, eventId),
-        checks: this.deps.runs.checks(id),
-        userAcceptance: this.deps.repos.tasks.findById(run.taskId)?.status === TaskStatus.Done
-          ? this.deps.runs.acceptedByUser(run.taskId)
+        item: (await this.queueItem(run, (await this.deps.runs.list()))),
+        events: (await this.deps.runs.events(id)),
+        selectedEvent: eventId === undefined ? undefined : (await this.deps.runs.eventById(id, eventId)),
+        selectedOccurrence: eventId === undefined ? undefined : (await this.deps.runs.occurrence(id, eventId)),
+        checks: (await this.deps.runs.checks(id)),
+        userAcceptance: (await this.deps.repos.tasks.findById(run.taskId))?.status === TaskStatus.Done
+          ? (await this.deps.runs.acceptedByUser(run.taskId))
           : undefined,
         previewPatch: {
-          available: canPreviewPatch(this.deps.runs, this.deps.tasks, run),
-          active: projects.hasPreviewPatch(run.id),
-          pending: projects.previewPatchPending(run.id),
+          available: (await canPreviewPatch(this.deps.runs, this.deps.tasks, run)),
+          active: (await projects.hasPreviewPatch(run.id)),
+          pending: (await projects.previewPatchPending(run.id)),
         },
       };
     });
   }
 
-  public activeTaskIds(): string[] {
+  public async activeTaskIds(): Promise<string[]> {
     return [...new Set([
-      ...this.deps.runs.activeTaskIds(),
-      ...this.deps.runs.list()
+      ...(await this.deps.runs.activeTaskIds()),
+      ...(await this.deps.runs.list())
         .filter(r => ![RunStatus.Merged, RunStatus.Cancelled, RunStatus.Review].includes(r.status as 'merged' | 'cancelled' | 'review'))
         .flatMap(r => r.feature?.children.map(c => c.taskId) ?? []),
     ])];
   }
 
-  public queue(includeHistory?: boolean, taskId?: string): QueueSnapshot {
-    return this.deps.runs.db.transaction(() => {
-      this.deps.expireLeases();
+  public async queue(includeHistory?: boolean, taskId?: string): Promise<QueueSnapshot> {
+    return await this.deps.runs.db.transaction(async () => {
+      await this.deps.expireLeases();
       const runs = includeHistory === true
-        ? this.deps.runs.history(taskId)
+        ? (await this.deps.runs.history(taskId))
         : includeHistory === false
-          ? this.deps.runs.queue().filter(run => [RunStatus.Queued, RunStatus.Running, RunStatus.Integrating].includes(run.status as 'queued' | 'running' | 'integrating'))
-          : this.deps.runs.queue();
+          ? (await this.deps.runs.queue()).filter(run => [RunStatus.Queued, RunStatus.Running, RunStatus.Integrating].includes(run.status as 'queued' | 'running' | 'integrating'))
+          : (await this.deps.runs.queue());
       const queued = runs
         .filter((run) => run.status === RunStatus.Queued)
         .sort((a, b) => a.updatedAt.localeCompare(b.updatedAt) || a.id.localeCompare(b.id));
-      const items = runs.map(entry => this.queueItem(entry, runs, queued));
-      return { items, host: this.deps.projects().status(), serverTime: this.deps.clock.now() };
+      const items = (await asyncList.map(runs, async entry => await this.queueItem(entry, runs, queued)));
+      return { items, host: (await this.deps.projects().status()), serverTime: this.deps.clock.now() };
     });
   }
 
-  public queueItem(
+  public async queueItem(
     entry: AgentRun,
     runs: AgentRun[],
     queued = runs.filter(run => run.status === RunStatus.Queued).sort((a, b) => a.updatedAt.localeCompare(b.updatedAt) || a.id.localeCompare(b.id)),
-  ): QueueItem {
+  ): Promise<QueueItem> {
     const projects = this.deps.projects();
-    const run = refreshCleanup(this.deps.runs, projects, entry);
-    const task = this.deps.tasks.getTaskCard(run.taskId);
+    const run = await refreshCleanup(this.deps.runs, projects, entry);
+    const task = await this.deps.tasks.getTaskCard(run.taskId);
     const otherActive = runs.some((other) => other.taskId === run.taskId && other.id !== run.id && ACTIVE_RUN_STATUSES.includes(other.status));
     const scope = Decomposition.child(run);
-    const pendingQuestions = scope ? this.deps.tasks.getTaskCard(scope.taskId).openQuestionsCount : task.openQuestionsCount;
+    const pendingQuestions = scope ? (await this.deps.tasks.getTaskCard(scope.taskId)).openQuestionsCount : task.openQuestionsCount;
     const actionReason = run.cleanup ? 'Рабочая копия очищается или уже очищена; продолжение этого запуска недоступно.'
-      : projects.hasPreviewPatch(run.id) ? 'Перед продолжением откатите патч проверки.'
+      : (await projects.hasPreviewPatch(run.id)) ? 'Перед продолжением откатите патч проверки.'
       : pendingQuestions ? `Ответьте на вопросы в карточке ${scope?.taskId ?? task.id}.`
       : otherActive ? 'У задачи есть другой активный запуск.'
       : task.status === TaskStatus.Done || (task.status === TaskStatus.Review && !(run.stage >= run.settings.pipeline.length && run.settings.mergePolicy === MergePolicy.Local))

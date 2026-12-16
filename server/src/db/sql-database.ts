@@ -1,10 +1,3 @@
-/**
- * Абстракция над SQLite-драйвером.
- *
- * Домен, репозитории и сервисы работают только с этими интерфейсами, поэтому
- * драйвер можно заменить (node:sqlite → better-sqlite3 → libsql) без правок
- * бизнес-логики: достаточно реализовать SqlDatabase и передать его в контейнер.
- */
 export type SqlValue = string | number | bigint | null | Uint8Array;
 
 export interface SqlRunResult {
@@ -13,32 +6,32 @@ export interface SqlRunResult {
 }
 
 export interface SqlStatement {
-  run(params?: readonly SqlValue[]): SqlRunResult;
-  get<T>(params?: readonly SqlValue[]): T | undefined;
-  all<T>(params?: readonly SqlValue[]): T[];
+  run(params?: readonly SqlValue[]): Promise<SqlRunResult>;
+  get<T>(params?: readonly SqlValue[]): Promise<T | undefined>;
+  all<T>(params?: readonly SqlValue[]): Promise<T[]>;
 }
 
 export interface SqlDatabase {
   readonly queries: import('./async-database.js').AsyncDatabase;
   waitForQueue?(): Promise<void>;
   /** Выполняет один или несколько SQL-стейтментов без параметров (DDL, PRAGMA). */
-  exec(sql: string): void;
+  exec(sql: string): Promise<void>;
   /** Готовит запрос (реализации кэшируют подготовленные стейтменты). */
   prepare(sql: string): SqlStatement;
   /** Выполняет функцию в транзакции; вложенные вызовы переиспользуют внешнюю. */
-  transaction<T>(fn: () => T): T;
+  transaction<T>(fn: () => T | Promise<T>, readOnly?: boolean): Promise<T>;
   /**
    * Создаёт консистентный снимок базы в отдельный файл.
    * Работает на «живой» базе: снимок атомарный, без WAL-сайдкаров и без остановки сервера.
    */
-  backupTo(targetPath: string): void;
+  backupTo(targetPath: string): Promise<void>;
   /** Текущая версия схемы (PRAGMA user_version). */
-  getSchemaVersion(): number;
+  getSchemaVersion(): Promise<number>;
   /** Устанавливает версию схемы (PRAGMA user_version). */
-  setSchemaVersion(version: number): void;
+  setSchemaVersion(version: number): Promise<void>;
   /** Путь к файлу БД или ':memory:'. */
   readonly location: string;
-  close(): void;
+  close(): Promise<void>;
 }
 
 export interface SqlDatabaseOptions {

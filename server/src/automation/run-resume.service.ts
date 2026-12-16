@@ -1,3 +1,4 @@
+import { asyncList } from '../core/async-list.js';
 import { randomUUID } from 'node:crypto';
 import {
   AgentRole,
@@ -27,34 +28,34 @@ export interface RunResumeDeps {
   readonly tasks: TaskService;
   readonly clock: Clock;
   readonly projects: () => ProjectRequests;
-  readonly settings: () => AutomationSettings;
-  readonly syncDagNodeState: (parentRunId: string, nodeKey: string, patch: Partial<TaskDagNode>, now: string) => void;
+  readonly settings: () => Promise<AutomationSettings>;
+  readonly syncDagNodeState: (parentRunId: string, nodeKey: string, patch: Partial<TaskDagNode>, now: string) => Promise<void>;
 }
 
 export class RunResumeService {
   public constructor(private readonly deps: RunResumeDeps) {}
 
-  public handleQuestionsAnswered(taskId: string): AgentRun | undefined {
-    if (!this.deps.settings().autoResumeOnAnswer) return undefined;
-    const waiting = this.deps.runs.list(taskId).find(r => r.status === RunStatus.Waiting && !r.cleanup);
+  public async handleQuestionsAnswered(taskId: string): Promise<AgentRun | undefined> {
+    if (!(await this.deps.settings()).autoResumeOnAnswer) return undefined;
+    const waiting = (await this.deps.runs.list(taskId)).find(r => r.status === RunStatus.Waiting && !r.cleanup);
     if (!waiting) return undefined;
     try {
-      const resumed = this.resume(waiting.id);
-      this.deps.runs.event(waiting.id, 'resumed', 'Автоматическое возобновление после ответа на все открытые вопросы.', this.deps.clock.now());
+      const resumed = await this.resume(waiting.id);
+      await this.deps.runs.event(waiting.id, 'resumed', 'Автоматическое возобновление после ответа на все открытые вопросы.', this.deps.clock.now());
       return resumed;
     } catch {
       return undefined;
     }
   }
 
-  public changeStageProfile(id: string, stage: unknown, profileId: unknown, model?: unknown, expectedProfileId?: unknown): AgentRun {
-    return this.deps.runs.db.transaction(() => {
+  public async changeStageProfile(id: string, stage: unknown, profileId: unknown, model?: unknown, expectedProfileId?: unknown): Promise<AgentRun> {
+    return await this.deps.runs.db.transaction(async () => {
       const projects = this.deps.projects();
-      const run = requireRun(this.deps.runs, projects, id);
+      const run = await requireRun(this.deps.runs, projects, id);
       if (!Number.isSafeInteger(stage) || typeof stage !== 'number' || stage < run.stage || stage >= run.settings.pipeline.length) {
         throw new TrackerError('CONFLICT', 'Можно менять только текущий или будущий этап. Обновите сведения о запуске.');
       }
-      if (run.cleanup || run.feature || projects.hasPreviewPatch(run.id) || ![RunStatus.Queued, RunStatus.Running, ...RESUMABLE_RUN_STATUSES].includes(run.status)) {
+      if (run.cleanup || run.feature || (await projects.hasPreviewPatch(run.id)) || ![RunStatus.Queued, RunStatus.Running, ...RESUMABLE_RUN_STATUSES].includes(run.status)) {
         throw new TrackerError('CONFLICT', 'Для этого состояния смена профиля недоступна.');
       }
       if (run.status === RunStatus.Running && stage === run.stage) {
@@ -64,7 +65,7 @@ export class RunResumeService {
       if (expectedProfileId !== undefined && expectedProfileId !== original.id) {
         throw new TrackerError('CONFLICT', 'Профиль этапа уже изменился. Обновите запуск.');
       }
-      const configured = this.deps.settings();
+      const configured = await this.deps.settings();
       const replacement = configured.agents.find(a => a.id === profileId && a.role === original.role);
       const connection = configured.connections.find(c => c.id === replacement?.connectionId);
       if (!replacement || !connection) throw new TrackerError('VALIDATION_FAILED', 'Выберите профиль той же роли из настроек проекта.');
@@ -102,39 +103,39 @@ export class RunResumeService {
         updated.manualAcceptance = undefined;
         updated.doctorRepair = undefined;
       }
-      this.deps.runs.save(updated);
-      this.deps.runs.event(id, 'profile', `Профиль этапа ${stage + 1} (${original.role}) изменён пользователем: ${replacement.runner} · ${selectedModel}. Рабочая ветка и потраченный бюджет сохранены.`, now);
+      await this.deps.runs.save(updated);
+      await this.deps.runs.event(id, 'profile', `Профиль этапа ${stage + 1} (${original.role}) изменён пользователем: ${replacement.runner} · ${selectedModel}. Рабочая ветка и потраченный бюджет сохранены.`, now);
       return publicRun(updated);
     });
   }
 
-  public resume(
+  public async resume(
     id: string,
     replacementProfileId?: unknown,
     replacementModel?: unknown,
     repair = false,
     refreshChecks = false,
     retryCurrent = false,
-  ): AgentRun {
-    return this.deps.runs.db.transaction(() => {
+  ): Promise<AgentRun> {
+    return await this.deps.runs.db.transaction(async () => {
       const projects = this.deps.projects();
-      const run = requireRun(this.deps.runs, projects, id);
+      const run = await requireRun(this.deps.runs, projects, id);
       if (run.cleanup) throw new TrackerError('CONFLICT', 'Рабочая копия очищается или уже очищена. Создайте новый запуск.');
       const acceptedMerge = run.status === RunStatus.Review && !!run.acceptedSha && run.acceptedSha === run.commitSha
         && run.stage >= run.settings.pipeline.length && run.settings.mergePolicy === MergePolicy.Local;
       if (isAwaitingPlanApproval(run)) throw new TrackerError('CONFLICT', 'Согласуйте план через ручную приёмку.');
       if (run.dag?.phase === 'draft') throw new TrackerError('CONFLICT', 'Подтвердите граф подзадач (Task DAG) в карточке задачи перед запуском.');
       if (!RESUMABLE_RUN_STATUSES.includes(run.status) && !acceptedMerge) throw new TrackerError('CONFLICT', 'Run cannot be resumed.');
-      if (projects.hasPreviewPatch(run.id)) throw new TrackerError('CONFLICT', 'Сначала откатите патч проверки.');
+      if ((await projects.hasPreviewPatch(run.id))) throw new TrackerError('CONFLICT', 'Сначала откатите патч проверки.');
       const mergeOnly = run.stage >= run.settings.pipeline.length && run.settings.mergePolicy === MergePolicy.Local;
       const budgetReason = RunBudget.reason(run, Date.parse(this.deps.clock.now()));
       if (budgetReason && !mergeOnly) throw new TrackerError('CONFLICT', `${budgetReason} Increase this run budget explicitly, then resume. Spent usage is retained.`);
       if (run.stage >= run.settings.pipeline.length && !mergeOnly) throw new TrackerError('CONFLICT', 'All stages finished; resolve the merge manually.');
-      const task = this.deps.tasks.getTaskCard(Decomposition.child(run)?.taskId ?? run.taskId);
+      const task = await this.deps.tasks.getTaskCard(Decomposition.child(run)?.taskId ?? run.taskId);
       if (task.openQuestionsCount) throw new TrackerError('CONFLICT', 'Answer task questions first.');
       if (task.status === TaskStatus.Done || (task.status === TaskStatus.Review && !mergeOnly)) throw new TrackerError('CONFLICT', 'Task is already complete or in review.');
-      if (this.deps.runs.hasActive(run.taskId) && run.status !== RunStatus.Waiting) throw new TrackerError('CONFLICT', 'Task already has another active run.');
-      if (run.feature?.children.some(c => this.deps.runs.hasActive(c.taskId))) throw new TrackerError('CONFLICT', 'A child has an independent active run; stop it before resuming the feature.');
+      if ((await this.deps.runs.hasActive(run.taskId)) && run.status !== RunStatus.Waiting) throw new TrackerError('CONFLICT', 'Task already has another active run.');
+      if ((await asyncList.some(run.feature?.children, async c => await this.deps.runs.hasActive(c.taskId)))) throw new TrackerError('CONFLICT', 'A child has an independent active run; stop it before resuming the feature.');
       const reroute = !!run.routing && run.routing.sourceDescription !== (task.description ?? '');
       if (reroute && run.feature) throw new TrackerError('CONFLICT', 'Изменились требования декомпозированной фичи: перепроверьте дочерние планы перед продолжением. Рабочие копии сохранены.');
       if (reroute && (replacementProfileId !== undefined || replacementModel !== undefined || retryCurrent)) {
@@ -166,14 +167,14 @@ export class RunResumeService {
       let settings = run.settings;
       const repository = (value: string) => value.trim().replace(/\\/g, '/').replace(/\/$/, '');
       if (refreshChecks) {
-        const project = new AutomationSettingsValidator().validate(this.deps.settings());
+        const project = new AutomationSettingsValidator().validate((await this.deps.settings()));
         if (repository(project.repositoryPath) !== repository(settings.repositoryPath) || !project.checks.length) {
           throw new TrackerError('CONFLICT', 'Сохраните обязательные проверки в настройках того же проекта, что и у этого запуска.');
         }
         settings = { ...settings, checks: project.checks, postOperations: project.postOperations, maxStageToolCalls: project.maxStageToolCalls };
       } else if (run.status === RunStatus.Interrupted || run.phase === RunPhase.PostOp) {
         try {
-          const project = new AutomationSettingsValidator().validate(this.deps.settings());
+          const project = new AutomationSettingsValidator().validate((await this.deps.settings()));
           if (repository(project.repositoryPath) === repository(settings.repositoryPath)) {
             settings = { ...settings, postOperations: project.postOperations };
           }
@@ -181,7 +182,7 @@ export class RunResumeService {
       }
       if (replacementProfileId !== undefined || replacementModel !== undefined) {
         if (run.status !== RunStatus.Failed || mergeOnly || !role) throw new TrackerError('CONFLICT', 'Only a failed agent stage can switch profiles.');
-        const configured = this.deps.settings();
+        const configured = await this.deps.settings();
         const replacement = configured.agents.find(agent => agent.id === replacementProfileId && agent.role === role);
         const connection = configured.connections.find(entry => entry.id === replacement?.connectionId);
         if (!replacement || !connection) throw new TrackerError('VALIDATION_FAILED', 'Choose a configured profile for the same role.');
@@ -233,7 +234,7 @@ export class RunResumeService {
         }
       }
       if (updated.dagParentRunId && updated.dagNodeKey) {
-        this.deps.syncDagNodeState(updated.dagParentRunId, updated.dagNodeKey, { status: 'backlog', error: undefined }, updated.updatedAt);
+        await this.deps.syncDagNodeState(updated.dagParentRunId, updated.dagNodeKey, { status: 'backlog', error: undefined }, updated.updatedAt);
       }
       if (reroute) {
         updated.revision++;
@@ -268,9 +269,9 @@ export class RunResumeService {
           diagnostic: [run.proposedFix!.title, run.summary.slice(-2400), run.proposedFix!.explanation.slice(0, 1800)].join('\n').slice(0, 4500),
         };
       }
-      this.deps.runs.restore(id);
-      this.deps.runs.save(updated);
-      this.deps.runs.event(
+      await this.deps.runs.restore(id);
+      await this.deps.runs.save(updated);
+      await this.deps.runs.event(
         id,
         'resumed',
         reroute ? 'Требования изменились: запуск возвращён к роутеру. Коммиты, рабочая копия и израсходованный бюджет сохранены; прежняя приёмка сброшена.'
@@ -286,9 +287,9 @@ export class RunResumeService {
     });
   }
 
-  public extendBudget(id: string, input: unknown): AgentRun {
-    return this.deps.runs.db.transaction(() => {
-      const run = requireRun(this.deps.runs, this.deps.projects(), id);
+  public async extendBudget(id: string, input: unknown): Promise<AgentRun> {
+    return await this.deps.runs.db.transaction(async () => {
+      const run = await requireRun(this.deps.runs, this.deps.projects(), id);
       if (!RESUMABLE_RUN_STATUSES.includes(run.status)) throw new TrackerError('CONFLICT', 'Stop the run before changing its budget.');
       if (!input || typeof input !== 'object' || Array.isArray(input)) throw new TrackerError('VALIDATION_FAILED', 'Only run budget limits can be changed.');
       const settings = { ...run.settings };
@@ -310,8 +311,8 @@ export class RunResumeService {
       const { maxAgentCalls, maxInputTokens, maxRunMinutes, maxStageToolCalls, timeoutMinutes, maxRevisions } = run.settings;
       const checkpointBudgets = { maxRevisions, ...(run.checkpointBudgets ?? { maxAgentCalls, maxInputTokens, maxRunMinutes, maxStageToolCalls, timeoutMinutes }) };
       const updated = { ...run, settings, checkpointBudgets, updatedAt: this.deps.clock.now() };
-      this.deps.runs.save(updated);
-      this.deps.runs.event(id, 'budget', changes.join(', '), updated.updatedAt);
+      await this.deps.runs.save(updated);
+      await this.deps.runs.event(id, 'budget', changes.join(', '), updated.updatedAt);
       return publicRun(updated);
     });
   }

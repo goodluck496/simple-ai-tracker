@@ -85,5 +85,5 @@ jobs:
       - run: npm ci
       - name: Bootstrap empty service database
         if: matrix.driver == 'postgres'
-        run: node --import tsx --input-type=module -e "import {PostgresDatabase} from './server/src/db/postgres-database.ts'; new PostgresDatabase('default',true).close()"
+        run: node --import tsx --input-type=module -e "import {PostgresDatabase} from './server/src/db/postgres-database.ts'; await (await PostgresDatabase.open('default',true)).close()"
       - run: npm run test:contracts

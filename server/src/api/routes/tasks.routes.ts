@@ -38,24 +38,24 @@ export function registerTaskRoutes(router: Router, app: AppContainer): void {
       scopes: parseScopes(query),
       limit: query.get('limit') ? Number(query.get('limit')) : undefined,
     };
-    const tasks = await app.taskService.listTasksAsync(filters);
+    const tasks = await app.taskService.listTasks(filters);
     sendJson(res, 200, { tasks, total: tasks.length });
   });
 
   router.get('/api/tasks/:id', async ({ params, res, query }) => {
     if (query.get('context') === '1') {
-      sendJson(res, 200, app.contextService.build(params.id));
+      sendJson(res, 200, (await app.contextService.build(params.id)));
       return;
     }
-    sendJson(res, 200, { task: await app.taskService.getTaskCardAsync(params.id) });
+    sendJson(res, 200, { task: await app.taskService.getTaskCard(params.id) });
   });
 
-  router.get('/api/tasks/:id/context', ({ params, res }) => {
-    sendJson(res, 200, app.contextService.build(params.id));
+  router.get('/api/tasks/:id/context', async ({ params, res }) => {
+    sendJson(res, 200, (await app.contextService.build(params.id)));
   });
 
-  router.post('/api/tasks', ({ body, res }) => {
-    const card = app.taskService.createTask({
+  router.post('/api/tasks', async ({ body, res }) => {
+    const card = await app.taskService.createTask({
       title: requireBodyField<string>(body, 'title'),
       type: bodyField<string>(body, 'type') && isTaskType(bodyField<string>(body, 'type'))
         ? assertTaskType(bodyField<string>(body, 'type'))
@@ -74,8 +74,8 @@ export function registerTaskRoutes(router: Router, app: AppContainer): void {
     sendJson(res, 201, { task: card });
   });
 
-  router.patch('/api/tasks/:id', ({ params, body, res }) => {
-    const card = app.taskService.updateTask({
+  router.patch('/api/tasks/:id', async ({ params, body, res }) => {
+    const card = await app.taskService.updateTask({
       id: params.id,
       title: bodyField<string>(body, 'title'),
       description: bodyField<string>(body, 'description'),
@@ -94,13 +94,13 @@ export function registerTaskRoutes(router: Router, app: AppContainer): void {
     sendJson(res, 200, { task: card });
   });
 
-  router.delete('/api/tasks/:id', ({ params, res }) => {
-    const deleted = app.taskService.deleteTask(params.id, 'user');
+  router.delete('/api/tasks/:id', async ({ params, res }) => {
+    const deleted = await app.taskService.deleteTask(params.id, 'user');
     sendJson(res, deleted ? 200 : 404, { success: deleted, deleted: params.id });
   });
 
-  router.post('/api/tasks/:id/status', ({ params, body, res }) => {
-    const card = app.taskService.setStatus({
+  router.post('/api/tasks/:id/status', async ({ params, body, res }) => {
+    const card = await app.taskService.setStatus({
       id: params.id,
       status: assertTaskStatus(bodyField<string>(body, 'status')),
       comment: bodyField<string>(body, 'comment'),
@@ -109,9 +109,9 @@ export function registerTaskRoutes(router: Router, app: AppContainer): void {
     sendJson(res, 200, { task: card });
   });
 
-  router.post('/api/tasks/:id/move', ({ params, body, res }) => {
+  router.post('/api/tasks/:id/move', async ({ params, body, res }) => {
     const status = bodyField<string>(body, 'status');
-    const card = app.taskService.moveTask({
+    const card = await app.taskService.moveTask({
       id: params.id,
       status: status ? assertTaskStatus(status) : undefined,
       beforeId: bodyField<string>(body, 'beforeId'),
@@ -122,8 +122,8 @@ export function registerTaskRoutes(router: Router, app: AppContainer): void {
     sendJson(res, 200, { task: card });
   });
 
-  router.post('/api/tasks/:id/comments', ({ params, body, res }) => {
-    const comment = app.taskService.addComment({
+  router.post('/api/tasks/:id/comments', async ({ params, body, res }) => {
+    const comment = await app.taskService.addComment({
       id: params.id,
       text: requireBodyField<string>(body, 'text'),
       author: bodyField<string>(body, 'author') ?? 'User',
@@ -133,12 +133,12 @@ export function registerTaskRoutes(router: Router, app: AppContainer): void {
     sendJson(res, 201, { comment });
   });
 
-  router.post('/api/tasks/:id/questions', ({ params, body, res }) => {
+  router.post('/api/tasks/:id/questions', async ({ params, body, res }) => {
     const questions = bodyField<string[]>(body, 'questions');
     if (!Array.isArray(questions) || questions.length === 0) {
       throw new Error('Поле "questions" должно быть непустым массивом.');
     }
-    const result = app.taskService.askQuestions({
+    const result = await app.taskService.askQuestions({
       id: params.id,
       questions,
       phase: (bodyField<string>(body, 'phase') as QuestionPhase | undefined) ?? undefined,
@@ -148,8 +148,8 @@ export function registerTaskRoutes(router: Router, app: AppContainer): void {
     sendJson(res, 201, { task: result.task, questions: result.questions });
   });
 
-  router.post('/api/tasks/:id/questions/:questionId/answer', ({ params, body, res }) => {
-    const result = app.taskService.answerQuestions({
+  router.post('/api/tasks/:id/questions/:questionId/answer', async ({ params, body, res }) => {
+    const result = await app.taskService.answerQuestions({
       id: params.id,
       answers: [{ questionId: Number(params.questionId), answer: requireBodyField<string>(body, 'answer') }],
       answeredBy: bodyField<string>(body, 'answeredBy') ?? 'User',
@@ -158,17 +158,17 @@ export function registerTaskRoutes(router: Router, app: AppContainer): void {
     sendJson(res, 200, { task: result.task, answered: result.answered });
   });
 
-  router.delete('/api/tasks/:id/questions/:questionId', ({ params, res }) => {
-    const removed = app.repos.questions.removeById(Number(params.questionId));
+  router.delete('/api/tasks/:id/questions/:questionId', async ({ params, res }) => {
+    const removed = await app.repos.questions.removeById(Number(params.questionId));
     sendJson(res, removed ? 200 : 404, { success: removed, questionId: Number(params.questionId) });
   });
 
-  router.post('/api/tasks/:id/answers', ({ params, body, res }) => {
+  router.post('/api/tasks/:id/answers', async ({ params, body, res }) => {
     const answers = bodyField<{ questionId?: number; questionIndex?: number; answer: string }[]>(body, 'answers');
     if (!Array.isArray(answers) || answers.length === 0) {
       throw new Error('Поле "answers" должно быть непустым массивом.');
     }
-    const result = app.taskService.answerQuestions({
+    const result = await app.taskService.answerQuestions({
       id: params.id,
       answers,
       answeredBy: bodyField<string>(body, 'answeredBy') ?? 'User',
@@ -177,8 +177,8 @@ export function registerTaskRoutes(router: Router, app: AppContainer): void {
     sendJson(res, 200, { task: result.task, answered: result.answered });
   });
 
-  router.post('/api/tasks/:id/plan', ({ params, body, res }) => {
-    const result = app.taskService.attachPlan({
+  router.post('/api/tasks/:id/plan', async ({ params, body, res }) => {
+    const result = await app.taskService.attachPlan({
       id: params.id,
       planContent: requireBodyField<string>(body, 'content'),
       fileName: bodyField<string>(body, 'name'),
@@ -191,8 +191,8 @@ export function registerTaskRoutes(router: Router, app: AppContainer): void {
     sendJson(res, 201, { task: result.task, plan: result.plan, questions: result.questions });
   });
 
-  router.post('/api/tasks/:id/clarifications', ({ params, body, res }) => {
-    const result = app.taskService.recordClarification({
+  router.post('/api/tasks/:id/clarifications', async ({ params, body, res }) => {
+    const result = await app.taskService.recordClarification({
       id: params.id,
       clarification: requireBodyField<string>(body, 'clarification'),
       reason: bodyField<string>(body, 'reason'),
@@ -205,8 +205,8 @@ export function registerTaskRoutes(router: Router, app: AppContainer): void {
     sendJson(res, 201, { task: result.task, event: result.event, questions: result.questions });
   });
 
-  router.post('/api/tasks/:id/attachments', ({ params, body, res }) => {
-    const attachment = app.taskService.addAttachment(
+  router.post('/api/tasks/:id/attachments', async ({ params, body, res }) => {
+    const attachment = await app.taskService.addAttachment(
       params.id,
       {
         name: requireBodyField<string>(body, 'name'),
@@ -218,19 +218,19 @@ export function registerTaskRoutes(router: Router, app: AppContainer): void {
     sendJson(res, 201, { attachment });
   });
 
-  router.delete('/api/tasks/:id/attachments/:attachmentId', ({ params, res }) => {
-    const removed = app.repos.attachments.removeAttachment(Number(params.attachmentId));
+  router.delete('/api/tasks/:id/attachments/:attachmentId', async ({ params, res }) => {
+    const removed = await app.repos.attachments.removeAttachment(Number(params.attachmentId));
     sendJson(res, removed ? 200 : 404, { success: removed, attachmentId: Number(params.attachmentId) });
   });
 
-  router.post('/api/tasks/:id/images', ({ params, body, res }) => {
+  router.post('/api/tasks/:id/images', async ({ params, body, res }) => {
     const url = requireBodyField<string>(body, 'url');
-    const image = app.repos.images.add(params.id, url, new Date().toISOString());
+    const image = await app.repos.images.add(params.id, url, new Date().toISOString());
     sendJson(res, 201, { image });
   });
 
-  router.post('/api/tasks/:id/links', ({ params, body, res }) => {
-    const card = app.taskService.linkTasks(
+  router.post('/api/tasks/:id/links', async ({ params, body, res }) => {
+    const card = await app.taskService.linkTasks(
       params.id,
       requireBodyField<string>(body, 'linkedTaskId'),
       (bodyField<string>(body, 'relation') as LinkRelation | undefined) ?? 'related',
@@ -239,8 +239,8 @@ export function registerTaskRoutes(router: Router, app: AppContainer): void {
     sendJson(res, 201, { task: card });
   });
 
-  router.delete('/api/tasks/:id/links/:linkedTaskId', ({ params, res }) => {
-    const card = app.taskService.unlinkTasks(
+  router.delete('/api/tasks/:id/links/:linkedTaskId', async ({ params, res }) => {
+    const card = await app.taskService.unlinkTasks(
       params.id,
       params.linkedTaskId,
       undefined,

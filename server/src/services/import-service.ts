@@ -1,3 +1,4 @@
+import { asyncList } from '../core/async-list.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { Logger } from '../core/logger.js';
@@ -111,7 +112,7 @@ export class ImportService {
     private readonly logger?: Logger,
   ) {}
 
-  public importFromJson(options: ImportOptions): ImportReport {
+  public async importFromJson(options: ImportOptions): Promise<ImportReport> {
     const sourceDir = path.resolve(options.sourceDir);
     const warnings: string[] = [];
 
@@ -119,9 +120,9 @@ export class ImportService {
     const legacyTasks = this.collectLegacyTasks(sourceDir, warnings);
 
     if (options.replace) {
-      const existing = this.repos.taskQueries.listSummaries({});
-      for (const task of existing) this.repos.tasks.delete(task.id);
-      this.repos.search.rebuildAll();
+      const existing = await this.repos.taskQueries.listSummaries({});
+      for (const task of existing) await this.repos.tasks.delete(task.id);
+      await this.repos.search.rebuildAll();
       this.logger?.info('Legacy-импорт: существующие задачи удалены', { removed: existing.length });
     }
 
@@ -130,7 +131,7 @@ export class ImportService {
     for (const tag of legacyTags) {
       const name = String(tag.name ?? tag.id ?? '').trim().toLowerCase();
       if (!name) continue;
-      this.repos.tags.upsert(name, tag.color ?? '', tag.description ?? '', now);
+      await this.repos.tags.upsert(name, tag.color ?? '', tag.description ?? '', now);
       tagsImported += 1;
     }
 
@@ -156,7 +157,7 @@ export class ImportService {
         tasksSkipped += 1;
         continue;
       }
-      if (this.repos.tasks.exists(id)) {
+      if ((await this.repos.tasks.exists(id))) {
         tasksSkipped += 1;
         warnings.push(`Задача ${id} уже существует — пропущена.`);
         continue;
@@ -172,7 +173,7 @@ export class ImportService {
       const position = (positionByStatus.get(status) ?? 0) + 1000;
       positionByStatus.set(status, position);
 
-      this.repos.tasks.insert({
+      await this.repos.tasks.insert({
         id,
         seq,
         title: String(legacyTask.title ?? '').trim() || id,
@@ -193,8 +194,8 @@ export class ImportService {
         if (normalized) tagNames.add(normalized);
       }
       if (tagNames.size > 0) {
-        const tagIds = [...tagNames].map((name) => this.repos.tags.upsert(name, '', '', now).id);
-        this.repos.tags.replaceTaskTags(id, tagIds);
+        const tagIds = (await asyncList.map([...tagNames], async (name) => (await this.repos.tags.upsert(name, '', '', now)).id));
+        await this.repos.tags.replaceTaskTags(id, tagIds);
       }
 
       for (const comment of legacyTask.comments ?? []) {
@@ -203,14 +204,14 @@ export class ImportService {
         const kind = detectCommentKind(text);
         const createdAt = comment.createdAt ?? now;
         const author = String(comment.author ?? 'AI Agent');
-        this.repos.comments.add({ taskId: id, author, text, kind, createdAt });
+        await this.repos.comments.add({ taskId: id, author, text, kind, createdAt });
         comments += 1;
 
         // Из значимых комментариев восстанавливаем журнал решений,
         // иначе decisionLog импортированных карточек был бы пустым.
         const eventType = eventTypeForCommentKind(kind);
         if (eventType) {
-          this.repos.events.add({
+          await this.repos.events.add({
             taskId: id,
             type: eventType,
             actor: author.toLowerCase().includes('user') ? 'user' : 'agent',
@@ -224,7 +225,7 @@ export class ImportService {
       for (const question of legacyTask.questions ?? []) {
         const text = String(question.text ?? '').trim();
         if (!text) continue;
-        const created = this.repos.questions.add({
+        const created = await this.repos.questions.add({
           taskId: id,
           text,
           phase: 'planning',
@@ -233,7 +234,7 @@ export class ImportService {
         });
         const answer = String(question.answer ?? '').trim();
         if (answer) {
-          this.repos.questions.answer(created.id, answer, 'User', question.answeredAt ?? now);
+          await this.repos.questions.answer(created.id, answer, 'User', question.answeredAt ?? now);
         }
         questions += 1;
       }
@@ -243,7 +244,7 @@ export class ImportService {
         const isPlan = name.toLowerCase().endsWith('.md');
         const content = this.readAttachmentContent(sourceDir, attachment, warnings, id);
         const createdAt = attachment.createdAt ?? now;
-        this.repos.attachments.add({
+        await this.repos.attachments.add({
           taskId: id,
           name,
           kind: isPlan ? 'plan' : 'file',
@@ -254,7 +255,7 @@ export class ImportService {
         });
         if (isPlan) {
           plans += 1;
-          this.repos.events.add({
+          await this.repos.events.add({
             taskId: id,
             type: 'plan_attached',
             actor: 'agent',
@@ -269,11 +270,11 @@ export class ImportService {
 
       for (const image of legacyTask.images ?? []) {
         if (!image) continue;
-        this.repos.images.add(id, String(image), now);
+        await this.repos.images.add(id, String(image), now);
         images += 1;
       }
 
-      this.repos.events.add({
+      await this.repos.events.add({
         taskId: id,
         type: 'created',
         actor: 'system',
@@ -291,16 +292,16 @@ export class ImportService {
       const id = String(legacyTask.id ?? '').trim();
       const parentId = legacyTask.parentId ? String(legacyTask.parentId) : null;
       if (!id || !parentId) continue;
-      if (!this.repos.tasks.exists(id)) continue;
-      if (!this.repos.tasks.exists(parentId)) {
+      if (!(await this.repos.tasks.exists(id))) continue;
+      if (!(await this.repos.tasks.exists(parentId))) {
         warnings.push(`Родительская задача ${parentId} для ${id} не найдена — связь пропущена.`);
         continue;
       }
-      this.repos.tasks.update(id, { parentId, updatedAt: legacyTask.updatedAt ?? now });
+      await this.repos.tasks.update(id, { parentId, updatedAt: legacyTask.updatedAt ?? now });
       links += 1;
     }
 
-    const indexed = this.repos.search.rebuildAll();
+    const indexed = await this.repos.search.rebuildAll();
 
     return {
       sourceDir,

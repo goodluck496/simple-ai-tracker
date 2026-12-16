@@ -28,35 +28,35 @@ export interface AutomationConfigurationDeps {
 export class AutomationConfigurationService {
   public constructor(private readonly deps: AutomationConfigurationDeps) {}
 
-  public settings(): AutomationSettings {
-    return this.deps.projectTeam.read().settings;
+  public async settings(): Promise<AutomationSettings> {
+    return (await this.deps.projectTeam.read()).settings;
   }
 
-  private validateSettings(input: unknown): AutomationSettings {
+  private async validateSettings(input: unknown): Promise<AutomationSettings> {
     const settings = new AutomationSettingsValidator().validate(input);
-    if (settings.skillBindings?.length) this.deps.skillLibrary.versions(settings.skillBindings);
+    if (settings.skillBindings?.length) await this.deps.skillLibrary.versions(settings.skillBindings);
     return settings;
   }
 
-  public configure(input: unknown, revision?: unknown, adopt = false): AutomationSettings {
-    const settings = this.validateSettings(input);
-    this.deps.projectTeam.save(settings, revision, adopt);
+  public async configure(input: unknown, revision?: unknown, adopt = false): Promise<AutomationSettings> {
+    const settings = await this.validateSettings(input);
+    await this.deps.projectTeam.save(settings, revision, adopt);
     return settings;
   }
 
-  public publishTeam(input: unknown, revision: unknown) {
-    return this.deps.projectTeam.publish(this.validateSettings(input), revision);
+  public async publishTeam(input: unknown, revision: unknown) {
+    return await this.deps.projectTeam.publish((await this.validateSettings(input)), revision);
   }
 
-  public taskTeam(id: string, input?: unknown) {
-    this.deps.tasks.getTaskCard(id);
+  public async taskTeam(id: string, input?: unknown) {
+    await this.deps.tasks.getTaskCard(id);
     const key = `automation_task_team_v1:${id}`;
     if (input !== undefined) {
-      if (input === null) this.deps.repos.meta.set(key, 'null');
+      if (input === null) await this.deps.repos.meta.set(key, 'null');
       else {
         const value = input as Partial<AutomationSettings>;
         const checked = new AutomationSettingsValidator().validate({
-          ...this.settings(),
+          ...(await this.settings()),
           ...(value.agents ? { agents: value.agents } : {}),
           ...(value.pipeline ? { pipeline: value.pipeline } : {}),
           pipelineRoutes: value.pipelineRoutes ?? [],
@@ -84,38 +84,38 @@ export class AutomationConfigurationService {
           ...(value.timeoutMinutes !== undefined ? { timeoutMinutes: checked.timeoutMinutes } : {}),
           ...(value.maxRevisions !== undefined ? { maxRevisions: checked.maxRevisions } : {}),
         };
-        this.deps.repos.meta.set(key, JSON.stringify(teamPayload));
+        await this.deps.repos.meta.set(key, JSON.stringify(teamPayload));
       }
     }
-    const override = JSON.parse(this.deps.repos.meta.get(key) ?? 'null') as Partial<AutomationSettings> | null;
+    const override = JSON.parse((await this.deps.repos.meta.get(key)) ?? 'null') as Partial<AutomationSettings> | null;
     return {
       overridden: !!override,
       settings: new AutomationSettingsValidator().validate({
-        ...this.settings(),
+        ...(await this.settings()),
         ...override,
         ...(override ? { pipelineRoutes: override.pipelineRoutes ?? [] } : {}),
       }),
     };
   }
 
-  public requestProjectScript(path: unknown, script: unknown) {
-    const repositoryPath = this.settings().repositoryPath;
+  public async requestProjectScript(path: unknown, script: unknown) {
+    const repositoryPath = (await this.settings()).repositoryPath;
     if (!repositoryPath.trim() || path !== repositoryPath) {
       throw new TrackerError('VALIDATION_FAILED', 'Сохраните путь к проекту перед запуском команды.');
     }
     if (!isProjectScript(script)) throw new TrackerError('VALIDATION_FAILED', 'Выберите скрипт build или deploy.');
-    return this.deps.projects().enqueue({ action: ProjectAction.RunScript, path: repositoryPath, script }, true);
+    return await this.deps.projects().enqueue({ action: ProjectAction.RunScript, path: repositoryPath, script }, true);
   }
 
   public async preflight(runId?: string): Promise<PreflightReport> {
     if (runId) {
-      const run = requireRun(this.deps.runs, this.deps.projects(), runId);
+      const run = await requireRun(this.deps.runs, this.deps.projects(), runId);
       const wfNode = WorkflowNodeContext.resolveForStage(run);
       const mcpServers = WorkflowNodeContext.filterMcp(run.settings.mcpServers, wfNode?.mcpServers) ?? run.settings.mcpServers;
       const role = run.settings.agents.find(a => a.id === run.settings.pipeline[run.stage])?.role;
       return PreflightChecker.check({ mcpServers, role, repositoryPath: run.settings.repositoryPath });
     }
-    const settings = this.settings();
+    const settings = await this.settings();
     return PreflightChecker.check({
       mcpServers: settings.mcpServers,
       repositoryPath: settings.repositoryPath,
@@ -128,8 +128,8 @@ export class AutomationConfigurationService {
 
   public async launchPreflight(taskId: string, draft: unknown, options?: { probeTimeoutMs?: number; pollIntervalMs?: number; skipWorkerProbes?: boolean }): Promise<LaunchPreflightReport> {
     if (typeof taskId !== 'string' || !taskId.trim()) throw new TrackerError('VALIDATION_FAILED', 'Выберите задачу.');
-    const task = this.deps.tasks.getTaskCard(taskId);
-    const settings = new AutomationSettingsValidator().validate(draft ?? this.taskTeam(taskId).settings);
+    const task = await this.deps.tasks.getTaskCard(taskId);
+    const settings = new AutomationSettingsValidator().validate(draft ?? (await this.taskTeam(taskId)).settings);
     return runLaunchPreflight({
       task,
       settings,

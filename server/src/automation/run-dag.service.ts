@@ -1,3 +1,4 @@
+import { asyncList } from '../core/async-list.js';
 import { randomUUID } from 'node:crypto';
 import { AgentRole, RunStatus, type AgentRun, type AutomationSettings } from '../../../shared/automation/contracts.js';
 import { Decomposition, type TaskDagNode, type TaskDagState } from '../../../shared/automation/decomposition.js';
@@ -22,28 +23,28 @@ export interface RunDagDeps {
 export class RunDagService {
   public constructor(private readonly deps: RunDagDeps) {}
 
-  public getTaskDag(taskId: string) {
-    this.deps.tasks.getTaskCard(taskId);
-    const run = this.deps.runs.latestTaskDagRun(taskId);
+  public async getTaskDag(taskId: string) {
+    await this.deps.tasks.getTaskCard(taskId);
+    const run = await this.deps.runs.latestTaskDagRun(taskId);
     if (!run?.dag) return null;
-    return this.dagResponse(run);
+    return await this.dagResponse(run);
   }
 
-  public getRunDag(runId: string) {
-    const run = requireRun(this.deps.runs, this.deps.projects(), runId);
+  public async getRunDag(runId: string) {
+    const run = await requireRun(this.deps.runs, this.deps.projects(), runId);
     if (!run.dag) throw new TrackerError('TASK_NOT_FOUND', 'У запуска нет графа декомпозиции (Task DAG).');
-    return this.dagResponse(run);
+    return await this.dagResponse(run);
   }
 
-  public updateDagEdges(runId: string, expectedRevision: unknown, edges: unknown) {
-    return this.deps.runs.db.transaction(() => {
-      const run = requireRun(this.deps.runs, this.deps.projects(), runId);
+  public async updateDagEdges(runId: string, expectedRevision: unknown, edges: unknown) {
+    return await this.deps.runs.db.transaction(async () => {
+      const run = await requireRun(this.deps.runs, this.deps.projects(), runId);
       if (!run.dag) throw new TrackerError('VALIDATION_FAILED', 'У запуска нет графа декомпозиции (Task DAG).');
       if (run.dag.phase !== 'draft') {
-        throw new TrackerError('CONFLICT', 'Редактирование зависимостей недоступно после подтверждения запуска.', { dag: this.dagResponse(run) });
+        throw new TrackerError('CONFLICT', 'Редактирование зависимостей недоступно после подтверждения запуска.', { dag: (await this.dagResponse(run)) });
       }
       if (!Number.isSafeInteger(expectedRevision) || expectedRevision !== run.dag.revision) {
-        throw new TrackerError('CONFLICT', `Граф был изменён в другой вкладке (актуальная ревизия: ${run.dag.revision}). Обновите связи и повторите действие.`, { dag: this.dagResponse(run) });
+        throw new TrackerError('CONFLICT', `Граф был изменён в другой вкладке (актуальная ревизия: ${run.dag.revision}). Обновите связи и повторите действие.`, { dag: (await this.dagResponse(run)) });
       }
       if (!Array.isArray(edges)) {
         throw new TrackerError('VALIDATION_FAILED', 'Передайте массив зависимостей edges.');
@@ -52,39 +53,39 @@ export class RunDagService {
       try {
         nextDag = Decomposition.applyDraftEdges(run.dag, edges as { from: string; to: string }[]);
       } catch (error) {
-        throw new TrackerError('VALIDATION_FAILED', error instanceof Error ? error.message : String(error), { dag: this.dagResponse(run) });
+        throw new TrackerError('VALIDATION_FAILED', error instanceof Error ? error.message : String(error), { dag: (await this.dagResponse(run)) });
       }
       const now = this.deps.clock.now();
       const updated: AgentRun = { ...run, dag: nextDag, updatedAt: now };
-      this.deps.runs.save(updated);
-      this.deps.runs.event(run.id, 'dag_updated', JSON.stringify({ revision: nextDag.revision, edges: nextDag.edges.length }), now);
-      return this.dagResponse(updated);
+      await this.deps.runs.save(updated);
+      await this.deps.runs.event(run.id, 'dag_updated', JSON.stringify({ revision: nextDag.revision, edges: nextDag.edges.length }), now);
+      return await this.dagResponse(updated);
     });
   }
 
-  public confirmDag(runId: string, expectedRevision?: unknown) {
-    return this.deps.runs.db.transaction(() => {
-      const run = requireRun(this.deps.runs, this.deps.projects(), runId);
+  public async confirmDag(runId: string, expectedRevision?: unknown) {
+    return await this.deps.runs.db.transaction(async () => {
+      const run = await requireRun(this.deps.runs, this.deps.projects(), runId);
       if (!run.dag) throw new TrackerError('VALIDATION_FAILED', 'У запуска нет графа декомпозиции (Task DAG).');
       if (run.dag.phase !== 'draft') {
         if (expectedRevision === undefined || expectedRevision === run.dag.revision) {
-          return this.dagResponse(run);
+          return await this.dagResponse(run);
         }
-        throw new TrackerError('CONFLICT', `Граф уже подтверждён (ревизия ${run.dag.revision}).`, { dag: this.dagResponse(run) });
+        throw new TrackerError('CONFLICT', `Граф уже подтверждён (ревизия ${run.dag.revision}).`, { dag: (await this.dagResponse(run)) });
       }
       if (expectedRevision !== undefined && (!Number.isSafeInteger(expectedRevision) || expectedRevision !== run.dag.revision)) {
-        throw new TrackerError('CONFLICT', `Граф был изменён в другой вкладке (актуальная ревизия: ${run.dag.revision}). Проверьте актуальную версию перед подтверждением.`, { dag: this.dagResponse(run) });
+        throw new TrackerError('CONFLICT', `Граф был изменён в другой вкладке (актуальная ревизия: ${run.dag.revision}). Проверьте актуальную версию перед подтверждением.`, { dag: (await this.dagResponse(run)) });
       }
-      const parent = this.deps.tasks.getTaskCard(run.taskId);
+      const parent = await this.deps.tasks.getTaskCard(run.taskId);
       const reqKey = FeaturePlanning.requirementsKey(parent);
       const planHash = FeaturePlanning.planHash(parent.plan?.content ?? '');
       if (reqKey !== run.dag.requirementsKey || planHash !== run.dag.planContentHash) {
         throw new TrackerError('CONFLICT', 'Описание или план задачи изменились после построения черновика. Перезапустите анализ для обновления графа.', {
-          dag: this.dagResponse(run),
+          dag: (await this.dagResponse(run)),
           requirementsStale: true,
         });
       }
-      const { keyToTaskId, callBudget } = FeaturePlanning.materializeDagChildren(run, run.dag, this.deps.tasks);
+      const { keyToTaskId, callBudget } = await FeaturePlanning.materializeDagChildren(run, run.dag, this.deps.tasks);
       const now = this.deps.clock.now();
       const confirmedDag: TaskDagState = {
         ...run.dag,
@@ -98,7 +99,7 @@ export class RunDagService {
         })),
       };
       if (parent.status !== TaskStatus.InProgress && parent.status !== TaskStatus.Testing && parent.status !== TaskStatus.Review) {
-        this.deps.tasks.setStatus({ id: parent.id, status: TaskStatus.InProgress, actor: 'agent' });
+        await this.deps.tasks.setStatus({ id: parent.id, status: TaskStatus.InProgress, actor: 'agent' });
       }
       const title = parent.title.replace(/\s+/g, ' ').slice(0, 120);
       const updated: AgentRun = {
@@ -114,9 +115,9 @@ export class RunDagService {
         settings: { ...run.settings, maxAgentCalls: Math.max(run.settings.maxAgentCalls ?? 0, callBudget.limit) },
         summary: `Граф DAG подтверждён (${confirmedDag.nodes.length} подзадач). Ожидает исполнения узлов.`,
       };
-      this.deps.runs.save(updated);
-      this.deps.runs.event(run.id, 'dag_confirmed', JSON.stringify({ revision: confirmedDag.revision, nodes: confirmedDag.nodes.length }), now);
-      return this.dagResponse(updated);
+      await this.deps.runs.save(updated);
+      await this.deps.runs.event(run.id, 'dag_confirmed', JSON.stringify({ revision: confirmedDag.revision, nodes: confirmedDag.nodes.length }), now);
+      return await this.dagResponse(updated);
     });
   }
 
@@ -165,25 +166,25 @@ export class RunDagService {
     return RunDagService.resolveDagFinalTarget(settings, analystStage).stage;
   }
 
-  public claimReadyDagNode(workerId: string, now: string): AgentRun | null {
-    const parents = this.deps.runs.dagParentsActive();
+  public async claimReadyDagNode(workerId: string, now: string): Promise<AgentRun | null> {
+    const parents = await this.deps.runs.dagParentsActive();
     for (const parent of parents) {
       const dag = parent.dag;
       if (!dag) continue;
-      const parentCard = this.deps.tasks.getTaskCard(parent.taskId);
+      const parentCard = await this.deps.tasks.getTaskCard(parent.taskId);
       if (parentCard.status === TaskStatus.Done || parentCard.openQuestionsCount) continue;
       const byKey = new Map(dag.nodes.map(n => [n.key, n]));
-      const readyNode = dag.nodes.find(node => {
+      const readyNode = (await asyncList.find(dag.nodes, async node => {
         if (node.status !== 'backlog' || !node.taskId) return false;
         if (!node.dependsOn.every(depKey => {
           const dep = byKey.get(depKey);
           return dep?.status === 'merged' && Boolean(dep.mergedSha);
         })) return false;
-        const childCard = this.deps.tasks.getTaskCard(node.taskId);
+        const childCard = await this.deps.tasks.getTaskCard(node.taskId);
         if (childCard.status === TaskStatus.Done || childCard.openQuestionsCount) return false;
-        if (this.deps.runs.hasActive(node.taskId)) return false;
+        if ((await this.deps.runs.hasActive(node.taskId))) return false;
         return true;
-      });
+      }));
       if (!readyNode || !readyNode.taskId) continue;
 
       const devProfileId = parent.settings.pipeline.find(id => parent.settings.agents.find(a => a.id === id)?.role === AgentRole.Developer);
@@ -192,7 +193,7 @@ export class RunDagService {
 
       const childPipeline = [devProfileId, revProfileId];
       const familyUsedCalls = (parent.usageAttempts?.length ?? 0)
-        + this.deps.runs.dagChildren(parent.id).reduce((sum, c) => sum + (c.usageAttempts?.length ?? 0), 0);
+        + (await this.deps.runs.dagChildren(parent.id)).reduce((sum, c) => sum + (c.usageAttempts?.length ?? 0), 0);
       const familyLimit = dag.callBudget?.limit ?? parent.settings.maxAgentCalls ?? 20;
       const remainingCalls = parent.trustedExecution ? familyLimit : Math.max(2, familyLimit - familyUsedCalls);
       const childSettings: AutomationSettings = {
@@ -245,30 +246,30 @@ export class RunDagService {
             : n),
         },
       };
-      this.deps.runs.save(childRun);
-      this.deps.runs.save(updatedParent);
-      this.deps.runs.event(parent.id, 'dag_node_started', JSON.stringify({ key: readyNode.key, taskId: readyNode.taskId, childRunId: childRun.id }), now);
-      this.deps.runs.event(childRun.id, RunStatus.Running, `Запуск узла DAG «${readyNode.key}» (родитель ${parent.id}).`, now);
+      await this.deps.runs.save(childRun);
+      await this.deps.runs.save(updatedParent);
+      await this.deps.runs.event(parent.id, 'dag_node_started', JSON.stringify({ key: readyNode.key, taskId: readyNode.taskId, childRunId: childRun.id }), now);
+      await this.deps.runs.event(childRun.id, RunStatus.Running, `Запуск узла DAG «${readyNode.key}» (родитель ${parent.id}).`, now);
       return childRun;
     }
     return null;
   }
 
-  public syncDagNodeState(parentRunId: string, nodeKey: string, patch: Partial<TaskDagNode>, now: string): void {
-    const parent = this.deps.runs.get(parentRunId);
+  public async syncDagNodeState(parentRunId: string, nodeKey: string, patch: Partial<TaskDagNode>, now: string): Promise<void> {
+    const parent = await this.deps.runs.get(parentRunId);
     if (!parent?.dag) return;
     const nodes = parent.dag.nodes.map(n => n.key === nodeKey ? { ...n, ...patch } : n);
     const hasFailed = nodes.some(n => n.status === 'failed');
     const phase = parent.dag.phase === 'completed' ? 'completed' : hasFailed ? 'failed' : 'running';
-    this.deps.runs.save({
+    await this.deps.runs.save({
       ...parent,
       updatedAt: now,
       dag: { ...parent.dag, phase, nodes },
     });
   }
 
-  public completeDagNodeDelivery(parentRunId: string, nodeKey: string, sourceSha: string, mergedSha: string, now: string): void {
-    const parent = this.deps.runs.get(parentRunId);
+  public async completeDagNodeDelivery(parentRunId: string, nodeKey: string, sourceSha: string, mergedSha: string, now: string): Promise<void> {
+    const parent = await this.deps.runs.get(parentRunId);
     if (!parent?.dag) return;
     const deliveryId = `${parentRunId}:${nodeKey}:${sourceSha}`;
     const nodes = parent.dag.nodes.map(n => n.key === nodeKey
@@ -286,7 +287,7 @@ export class RunDagService {
         nodes,
       },
     };
-    this.deps.runs.event(parent.id, 'dag_node_merged', JSON.stringify({ key: nodeKey, sourceSha, mergedSha, deliveryId }), now);
+    await this.deps.runs.event(parent.id, 'dag_node_merged', JSON.stringify({ key: nodeKey, sourceSha, mergedSha, deliveryId }), now);
     if (allMerged && !parent.dag.finalResumedAt) {
       const target = RunDagService.resolveDagFinalTarget(parent.settings, parent.stage);
       const finalStage = target.activeNodeId ? target.stage : (parent.dag.finalStage ?? target.stage);
@@ -318,13 +319,13 @@ export class RunDagService {
           finalResumedAt: now,
         },
       };
-      this.deps.runs.event(parent.id, 'dag_completed', JSON.stringify({ nodes: nodes.length, finalStage, activeNodeId: target.activeNodeId, commitSha: mergedSha }), now);
+      await this.deps.runs.event(parent.id, 'dag_completed', JSON.stringify({ nodes: nodes.length, finalStage, activeNodeId: target.activeNodeId, commitSha: mergedSha }), now);
     }
-    this.deps.runs.save(updatedParent);
+    await this.deps.runs.save(updatedParent);
   }
 
-  private dagResponse(run: AgentRun) {
-    const parent = this.deps.tasks.getTaskCard(run.taskId);
+  private async dagResponse(run: AgentRun) {
+    const parent = await this.deps.tasks.getTaskCard(run.taskId);
     const dag = run.dag!;
     const requirementsStale = dag.phase === 'draft' && (
       FeaturePlanning.requirementsKey(parent) !== dag.requirementsKey

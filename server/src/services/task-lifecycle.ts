@@ -1,3 +1,4 @@
+import { asyncList } from '../core/async-list.js';
 import type { Logger } from '../core/logger.js';
 import { TrackerError } from '../core/errors.js';
 import type { TrackerConfig } from '../core/config.js';
@@ -65,19 +66,19 @@ export interface TaskLifecycleDeps {
   readonly repos: Repositories;
   readonly logger?: Logger;
   readonly now: () => string;
-  readonly requireTask: (id: string) => Task;
+  readonly requireTask: (id: string) => Promise<Task>;
   readonly recordEvent: (
     taskId: string,
     type: TaskEvent['type'],
     actor: Actor,
     summary: string,
     payload?: Record<string, unknown>,
-  ) => TaskEvent;
-  readonly reindex: (taskId: string) => void;
-  readonly getTaskCard: (id: string) => TaskCard;
+  ) => Promise<TaskEvent>;
+  readonly reindex: (taskId: string) => Promise<void>;
+  readonly getTaskCard: (id: string) => Promise<TaskCard>;
   readonly relations: TaskRelations;
-  readonly addComment: (request: AddCommentRequest) => TaskComment;
-  readonly notifyTaskChanged: (taskId: string, reason: 'status' | 'update') => void;
+  readonly addComment: (request: AddCommentRequest) => Promise<TaskComment>;
+  readonly notifyTaskChanged: (taskId: string, reason: 'status' | 'update') => Promise<void>;
 }
 
 export class TaskLifecycle {
@@ -89,7 +90,7 @@ export class TaskLifecycle {
     if (actor !== 'user') throw new TrackerError('CONFLICT', 'Только пользователь может менять доверенный режим выполнения.');
   }
 
-  public createTask(request: CreateTaskRequest): TaskCard {
+  public async createTask(request: CreateTaskRequest): Promise<TaskCard> {
     this.assertTrustChange(request.trustedExecution, request.actor);
     const title = (request.title ?? '').trim();
     if (!title) throw new TrackerError('VALIDATION_FAILED', 'Название задачи не может быть пустым.');
@@ -97,19 +98,19 @@ export class TaskLifecycle {
     const type = assertTaskType(request.type ?? 'task');
     const status = assertTaskStatus(request.status ?? 'backlog');
     const parentId = request.parentId ?? null;
-    if (parentId && !this.deps.repos.tasks.exists(parentId)) {
+    if (parentId && !(await this.deps.repos.tasks.exists(parentId))) {
       throw new TrackerError('TASK_NOT_FOUND', `Родительская задача ${parentId} не найдена.`, { parentId });
     }
 
     const now = this.deps.now();
-    const seq = this.deps.repos.tasks.nextSeq();
-    const id = request.id ?? `${this.deps.config.idPrefix}-${seq}`;
-    if (this.deps.repos.tasks.exists(id)) {
+    const seq = await this.deps.repos.tasks.nextSeq();
+    const id = request.id ?? `${(await this.deps.repos.meta.get("id_prefix")) ?? this.deps.config.idPrefix}-${seq}`;
+    if ((await this.deps.repos.tasks.exists(id))) {
       throw new TrackerError('CONFLICT', `Задача с ID ${id} уже существует.`, { id });
     }
 
-    const position = this.deps.repos.tasks.maxPosition(status) + POSITION_STEP;
-    this.deps.repos.tasks.insert({
+    const position = (await this.deps.repos.tasks.maxPosition(status)) + POSITION_STEP;
+    await this.deps.repos.tasks.insert({
       id,
       seq,
       title,
@@ -125,26 +126,26 @@ export class TaskLifecycle {
     });
 
     if (request.tags && request.tags.length > 0) {
-      this.applyTagNames(id, request.tags);
+      await this.applyTagNames(id, request.tags);
     }
 
     if (request.images && request.images.length > 0) {
-      this.deps.repos.images.replaceForTask(id, request.images, now);
+      await this.deps.repos.images.replaceForTask(id, request.images, now);
     }
 
     for (const relatedId of request.relatedTaskIds ?? []) {
-      if (!this.deps.repos.tasks.exists(relatedId)) continue;
-      this.deps.relations.linkTasks(id, relatedId, 'related' as LinkRelation, request.actor ?? 'agent');
+      if (!(await this.deps.repos.tasks.exists(relatedId))) continue;
+      await this.deps.relations.linkTasks(id, relatedId, 'related' as LinkRelation, request.actor ?? 'agent');
     }
 
-    this.deps.recordEvent(id, 'created', request.actor ?? 'agent', `Создана карточка «${title}» (${type}, ${status}).`, {
+    await this.deps.recordEvent(id, 'created', request.actor ?? 'agent', `Создана карточка «${title}» (${type}, ${status}).`, {
       type,
       status,
       parentId,
     });
 
     if (request.initialComment) {
-      this.deps.addComment({
+      await this.deps.addComment({
         id,
         text: request.initialComment,
         author: request.actor === 'user' ? 'User' : 'AI Agent',
@@ -153,28 +154,28 @@ export class TaskLifecycle {
       });
     }
 
-    this.deps.reindex(id);
-    return this.deps.getTaskCard(id);
+    await this.deps.reindex(id);
+    return await this.deps.getTaskCard(id);
   }
 
-  public updateTask(request: UpdateTaskRequest): TaskCard {
+  public async updateTask(request: UpdateTaskRequest): Promise<TaskCard> {
     this.assertTrustChange(request.trustedExecution, request.actor);
-    const task = this.deps.requireTask(request.id);
+    const task = await this.deps.requireTask(request.id);
     const now = this.deps.now();
 
     if (request.parentId !== undefined) {
       if (request.parentId === task.id) {
         throw new TrackerError('VALIDATION_FAILED', 'Задача не может быть родителем сама себе.');
       }
-      if (request.parentId && !this.deps.repos.tasks.exists(request.parentId)) {
+      if (request.parentId && !(await this.deps.repos.tasks.exists(request.parentId))) {
         throw new TrackerError('TASK_NOT_FOUND', `Родительская задача ${request.parentId} не найдена.`);
       }
-      if (request.parentId && this.deps.relations.isDescendant(request.parentId, task.id)) {
+      if (request.parentId && (await this.deps.relations.isDescendant(request.parentId, task.id))) {
         throw new TrackerError('VALIDATION_FAILED', 'Нельзя сделать потомка родителем (цикл в дереве задач).');
       }
     }
 
-    this.deps.repos.tasks.update(task.id, {
+    await this.deps.repos.tasks.update(task.id, {
       title: request.title?.trim(),
       description: request.description,
       type: request.type ? assertTaskType(request.type) : undefined,
@@ -185,44 +186,44 @@ export class TaskLifecycle {
     });
 
     if (request.images) {
-      this.deps.repos.images.replaceForTask(task.id, request.images, now);
+      await this.deps.repos.images.replaceForTask(task.id, request.images, now);
     }
 
     if (request.tags) {
-      this.applyTagNames(task.id, request.tags);
+      await this.applyTagNames(task.id, request.tags);
     }
     if (request.addTags && request.addTags.length > 0) {
-      const current = this.deps.repos.tags.listByTask(task.id).map((tag) => tag.name);
-      this.applyTagNames(task.id, [...current, ...request.addTags]);
+      const current = (await this.deps.repos.tags.listByTask(task.id)).map((tag) => tag.name);
+      await this.applyTagNames(task.id, [...current, ...request.addTags]);
     }
     if (request.removeTags && request.removeTags.length > 0) {
       const toRemove = new Set(request.removeTags.map((name) => name.trim().toLowerCase()));
-      const remaining = this.deps.repos.tags
-        .listByTask(task.id)
+      const remaining = (await this.deps.repos.tags
+        .listByTask(task.id))
         .map((tag) => tag.name)
         .filter((name) => !toRemove.has(name));
-      this.applyTagNames(task.id, remaining);
+      await this.applyTagNames(task.id, remaining);
     }
 
-    this.deps.recordEvent(task.id, 'updated', request.actor ?? 'agent', 'Карточка обновлена.', {
+    await this.deps.recordEvent(task.id, 'updated', request.actor ?? 'agent', 'Карточка обновлена.', {
       fields: Object.keys(request).filter((key) => key !== 'id' && key !== 'actor'),
     });
-    this.deps.reindex(task.id);
-    this.deps.notifyTaskChanged(task.id, 'update');
-    return this.deps.getTaskCard(task.id);
+    await this.deps.reindex(task.id);
+    await this.deps.notifyTaskChanged(task.id, 'update');
+    return await this.deps.getTaskCard(task.id);
   }
 
-  public setStatus(request: SetStatusRequest): TaskCard {
-    const task = this.deps.requireTask(request.id);
+  public async setStatus(request: SetStatusRequest): Promise<TaskCard> {
+    const task = await this.deps.requireTask(request.id);
     const status = assertTaskStatus(request.status);
     const actor = request.actor ?? 'agent';
     assertTransition(task.status, status, actor === 'system' ? 'user' : actor);
 
     const now = this.deps.now();
-    this.deps.repos.tasks.update(task.id, { status, updatedAt: now });
+    await this.deps.repos.tasks.update(task.id, { status, updatedAt: now });
 
     if (request.comment && request.comment.trim()) {
-      this.deps.repos.comments.add({
+      await this.deps.repos.comments.add({
         taskId: task.id,
         author: actor === 'user' ? 'User' : 'AI Agent',
         text: `[${status.toUpperCase()}] ${request.comment.trim()}`,
@@ -231,18 +232,18 @@ export class TaskLifecycle {
       });
     }
 
-    this.deps.recordEvent(task.id, 'status_changed', actor, `Статус: ${task.status} → ${status}.`, {
+    await this.deps.recordEvent(task.id, 'status_changed', actor, `Статус: ${task.status} → ${status}.`, {
       from: task.status,
       to: status,
       comment: request.comment ?? null,
     });
-    this.deps.reindex(task.id);
-    this.deps.notifyTaskChanged(task.id, 'status');
-    return this.deps.getTaskCard(task.id);
+    await this.deps.reindex(task.id);
+    await this.deps.notifyTaskChanged(task.id, 'status');
+    return await this.deps.getTaskCard(task.id);
   }
 
-  public moveTask(request: MoveTaskRequest): TaskCard {
-    const task = this.deps.requireTask(request.id);
+  public async moveTask(request: MoveTaskRequest): Promise<TaskCard> {
+    const task = await this.deps.requireTask(request.id);
     const actor = request.actor ?? 'user';
     const targetStatus = request.status ? assertTaskStatus(request.status) : task.status;
 
@@ -250,35 +251,35 @@ export class TaskLifecycle {
       assertTransition(task.status, targetStatus, actor === 'system' ? 'user' : actor);
     }
 
-    const position = this.computePosition(task.id, targetStatus, request);
+    const position = await this.computePosition(task.id, targetStatus, request);
     const now = this.deps.now();
-    this.deps.repos.tasks.update(task.id, { status: targetStatus, position, updatedAt: now });
-    this.deps.recordEvent(task.id, 'moved', actor, `Карточка перемещена: ${task.status} → ${targetStatus}.`, {
+    await this.deps.repos.tasks.update(task.id, { status: targetStatus, position, updatedAt: now });
+    await this.deps.recordEvent(task.id, 'moved', actor, `Карточка перемещена: ${task.status} → ${targetStatus}.`, {
       from: task.status,
       to: targetStatus,
       position,
     });
-    return this.deps.getTaskCard(task.id);
+    return await this.deps.getTaskCard(task.id);
   }
 
-  public deleteTask(id: string, actor: Actor = 'user'): boolean {
-    const task = this.deps.requireTask(id);
-    this.deps.repos.search.removeTask(id);
-    const deleted = this.deps.repos.tasks.delete(task.id);
+  public async deleteTask(id: string, actor: Actor = 'user'): Promise<boolean> {
+    const task = await this.deps.requireTask(id);
+    await this.deps.repos.search.removeTask(id);
+    const deleted = await this.deps.repos.tasks.delete(task.id);
     this.deps.logger?.info('Задача удалена', { id, actor });
     return deleted;
   }
 
-  public claimNextTask(preferredType?: TaskType, actor: Actor = 'agent'): TaskCard | null {
+  public async claimNextTask(preferredType?: TaskType, actor: Actor = 'agent'): Promise<TaskCard | null> {
     const candidates: readonly TaskStatus[] = ['ready', 'backlog'];
     for (const status of candidates) {
-      const summaries = this.deps.repos.taskQueries.listSummaries({ status });
+      const summaries = await this.deps.repos.taskQueries.listSummaries({ status });
       const ordered = preferredType
         ? [...summaries].sort((a, b) => Number(b.type === preferredType) - Number(a.type === preferredType))
         : summaries;
       const next = ordered[0];
       if (!next) continue;
-      return this.setStatus({
+      return await this.setStatus({
         id: next.id,
         status: status === 'ready' ? 'in_progress' : 'planning',
         comment: 'Задача взята в работу агентом.',
@@ -288,19 +289,19 @@ export class TaskLifecycle {
     return null;
   }
 
-  private applyTagNames(taskId: string, names: readonly string[]): Tag[] {
+  private async applyTagNames(taskId: string, names: readonly string[]): Promise<Tag[]> {
     const now = this.deps.now();
     const normalized = [...new Set(names.map((name) => name.trim().toLowerCase()).filter(Boolean))];
-    const tags = normalized.map((name) => this.deps.repos.tags.upsert(name, '', '', now));
-    this.deps.repos.tags.replaceTaskTags(
+    const tags = (await asyncList.map(normalized, async (name) => await this.deps.repos.tags.upsert(name, '', '', now)));
+    await this.deps.repos.tags.replaceTaskTags(
       taskId,
       tags.map((tag) => tag.id),
     );
     return tags;
   }
 
-  private computePosition(taskId: string, status: TaskStatus, request: MoveTaskRequest): number {
-    const neighbours = this.deps.repos.tasks.listPositionsInStatus(status).filter((entry) => entry.id !== taskId);
+  private async computePosition(taskId: string, status: TaskStatus, request: MoveTaskRequest): Promise<number> {
+    const neighbours = (await this.deps.repos.tasks.listPositionsInStatus(status)).filter((entry) => entry.id !== taskId);
 
     const beforeIndex = request.beforeId ? neighbours.findIndex((entry) => entry.id === request.beforeId) : -1;
     const afterIndex = request.afterId ? neighbours.findIndex((entry) => entry.id === request.afterId) : -1;

@@ -16,9 +16,9 @@ describe('ImageService и скриншоты карточек', () => {
   let workDir: string;
   let app: AppContainer;
 
-  beforeEach(() => {
+  beforeEach(async () => {
     workDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sat-images-'));
-    app = createContainer({
+    app = (await createContainer({
       config: {
         dbPath: path.join(workDir, 'tracker.db'),
         backupDir: path.join(workDir, 'backups'),
@@ -27,11 +27,11 @@ describe('ImageService и скриншоты карточек', () => {
       },
       db: new NodeSqliteDatabase({ file: path.join(workDir, 'tracker.db') }),
       logger: new SilentLogger(),
-    });
+    }));
   });
 
-  afterEach(() => {
-    app.close();
+  afterEach(async () => {
+    await app.close();
     fs.rmSync(workDir, { recursive: true, force: true });
   });
 
@@ -59,24 +59,24 @@ describe('ImageService и скриншоты карточек', () => {
     );
   });
 
-  it('прикрепляет скриншоты при создании и заменяет набор при обновлении', () => {
+  it('прикрепляет скриншоты при создании и заменяет набор при обновлении', async () => {
     const first = app.imageService.storeDataUrl(PNG_DATA_URL);
     const second = app.imageService.storeDataUrl(PNG_DATA_URL);
 
-    const task = app.taskService.createTask({ title: 'Со скриншотом', images: [first.url] });
+    const task = await app.taskService.createTask({ title: 'Со скриншотом', images: [first.url] });
     assert.deepEqual(
       task.images.map((image) => image.url),
       [first.url],
     );
 
-    const updated = app.taskService.updateTask({ id: task.id, images: [second.url] });
+    const updated = await app.taskService.updateTask({ id: task.id, images: [second.url] });
     assert.deepEqual(
       updated.images.map((image) => image.url),
       [second.url],
       'набор картинок заменяется целиком',
     );
 
-    const cleared = app.taskService.updateTask({ id: task.id, images: [] });
+    const cleared = await app.taskService.updateTask({ id: task.id, images: [] });
     assert.equal(cleared.images.length, 0);
   });
 });

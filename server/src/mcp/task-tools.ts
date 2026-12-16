@@ -186,11 +186,11 @@ export function taskMetaToolDefinitions(): McpToolDefinition[] {
   ];
 }
 
-export function dispatchTaskTool(app: AppContainer, name: string, args: Args): McpTextResult | undefined {
+export async function dispatchTaskTool(app: AppContainer, name: string, args: Args): Promise<McpTextResult | undefined> {
   const { taskService, contextService, tagService, verificationService } = app;
   switch (name) {
     case 'tracker_get_task': {
-      const pack = contextService.build(requireString(args, 'id'));
+      const pack = await contextService.build(requireString(args, 'id'));
       const limit = asNumber(args, 'commentsLimit');
       if (limit && limit > 0) {
         return json({ ...pack, comments: pack.comments.slice(-Math.trunc(limit)) });
@@ -207,7 +207,7 @@ export function dispatchTaskTool(app: AppContainer, name: string, args: Args): M
         query: asString(args, 'query'),
         limit: asNumber(args, 'limit') ?? 100,
       };
-      return json(compactList(taskService.listTasks(filters)));
+      return json(compactList((await taskService.listTasks(filters))));
     }
 
     case 'tracker_search_tasks': {
@@ -229,21 +229,21 @@ export function dispatchTaskTool(app: AppContainer, name: string, args: Args): M
         parentId: asString(args, 'parentId'),
         limit: asNumber(args, 'limit') ?? 50,
       };
-      return json(compactList(taskService.searchTasks(filters)));
+      return json(compactList((await taskService.searchTasks(filters))));
     }
 
     case 'tracker_get_next_task': {
       const preferred = asString(args, 'preferredType');
-      const card = taskService.claimNextTask(
+      const card = await taskService.claimNextTask(
         preferred && isTaskType(preferred) ? (preferred as never) : undefined,
         'agent',
       );
       if (!card) return text('Нет задач в статусе ready или backlog.');
-      return json({ claimed: card.id, status: card.status, context: contextService.build(card.id) });
+      return json({ claimed: card.id, status: card.status, context: (await contextService.build(card.id)) });
     }
 
     case 'tracker_create_task': {
-      const card = taskService.createTask({
+      const card = await taskService.createTask({
         title: requireString(args, 'title'),
         type: asString(args, 'type') && isTaskType(args['type']) ? (args['type'] as never) : 'task',
         description: asString(args, 'description') ?? '',
@@ -255,11 +255,11 @@ export function dispatchTaskTool(app: AppContainer, name: string, args: Args): M
         initialComment: asString(args, 'initialComment'),
         actor: 'agent',
       });
-      return json({ created: card.id, context: contextService.build(card.id) });
+      return json({ created: card.id, context: (await contextService.build(card.id)) });
     }
 
     case 'tracker_update_task': {
-      const card = taskService.updateTask({
+      const card = await taskService.updateTask({
         id: requireString(args, 'id'),
         title: asString(args, 'title'),
         description: typeof args['description'] === 'string' ? String(args['description']) : undefined,
@@ -277,7 +277,7 @@ export function dispatchTaskTool(app: AppContainer, name: string, args: Args): M
     }
 
     case 'tracker_set_status': {
-      const card = taskService.setStatus({
+      const card = await taskService.setStatus({
         id: requireString(args, 'id'),
         status: assertTaskStatus(args['status']),
         comment: asString(args, 'comment'),
@@ -290,13 +290,13 @@ export function dispatchTaskTool(app: AppContainer, name: string, args: Args): M
 
     case 'tracker_link_tasks': {
       const relation = (asString(args, 'relation') as LinkRelation | undefined) ?? 'related';
-      const card = taskService.linkTasks(requireString(args, 'id'), requireString(args, 'linkedTaskId'), relation, 'agent');
+      const card = await taskService.linkTasks(requireString(args, 'id'), requireString(args, 'linkedTaskId'), relation, 'agent');
       return text(`Связь ${relation} создана: ${card.id} → ${String(args['linkedTaskId'])}.`);
     }
 
     case 'tracker_unlink_tasks': {
       const relation = asString(args, 'relation') as LinkRelation | undefined;
-      const card = taskService.unlinkTasks(
+      const card = await taskService.unlinkTasks(
         requireString(args, 'id'),
         requireString(args, 'linkedTaskId'),
         relation,
@@ -306,23 +306,23 @@ export function dispatchTaskTool(app: AppContainer, name: string, args: Args): M
     }
 
     case 'tracker_list_tags':
-      return json({ tags: tagService.list() });
+      return json({ tags: (await tagService.list()) });
 
     case 'tracker_add_tag': {
-      const tag = tagService.add({
+      const tag = await tagService.add({
         name: requireString(args, 'name'),
         color: asString(args, 'color'),
         description: asString(args, 'description'),
       });
       const taskId = asString(args, 'taskId');
       if (taskId) {
-        taskService.updateTask({ id: taskId, addTags: [tag.name], actor: 'agent' });
+        await taskService.updateTask({ id: taskId, addTags: [tag.name], actor: 'agent' });
       }
       return text(`Тег «${tag.name}» сохранён${taskId ? ` и привязан к ${taskId}` : ''}.`);
     }
 
     case 'tracker_verify_task':
-      return json(verificationService.verify(requireString(args, 'id')));
+      return json((await verificationService.verify(requireString(args, 'id'))));
 
     default:
       return undefined;

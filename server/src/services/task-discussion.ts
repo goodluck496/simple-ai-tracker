@@ -1,3 +1,4 @@
+import { asyncList } from '../core/async-list.js';
 import { TrackerError } from '../core/errors.js';
 import type { Repositories } from '../domain/ports.js';
 import type {
@@ -71,29 +72,29 @@ export interface AddCommentRequest {
 export interface TaskDiscussionDeps {
   readonly repos: Repositories;
   readonly now: () => string;
-  readonly requireTask: (id: string) => Task;
+  readonly requireTask: (id: string) => Promise<Task>;
   readonly recordEvent: (
     taskId: string,
     type: TaskEvent['type'],
     actor: Actor,
     summary: string,
     payload?: Record<string, unknown>,
-  ) => TaskEvent;
-  readonly reindex: (taskId: string) => void;
-  readonly getTaskCard: (id: string) => TaskCard;
-  readonly notifyQuestionsAnswered: (taskId: string) => void;
+  ) => Promise<TaskEvent>;
+  readonly reindex: (taskId: string) => Promise<void>;
+  readonly getTaskCard: (id: string) => Promise<TaskCard>;
+  readonly notifyQuestionsAnswered: (taskId: string) => Promise<void>;
 }
 
 export class TaskDiscussion {
   public constructor(private readonly deps: TaskDiscussionDeps) {}
 
-  public addComment(request: AddCommentRequest): TaskComment {
-    const task = this.deps.requireTask(request.id);
+  public async addComment(request: AddCommentRequest): Promise<TaskComment> {
+    const task = await this.deps.requireTask(request.id);
     const text = (request.text ?? '').trim();
     if (!text) throw new TrackerError('VALIDATION_FAILED', 'Текст комментария пуст.');
 
     const kind = request.kind ?? 'note';
-    const comment = this.deps.repos.comments.add({
+    const comment = await this.deps.repos.comments.add({
       taskId: task.id,
       author: request.author ?? (request.actor === 'user' ? 'User' : 'AI Agent'),
       text,
@@ -101,16 +102,16 @@ export class TaskDiscussion {
       createdAt: this.deps.now(),
     });
 
-    this.deps.recordEvent(task.id, 'comment_added', request.actor ?? 'agent', text.slice(0, 200), {
+    await this.deps.recordEvent(task.id, 'comment_added', request.actor ?? 'agent', text.slice(0, 200), {
       commentId: comment.id,
       kind,
     });
-    this.deps.reindex(task.id);
+    await this.deps.reindex(task.id);
     return comment;
   }
 
-  public askQuestions(request: AskQuestionsRequest): { task: TaskCard; questions: TaskQuestion[] } {
-    const task = this.deps.requireTask(request.id);
+  public async askQuestions(request: AskQuestionsRequest): Promise<{ task: TaskCard; questions: TaskQuestion[] }> {
+    const task = await this.deps.requireTask(request.id);
     const texts = (request.questions ?? []).map((question) => question.trim()).filter(Boolean);
     if (texts.length === 0) {
       throw new TrackerError('VALIDATION_FAILED', 'Нужно передать хотя бы один вопрос.');
@@ -120,15 +121,15 @@ export class TaskDiscussion {
     const askedBy = request.askedBy ?? (request.actor === 'user' ? 'User' : 'AI Agent');
     const phase: QuestionPhase = request.phase ?? (task.status === 'in_progress' ? 'implementation' : 'planning');
 
-    const questions = texts.map((text) =>
-      this.deps.repos.questions.add({ taskId: task.id, text, phase, askedBy, createdAt: now }),
-    );
+    const questions = (await asyncList.map(texts, async (text) =>
+      await this.deps.repos.questions.add({ taskId: task.id, text, phase, askedBy, createdAt: now }),
+    ));
 
     if (task.status !== 'questions') {
-      this.deps.repos.tasks.update(task.id, { status: 'questions', updatedAt: now });
+      await this.deps.repos.tasks.update(task.id, { status: 'questions', updatedAt: now });
     }
 
-    this.deps.repos.comments.add({
+    await this.deps.repos.comments.add({
       taskId: task.id,
       author: askedBy,
       text: `[QUESTIONS] Заданы вопросы пользователю (${phase}):\n${texts.map((text, index) => `${index + 1}. ${text}`).join('\n')}`,
@@ -136,21 +137,21 @@ export class TaskDiscussion {
       createdAt: now,
     });
 
-    this.deps.recordEvent(task.id, 'question_asked', request.actor ?? 'agent', `Задано вопросов: ${questions.length}.`, {
+    await this.deps.recordEvent(task.id, 'question_asked', request.actor ?? 'agent', `Задано вопросов: ${questions.length}.`, {
       questionIds: questions.map((question) => question.id),
       phase,
     });
-    this.deps.reindex(task.id);
+    await this.deps.reindex(task.id);
 
-    return { task: this.deps.getTaskCard(task.id), questions };
+    return { task: await this.deps.getTaskCard(task.id), questions };
   }
 
-  public answerQuestions(request: AnswerQuestionsRequest): { task: TaskCard; answered: TaskQuestion[] } {
-    const task = this.deps.requireTask(request.id);
+  public async answerQuestions(request: AnswerQuestionsRequest): Promise<{ task: TaskCard; answered: TaskQuestion[] }> {
+    const task = await this.deps.requireTask(request.id);
     const answers = request.answers ?? [];
     if (answers.length === 0) throw new TrackerError('VALIDATION_FAILED', 'Нужно передать хотя бы один ответ.');
 
-    const openQuestions = this.deps.repos.questions.listByTask(task.id);
+    const openQuestions = await this.deps.repos.questions.listByTask(task.id);
     const now = this.deps.now();
     const answeredBy = request.answeredBy ?? (request.actor === 'user' ? 'User' : 'User');
     const answered: TaskQuestion[] = [];
@@ -172,12 +173,12 @@ export class TaskDiscussion {
 
       const answer = (entry.answer ?? '').trim();
       if (!answer) continue;
-      const updated = this.deps.repos.questions.answer(target.id, answer, answeredBy, now);
+      const updated = await this.deps.repos.questions.answer(target.id, answer, answeredBy, now);
       if (updated) answered.push(updated);
     }
 
     if (answered.length > 0) {
-      this.deps.repos.comments.add({
+      await this.deps.repos.comments.add({
         taskId: task.id,
         author: answeredBy,
         text: `[ANSWERS] Ответы пользователя:\n${answered
@@ -188,30 +189,30 @@ export class TaskDiscussion {
       });
     }
 
-    const stillOpen = this.deps.repos.questions.countOpen(task.id);
+    const stillOpen = await this.deps.repos.questions.countOpen(task.id);
     let nextStatus = task.status;
     if (stillOpen === 0) {
-      nextStatus = this.deps.repos.attachments.currentPlan(task.id) ? 'ready' : 'planning';
+      nextStatus = (await this.deps.repos.attachments.currentPlan(task.id)) ? 'ready' : 'planning';
       if (nextStatus !== task.status) {
-        this.deps.repos.tasks.update(task.id, { status: nextStatus, updatedAt: now });
+        await this.deps.repos.tasks.update(task.id, { status: nextStatus, updatedAt: now });
       }
     }
 
-    this.deps.recordEvent(task.id, 'question_answered', request.actor ?? 'user', `Отвечено вопросов: ${answered.length}.`, {
+    await this.deps.recordEvent(task.id, 'question_answered', request.actor ?? 'user', `Отвечено вопросов: ${answered.length}.`, {
       answeredIds: answered.map((question) => question.id),
       stillOpen,
       nextStatus,
     });
-    this.deps.reindex(task.id);
+    await this.deps.reindex(task.id);
     if (stillOpen === 0 && answered.length > 0) {
-      this.deps.notifyQuestionsAnswered(task.id);
+      await this.deps.notifyQuestionsAnswered(task.id);
     }
 
-    return { task: this.deps.getTaskCard(task.id), answered };
+    return { task: await this.deps.getTaskCard(task.id), answered };
   }
 
-  public attachPlan(request: AttachPlanRequest): { task: TaskCard; plan: TaskAttachment; questions: TaskQuestion[] } {
-    const task = this.deps.requireTask(request.id);
+  public async attachPlan(request: AttachPlanRequest): Promise<{ task: TaskCard; plan: TaskAttachment; questions: TaskQuestion[] }> {
+    const task = await this.deps.requireTask(request.id);
     const content = (request.planContent ?? '').trim();
     if (!content) {
       throw new TrackerError('VALIDATION_FAILED', 'Содержимое плана пусто: передайте planContent.');
@@ -219,7 +220,7 @@ export class TaskDiscussion {
 
     const now = this.deps.now();
     const fileName = request.fileName?.trim() || `plan-${task.id}.md`;
-    const attachment = this.deps.repos.attachments.add({
+    const attachment = await this.deps.repos.attachments.add({
       taskId: task.id,
       name: fileName,
       kind: 'plan',
@@ -233,34 +234,34 @@ export class TaskDiscussion {
     let questions: TaskQuestion[] = [];
 
     if (request.statusMode !== 'none') {
-      const openBeforeAttach = this.deps.repos.questions.countOpen(task.id);
+      const openBeforeAttach = await this.deps.repos.questions.countOpen(task.id);
       const hasOpenQuestions = openBeforeAttach > 0 || questionsInput.length > 0;
       const statusMode = request.statusMode ?? 'auto';
       const nextStatus: TaskStatus =
         statusMode === 'auto' ? (hasOpenQuestions ? 'questions' : 'ready') : task.status;
       if (nextStatus !== task.status) {
-        this.deps.repos.tasks.update(task.id, { status: nextStatus, updatedAt: now });
+        await this.deps.repos.tasks.update(task.id, { status: nextStatus, updatedAt: now });
       }
     }
 
     if (questionsInput.length > 0) {
       const phase: QuestionPhase = request.phase ?? 'planning';
-      questions = questionsInput.map((text) =>
-        this.deps.repos.questions.add({
+      questions = (await asyncList.map(questionsInput, async (text) =>
+        await this.deps.repos.questions.add({
           taskId: task.id,
           text,
           phase,
           askedBy: request.actor === 'user' ? 'User' : 'AI Agent',
           createdAt: now,
         }),
-      );
+      ));
       if (request.statusMode !== 'none') {
-        this.deps.repos.tasks.update(task.id, { status: 'questions', updatedAt: now });
+        await this.deps.repos.tasks.update(task.id, { status: 'questions', updatedAt: now });
       }
     }
 
     const summaryLine = request.summary ? `\n\nКраткое резюме плана: ${request.summary.trim()}` : '';
-    this.deps.repos.comments.add({
+    await this.deps.repos.comments.add({
       taskId: task.id,
       author: request.actor === 'user' ? 'User' : 'AI Agent',
       text:
@@ -273,18 +274,18 @@ export class TaskDiscussion {
       createdAt: now,
     });
 
-    this.deps.recordEvent(task.id, 'plan_attached', request.actor ?? 'agent', `План v${attachment.version}: ${fileName}.`, {
+    await this.deps.recordEvent(task.id, 'plan_attached', request.actor ?? 'agent', `План v${attachment.version}: ${fileName}.`, {
       version: attachment.version,
       name: fileName,
       sourcePath: attachment.sourcePath,
       questionsCount: questions.length,
     });
-    this.deps.reindex(task.id);
+    await this.deps.reindex(task.id);
 
-    return { task: this.deps.getTaskCard(task.id), plan: attachment, questions };
+    return { task: await this.deps.getTaskCard(task.id), plan: attachment, questions };
   }
 
-  public addAttachment(
+  public async addAttachment(
     id: string,
     input: {
       readonly name: string;
@@ -293,12 +294,12 @@ export class TaskDiscussion {
       readonly sourcePath?: string;
     },
     actor: Actor = 'agent',
-  ): TaskAttachment {
-    const task = this.deps.requireTask(id);
+  ): Promise<TaskAttachment> {
+    const task = await this.deps.requireTask(id);
     const content = input.content ?? '';
     if (!content.trim()) throw new TrackerError('VALIDATION_FAILED', 'Содержимое вложения пусто.');
 
-    const attachment = this.deps.repos.attachments.add({
+    const attachment = await this.deps.repos.attachments.add({
       taskId: task.id,
       name: input.name?.trim() || 'attachment.txt',
       kind: input.kind ?? 'file',
@@ -308,19 +309,19 @@ export class TaskDiscussion {
       createdAt: this.deps.now(),
     });
 
-    this.deps.recordEvent(task.id, 'attachment_added', actor, `Вложение «${attachment.name}».`, {
+    await this.deps.recordEvent(task.id, 'attachment_added', actor, `Вложение «${attachment.name}».`, {
       attachmentId: attachment.id,
       kind: attachment.kind,
     });
     return attachment;
   }
 
-  public recordClarification(request: RecordClarificationRequest): {
+  public async recordClarification(request: RecordClarificationRequest): Promise<{
     task: TaskCard;
     event: TaskEvent;
     questions: TaskQuestion[];
-  } {
-    const task = this.deps.requireTask(request.id);
+  }> {
+    const task = await this.deps.requireTask(request.id);
     const clarification = (request.clarification ?? '').trim();
     if (!clarification) throw new TrackerError('VALIDATION_FAILED', 'Текст уточнения пуст.');
 
@@ -337,9 +338,9 @@ export class TaskDiscussion {
       ? task.description.replace(REQUIREMENTS_SECTION, `${REQUIREMENTS_SECTION}\n${bullet}`)
       : `${task.description.trim()}\n\n${REQUIREMENTS_SECTION}\n${bullet}\n`;
 
-    this.deps.repos.tasks.update(task.id, { description, updatedAt: now });
+    await this.deps.repos.tasks.update(task.id, { description, updatedAt: now });
 
-    const comment = this.deps.repos.comments.add({
+    const comment = await this.deps.repos.comments.add({
       taskId: task.id,
       author: request.actor === 'user' ? 'User' : 'AI Agent',
       text:
@@ -352,21 +353,21 @@ export class TaskDiscussion {
     });
 
     const questionsInput = (request.questions ?? []).map((question) => question.trim()).filter(Boolean);
-    const questions = questionsInput.map((text) =>
-      this.deps.repos.questions.add({
+    const questions = (await asyncList.map(questionsInput, async (text) =>
+      await this.deps.repos.questions.add({
         taskId: task.id,
         text,
         phase: request.phase ?? 'implementation',
         askedBy: request.actor === 'user' ? 'User' : 'AI Agent',
         createdAt: now,
       }),
-    );
+    ));
 
     if (questions.length > 0 && task.status !== 'questions') {
-      this.deps.repos.tasks.update(task.id, { status: 'questions', updatedAt: now });
+      await this.deps.repos.tasks.update(task.id, { status: 'questions', updatedAt: now });
     }
 
-    const event = this.deps.recordEvent(
+    const event = await this.deps.recordEvent(
       task.id,
       'clarification',
       request.actor ?? 'user',
@@ -380,9 +381,9 @@ export class TaskDiscussion {
         questionIds: questions.map((question) => question.id),
       },
     );
-    this.deps.reindex(task.id);
+    await this.deps.reindex(task.id);
 
-    return { task: this.deps.getTaskCard(task.id), event, questions };
+    return { task: await this.deps.getTaskCard(task.id), event, questions };
   }
 }
 

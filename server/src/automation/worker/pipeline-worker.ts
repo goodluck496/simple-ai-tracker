@@ -198,7 +198,7 @@ export class PipelineWorker {
       const location = await RunWorkspace.describe(run.settings.repositoryPath, run.id, workspace, this.executor, controller.signal);
       const { root: repository, relative, directory: featureWorktree, common, branch, git } = location;
       const projectDirectory = (worktree: string) => projectInCheckout(worktree, relative);
-      coordinator = new RuntimeCoordinator(path.join(common, 'sat-runtime', 'coordination.sqlite'));
+      coordinator = new RuntimeCoordinator(path.join(common, 'sat-runtime', 'coordination.json'));
       leases.push(await coordinator.acquire(`run:${run.id}`, controller.signal));
       await phase(RunPhase.WaitingSlot, 'Ожидание свободного слота проекта.');
       if (!recoveryOnly) leases.push(await coordinator.acquire(`slot:${run.id}`, controller.signal, run.settings.maxParallelRuns ?? 2));

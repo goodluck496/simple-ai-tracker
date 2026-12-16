@@ -2,8 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import { spawn, spawnSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
-import { DatabaseSync } from 'node:sqlite';
+import { createHash, randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
@@ -61,6 +60,30 @@ function killProcessTree(pid) {
   }
 }
 
+function readCoordinationOwners(coordPath) {
+  if (!fs.existsSync(coordPath)) return [];
+  try {
+    const raw = fs.readFileSync(coordPath, 'utf8').trim();
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function removeCoordinationOwner(coordPath, key) {
+  if (!coordPath || !fs.existsSync(coordPath)) return;
+  try {
+    const owners = readCoordinationOwners(coordPath);
+    const next = owners.filter((row) => row.key !== key);
+    if (next.length === owners.length) return;
+    const tmp = `${coordPath}.${process.pid}.${randomUUID()}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify(next), 'utf8');
+    fs.renameSync(tmp, coordPath);
+  } catch {}
+}
+
 function findActiveHosts() {
   const hostsDir = getHostsDir();
   if (!fs.existsSync(hostsDir)) return [];
@@ -68,7 +91,7 @@ function findActiveHosts() {
   for (const entry of fs.readdirSync(hostsDir, { withFileTypes: true })) {
     if (!entry.isDirectory()) continue;
     const hostDir = path.join(hostsDir, entry.name);
-    const dbPath = path.join(hostDir, 'coordination.sqlite');
+    const dbPath = path.join(hostDir, 'coordination.json');
     const serviceMetaPath = path.join(hostDir, 'worker-service.json');
     let serviceMeta = null;
     if (fs.existsSync(serviceMetaPath)) {
@@ -77,24 +100,20 @@ function findActiveHosts() {
       } catch {}
     }
     if (fs.existsSync(dbPath)) {
-      try {
-        const db = new DatabaseSync(dbPath);
-        const rows = db.prepare('SELECT * FROM owners WHERE key=?').all('host');
-        db.close();
-        for (const row of rows) {
-          if (row.host === os.hostname() && isAlive(row.pid)) {
-            const children = JSON.parse(row.children || '[]');
-            results.push({
-              key: entry.name,
-              hostDir,
-              dbPath,
-              pid: row.pid,
-              children,
-              serviceMeta,
-            });
-          }
+      const rows = readCoordinationOwners(dbPath).filter((row) => row.key === 'host');
+      for (const row of rows) {
+        if (row.host === os.hostname() && isAlive(row.pid)) {
+          const children = JSON.parse(row.children || '[]');
+          results.push({
+            key: entry.name,
+            hostDir,
+            dbPath,
+            pid: row.pid,
+            children,
+            serviceMeta,
+          });
         }
-      } catch {}
+      }
     } else if (serviceMeta && isAlive(serviceMeta.pid)) {
       results.push({
         key: entry.name,
@@ -216,23 +235,19 @@ async function startOneService(workspace, opts, discovery) {
   fs.mkdirSync(hostDir, { recursive: true });
 
   // Проверяем, запущен ли уже воркер в этом окружении
-  const dbPath = path.join(hostDir, 'coordination.sqlite');
+  const dbPath = path.join(hostDir, 'coordination.json');
   if (fs.existsSync(dbPath)) {
-    try {
-      const db = new DatabaseSync(dbPath);
-      const row = db.prepare('SELECT * FROM owners WHERE key=?').get('host');
-      db.close();
-      if (row && row.host === os.hostname() && isAlive(row.pid)) {
-        if (opts.autoRestart) {
-          console.log(`[simple-ai-tracker] Перезапуск службы воркера для '${workspace}' (PID: ${row.pid})...`);
-          await stopOneHost({ pid: row.pid, children: JSON.parse(row.children || '[]'), dbPath, hostDir });
-          await delay(600);
-        } else {
-          console.log(`  ● ${workspace}: уже активна (PID: ${row.pid})`);
-          return;
-        }
+    const row = readCoordinationOwners(dbPath).find((entry) => entry.key === 'host');
+    if (row && row.host === os.hostname() && isAlive(row.pid)) {
+      if (opts.autoRestart) {
+        console.log(`[simple-ai-tracker] Перезапуск службы воркера для '${workspace}' (PID: ${row.pid})...`);
+        await stopOneHost({ pid: row.pid, children: JSON.parse(row.children || '[]'), dbPath, hostDir });
+        await delay(600);
+      } else {
+        console.log(`  ● ${workspace}: уже активна (PID: ${row.pid})`);
+        return;
       }
-    } catch {}
+    }
   }
 
   const logFile = path.join(hostDir, 'worker-service.log');
@@ -356,16 +371,10 @@ async function stopOneHost(host) {
   const killDeadline = Date.now() + 2500;
   while (Date.now() < killDeadline && pids.some(isAlive)) await delay(150);
   const remaining = pids.filter(isAlive);
-  if (remaining.length) throw new Error(`Старый воркер не остановлен (PID: ${remaining.join(', ')}). Запуск прерван, чтобы избежать блокировки SQLite.`);
+  if (remaining.length) throw new Error(`Старый воркер не остановлен (PID: ${remaining.join(', ')}). Запуск прерван, чтобы избежать конфликта процессов воркера.`);
 
-  // Очистка coordination.sqlite
-  if (host.dbPath && fs.existsSync(host.dbPath)) {
-    try {
-      const db = new DatabaseSync(host.dbPath);
-      db.prepare('DELETE FROM owners WHERE key=?').run('host');
-      db.close();
-    } catch {}
-  }
+  // Очистка coordination.json
+  removeCoordinationOwner(host.dbPath, 'host');
 
   // Обновление метафайла
   if (host.hostDir) {

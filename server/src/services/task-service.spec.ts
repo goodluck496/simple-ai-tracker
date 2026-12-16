@@ -17,8 +17,8 @@ class FixedClock implements Clock {
   }
 }
 
-function createTestApp(): AppContainer {
-  return createContainer({
+async function createTestApp(): Promise<AppContainer> {
+  return await createContainer({
     config: { dbPath: ':memory:', idPrefix: 'SAT' },
     db: new NodeSqliteDatabase({ file: ':memory:' }),
     clock: new FixedClock(),
@@ -29,39 +29,39 @@ function createTestApp(): AppContainer {
 describe('TaskService', () => {
   let app: AppContainer;
 
-  beforeEach(() => {
-    app = createTestApp();
+  beforeEach(async () => {
+    app = (await createTestApp());
   });
 
-  it('создаёт задачу с последовательным ID и статусом backlog', () => {
-    const first = app.taskService.createTask({ title: 'Первая задача', type: 'task' });
-    const second = app.taskService.createTask({ title: 'Вторая задача', type: 'bug' });
+  it('создаёт задачу с последовательным ID и статусом backlog', async () => {
+    const first = await app.taskService.createTask({ title: 'Первая задача', type: 'task' });
+    const second = await app.taskService.createTask({ title: 'Вторая задача', type: 'bug' });
 
     assert.equal(first.id, 'SAT-1');
     assert.equal(first.status, 'backlog');
     assert.equal(second.id, 'SAT-2');
     assert.deepEqual(
-      app.taskService.listTasks({}).map((task) => task.id),
+      (await app.taskService.listTasks({})).map((task) => task.id),
       ['SAT-1', 'SAT-2'],
     );
   });
 
-  it('нормализует и сохраняет теги задачи', () => {
-    const task = app.taskService.createTask({ title: 'С тегами', tags: ['UI', ' bug ', 'ui'] });
+  it('нормализует и сохраняет теги задачи', async () => {
+    const task = await app.taskService.createTask({ title: 'С тегами', tags: ['UI', ' bug ', 'ui'] });
     assert.deepEqual(
       task.tags.map((tag) => tag.name),
       ['bug', 'ui'],
     );
   });
 
-  it('переводит карточку в questions при вопросах и в planning после ответов без плана', () => {
-    const task = app.taskService.createTask({ title: 'С вопросами' });
-    const asked = app.taskService.askQuestions({ id: task.id, questions: ['Нужен ли туман?', 'Какая дальность?'] });
+  it('переводит карточку в questions при вопросах и в planning после ответов без плана', async () => {
+    const task = await app.taskService.createTask({ title: 'С вопросами' });
+    const asked = await app.taskService.askQuestions({ id: task.id, questions: ['Нужен ли туман?', 'Какая дальность?'] });
 
     assert.equal(asked.task.status, 'questions');
     assert.equal(asked.task.openQuestionsCount, 2);
 
-    const answered = app.taskService.answerQuestions({
+    const answered = await app.taskService.answerQuestions({
       id: task.id,
       answers: [
         { questionId: asked.questions[0].id, answer: 'Да, нужен' },
@@ -73,9 +73,9 @@ describe('TaskService', () => {
     assert.equal(answered.task.status, 'planning');
   });
 
-  it('прикрепляет план с вопросами (questions) и переводит в ready после ответов', () => {
-    const task = app.taskService.createTask({ title: 'План и вопросы' });
-    const attached = app.taskService.attachPlan({
+  it('прикрепляет план с вопросами (questions) и переводит в ready после ответов', async () => {
+    const task = await app.taskService.createTask({ title: 'План и вопросы' });
+    const attached = await app.taskService.attachPlan({
       id: task.id,
       planContent: '# План\n\n1. Сделать A\n2. Сделать B',
       fileName: 'plan-SAT-1.md',
@@ -86,7 +86,7 @@ describe('TaskService', () => {
     assert.equal(attached.task.status, 'questions');
     assert.equal(attached.task.plan?.content.includes('Сделать A'), true);
 
-    const answered = app.taskService.answerQuestions({
+    const answered = await app.taskService.answerQuestions({
       id: task.id,
       answers: [{ questionId: attached.questions[0].id, answer: 'Да' }],
     });
@@ -94,12 +94,12 @@ describe('TaskService', () => {
     assert.equal(answered.task.status, 'ready');
   });
 
-  it('версионирует планы и сохраняет историю решений', () => {
-    const task = app.taskService.createTask({ title: 'Версии плана' });
-    app.taskService.attachPlan({ id: task.id, planContent: '# План v1', fileName: 'plan.md' });
-    app.taskService.attachPlan({ id: task.id, planContent: '# План v2 (после уточнения)', fileName: 'plan.md' });
+  it('версионирует планы и сохраняет историю решений', async () => {
+    const task = await app.taskService.createTask({ title: 'Версии плана' });
+    await app.taskService.attachPlan({ id: task.id, planContent: '# План v1', fileName: 'plan.md' });
+    await app.taskService.attachPlan({ id: task.id, planContent: '# План v2 (после уточнения)', fileName: 'plan.md' });
 
-    const card = app.taskService.getTaskCard(task.id);
+    const card = await app.taskService.getTaskCard(task.id);
     assert.equal(card.plan?.version, 2);
     assert.equal(card.plan?.content, '# План v2 (после уточнения)');
     assert.deepEqual(
@@ -109,11 +109,11 @@ describe('TaskService', () => {
     assert.equal(card.planHistory.filter((revision) => revision.isCurrent).length, 1);
   });
 
-  it('не переводит карточку в ready, пока есть открытые вопросы', () => {
-    const task = app.taskService.createTask({ title: 'План при открытых вопросах' });
-    app.taskService.askQuestions({ id: task.id, questions: ['Нужен ли туман?'] });
+  it('не переводит карточку в ready, пока есть открытые вопросы', async () => {
+    const task = await app.taskService.createTask({ title: 'План при открытых вопросах' });
+    await app.taskService.askQuestions({ id: task.id, questions: ['Нужен ли туман?'] });
 
-    const attached = app.taskService.attachPlan({
+    const attached = await app.taskService.attachPlan({
       id: task.id,
       planContent: '# План\n1. Шаг',
       fileName: 'plan.md',
@@ -121,20 +121,20 @@ describe('TaskService', () => {
     assert.equal(attached.task.status, 'questions', 'открытый вопрос удерживает карточку в questions');
     assert.equal(attached.task.openQuestionsCount, 1);
 
-    const verify = app.verificationService.verify(task.id);
+    const verify = await app.verificationService.verify(task.id);
     assert.equal(verify.valid, true);
     assert.equal(verify.errors.length, 0);
 
-    const answered = app.taskService.answerQuestions({
+    const answered = await app.taskService.answerQuestions({
       id: task.id,
       answers: [{ questionId: attached.task.unansweredQuestions[0].id, answer: 'Да' }],
     });
     assert.equal(answered.task.status, 'ready', 'после ответов план уже есть — карточка готова');
   });
 
-  it('фиксирует уточнение пользователя в описании, журнале и переводит в questions при вопросах', () => {
-    const task = app.taskService.createTask({ title: 'Уточнение по ходу', status: 'in_progress' });
-    const result = app.taskService.recordClarification({
+  it('фиксирует уточнение пользователя в описании, журнале и переводит в questions при вопросах', async () => {
+    const task = await app.taskService.createTask({ title: 'Уточнение по ходу', status: 'in_progress' });
+    const result = await app.taskService.recordClarification({
       id: task.id,
       clarification: 'Нужно хранить историю планов',
       reason: 'пользователь хочет видеть, от чего шли и к чему пришли',
@@ -149,124 +149,124 @@ describe('TaskService', () => {
     assert.equal(result.event.type, 'clarification');
     assert.equal(result.questions.length, 1);
 
-    const context = app.contextService.build(task.id);
+    const context = await app.contextService.build(task.id);
     assert.ok(context.decisionLog.some((entry) => entry.type === 'clarification'));
   });
 
-  it('запрещает агенту переводить задачу в done', () => {
-    const task = app.taskService.createTask({ title: 'Только пользователь', status: 'review', requiresManualTest: true });
-    assert.throws(
-      () => app.taskService.setStatus({ id: task.id, status: 'done', actor: 'agent' }),
+  it('запрещает агенту переводить задачу в done', async () => {
+    const task = await app.taskService.createTask({ title: 'Только пользователь', status: 'review', requiresManualTest: true });
+    await assert.rejects(
+      async () => await app.taskService.setStatus({ id: task.id, status: 'done', actor: 'agent' }),
       (error: unknown) => error instanceof TrackerError && error.code === 'STATUS_REQUIRES_USER',
     );
 
-    const closed = app.taskService.setStatus({ id: task.id, status: 'done', actor: 'user' });
+    const closed = await app.taskService.setStatus({ id: task.id, status: 'done', actor: 'user' });
     assert.equal(closed.status, 'done');
   });
 
-  it('запрещает недопустимые переходы статусов', () => {
-    const task = app.taskService.createTask({ title: 'Прыжок через статусы' });
-    assert.throws(
-      () => app.taskService.setStatus({ id: task.id, status: 'review' }),
+  it('запрещает недопустимые переходы статусов', async () => {
+    const task = await app.taskService.createTask({ title: 'Прыжок через статусы' });
+    await assert.rejects(
+      async () => await app.taskService.setStatus({ id: task.id, status: 'review' }),
       (error: unknown) => error instanceof TrackerError && error.code === 'INVALID_TRANSITION',
     );
   });
 
-  it('ищет задачи по тексту, тегу и ID', () => {
-    const task = app.taskService.createTask({
+  it('ищет задачи по тексту, тегу и ID', async () => {
+    const task = await app.taskService.createTask({
       title: 'Воксельный мешер',
       description: 'Greedy meshing для чанков',
       tags: ['voxel', 'performance'],
     });
-    app.taskService.addComment({ id: task.id, text: 'Нужен бенчмарк чанков' });
+    await app.taskService.addComment({ id: task.id, text: 'Нужен бенчмарк чанков' });
 
     assert.deepEqual(
-      app.taskService.searchTasks({ query: 'мешер' }).map((item) => item.id),
+      (await app.taskService.searchTasks({ query: 'мешер' })).map((item) => item.id),
       [task.id],
     );
     assert.deepEqual(
-      app.taskService.searchTasks({ query: 'bench', scope: 'comments' }).map((item) => item.id),
+      (await app.taskService.searchTasks({ query: 'bench', scope: 'comments' })).map((item) => item.id),
       [],
     );
     assert.deepEqual(
-      app.taskService.searchTasks({ query: 'бенчмарк', scope: 'comments' }).map((item) => item.id),
+      (await app.taskService.searchTasks({ query: 'бенчмарк', scope: 'comments' })).map((item) => item.id),
       [task.id],
     );
     assert.deepEqual(
-      app.taskService.listTasks({ tag: 'voxel' }).map((item) => item.id),
+      (await app.taskService.listTasks({ tag: 'voxel' })).map((item) => item.id),
       [task.id],
     );
     assert.deepEqual(
-      app.taskService.searchTasks({ query: 'sat-1', scope: 'id' }).map((item) => item.id),
+      (await app.taskService.searchTasks({ query: 'sat-1', scope: 'id' })).map((item) => item.id),
       [task.id],
     );
   });
 
-  it('ищет по нескольким выбранным полям одновременно', () => {
-    const byTitle = app.taskService.createTask({ title: 'Туман в изометрии', description: 'графика' });
-    const byComment = app.taskService.createTask({ title: 'Другое', description: 'описание' });
-    app.taskService.addComment({ id: byComment.id, text: 'Туман нужен плотный' });
+  it('ищет по нескольким выбранным полям одновременно', async () => {
+    const byTitle = await app.taskService.createTask({ title: 'Туман в изометрии', description: 'графика' });
+    const byComment = await app.taskService.createTask({ title: 'Другое', description: 'описание' });
+    await app.taskService.addComment({ id: byComment.id, text: 'Туман нужен плотный' });
 
     // Только заголовок: вторая карточка не попадает.
     assert.deepEqual(
-      app.taskService.searchTasks({ query: 'туман', scopes: ['title'] }).map((item) => item.id),
+      (await app.taskService.searchTasks({ query: 'туман', scopes: ['title'] })).map((item) => item.id),
       [byTitle.id],
     );
 
     // Заголовок + комментарии: попадают обе.
     assert.deepEqual(
-      app.taskService.searchTasks({ query: 'туман', scopes: ['title', 'comments'] }).map((item) => item.id).sort(),
+      (await app.taskService.searchTasks({ query: 'туман', scopes: ['title', 'comments'] })).map((item) => item.id).sort(),
       [byTitle.id, byComment.id].sort(),
     );
 
     // Только комментарии: первая не попадает.
     assert.deepEqual(
-      app.taskService.searchTasks({ query: 'туман', scopes: ['comments'] }).map((item) => item.id),
+      (await app.taskService.searchTasks({ query: 'туман', scopes: ['comments'] })).map((item) => item.id),
       [byComment.id],
     );
   });
 
-  it('связывает задачи и отдаёт связи с обеих сторон', () => {
-    const blocker = app.taskService.createTask({ title: 'Блокирующая' });
-    const blocked = app.taskService.createTask({ title: 'Заблокированная' });
-    app.taskService.linkTasks(blocked.id, blocker.id, 'blocked_by');
+  it('связывает задачи и отдаёт связи с обеих сторон', async () => {
+    const blocker = await app.taskService.createTask({ title: 'Блокирующая' });
+    const blocked = await app.taskService.createTask({ title: 'Заблокированная' });
+    await app.taskService.linkTasks(blocked.id, blocker.id, 'blocked_by');
 
-    const blockedContext = app.contextService.build(blocked.id);
+    const blockedContext = await app.contextService.build(blocked.id);
     assert.equal(blockedContext.relations.links[0].relation, 'blocked_by');
     assert.equal(blockedContext.relations.links[0].task.id, blocker.id);
 
-    const blockerContext = app.contextService.build(blocker.id);
+    const blockerContext = await app.contextService.build(blocker.id);
     assert.equal(blockerContext.relations.links[0].relation, 'blocks');
   });
 
-  it('переставляет карточки внутри колонки и между колонками', () => {
-    const a = app.taskService.createTask({ title: 'A' });
-    const b = app.taskService.createTask({ title: 'B' });
-    const c = app.taskService.createTask({ title: 'C' });
+  it('переставляет карточки внутри колонки и между колонками', async () => {
+    const a = await app.taskService.createTask({ title: 'A' });
+    const b = await app.taskService.createTask({ title: 'B' });
+    const c = await app.taskService.createTask({ title: 'C' });
 
-    const order = (): string[] => app.taskService.listTasks({ status: 'backlog' }).map((task) => task.id);
-    assert.deepEqual(order(), [a.id, b.id, c.id]);
+    const order = async (): Promise<string[]> => (await app.taskService.listTasks({ status: 'backlog' })).map((task) => task.id);
+    assert.deepEqual((await order()), [a.id, b.id, c.id]);
 
-    app.taskService.moveTask({ id: c.id, beforeId: a.id, actor: 'user' });
-    assert.deepEqual(order(), [c.id, a.id, b.id]);
+    await app.taskService.moveTask({ id: c.id, beforeId: a.id, actor: 'user' });
+    assert.deepEqual((await order()), [c.id, a.id, b.id]);
 
-    app.taskService.moveTask({ id: a.id, status: 'planning', actor: 'agent' });
+    await app.taskService.moveTask({ id: a.id, status: 'planning', actor: 'agent' });
     assert.deepEqual(
-      app.taskService.listTasks({ status: 'planning' }).map((task) => task.id),
+      (await app.taskService.listTasks({ status: 'planning' })).map((task) => task.id),
       [a.id],
     );
   });
 
-  it('удаляет задачу вместе с комментариями и подзадачами', () => {
-    const parent = app.taskService.createTask({ title: 'Родитель', type: 'feature' });
-    const child = app.taskService.createTask({ title: 'Потомок', parentId: parent.id });
-    app.taskService.addComment({ id: child.id, text: 'Комментарий' });
+  it('удаляет задачу вместе с комментариями и подзадачами', async () => {
+    const parent = await app.taskService.createTask({ title: 'Родитель', type: 'feature' });
+    const child = await app.taskService.createTask({ title: 'Потомок', parentId: parent.id });
+    await app.taskService.addComment({ id: child.id, text: 'Комментарий' });
 
-    app.taskService.deleteTask(parent.id);
+    await app.taskService.deleteTask(parent.id);
 
-    assert.equal(app.taskService.getSummary(parent.id), null);
-    assert.equal(app.taskService.getSummary(child.id), null);
-    const commentsLeft = app.repos.comments.listByTask(child.id);
+    assert.equal((await app.taskService.getSummary(parent.id)), null);
+    assert.equal((await app.taskService.getSummary(child.id)), null);
+    const commentsLeft = await app.repos.comments.listByTask(child.id);
     assert.equal(commentsLeft.length, 0);
   });
 });

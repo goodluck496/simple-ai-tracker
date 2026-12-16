@@ -1,3 +1,4 @@
+import { asyncList } from '../core/async-list.js';
 import type { Repositories } from '../domain/ports.js';
 import type { Clock } from './task-service.js';
 import { systemClock } from './task-service.js';
@@ -10,29 +11,28 @@ export class TagService {
     private readonly clock: Clock = systemClock,
   ) {}
 
-  public list(): TagWithStats[] {
-    return this.repos.tags.listWithStats();
+  public async list(): Promise<TagWithStats[]> {
+    return await this.repos.tags.listWithStats();
   }
 
-  public add(input: { readonly name: string; readonly color?: string; readonly description?: string }): Tag {
+  public async add(input: { readonly name: string; readonly color?: string; readonly description?: string }): Promise<Tag> {
     const name = (input.name ?? '').trim().toLowerCase();
     if (!name) throw new Error('Название тега не может быть пустым.');
-    return this.repos.tags.upsert(name, input.color ?? '', input.description ?? '', this.clock.now());
+    return await this.repos.tags.upsert(name, input.color ?? '', input.description ?? '', this.clock.now());
   }
 
-  public update(id: number, patch: { readonly color?: string; readonly description?: string }): Tag | null {
-    return this.repos.tags.update(id, patch);
+  public async update(id: number, patch: { readonly color?: string; readonly description?: string }): Promise<Tag | null> {
+    return await this.repos.tags.update(id, patch);
   }
 
-  public remove(name: string): boolean {
-    return this.repos.tags.removeByName(name);
+  public async remove(name: string): Promise<boolean> {
+    return await this.repos.tags.removeByName(name);
   }
 
-  public ensure(names: readonly string[]): Tag[] {
+  public async ensure(names: readonly string[]): Promise<Tag[]> {
     const now = this.clock.now();
-    return names
+    return (await asyncList.map(names
       .map((name) => name.trim().toLowerCase())
-      .filter(Boolean)
-      .map((name) => this.repos.tags.upsert(name, '', '', now));
+      .filter(Boolean), async (name) => await this.repos.tags.upsert(name, '', '', now)));
   }
 }

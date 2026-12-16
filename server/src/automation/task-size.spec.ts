@@ -105,39 +105,39 @@ test('a large task requires decomposition even without a router decision', () =>
 });
 
 test('a large plain task is split by the analyst and its subtasks run one at a time', async () => {
-  const app = createContainer({ config: { dbPath: ':memory:' }, logger: new SilentLogger() });
+  const app = await createContainer({ config: { dbPath: ':memory:' }, logger: new SilentLogger() });
   try {
     const service = app.automationService;
-    service.configure({ ...settings(), skillBindings: [{ skillId: 'regression-tests', roles: ['developer'] }] });
-    const card = app.taskService.createTask({ title: 'Переделать слой автоматизации', description: largeDescription });
-    const queued = service.enqueue(card.id);
+    await service.configure({ ...settings(), skillBindings: [{ skillId: 'regression-tests', roles: ['developer'] }] });
+    const card = await app.taskService.createTask({ title: 'Переделать слой автоматизации', description: largeDescription });
+    const queued = await service.enqueue(card.id);
     assert.equal(queued.decompositionAllowed, true, 'size-based decomposition is unlocked at enqueue');
 
-    const run = service.claim('worker-1')!;
-    const finish = (outcome: Parameters<typeof service.completeStage>[2]) =>
-      service.completeStage(queued.id, run.leaseToken!, outcome, `sat/${queued.id}`, 'a'.repeat(40));
+    const run = (await service.claim('worker-1'))!;
+    const finish = async (outcome: Parameters<typeof service.completeStage>[2]) =>
+      await service.completeStage(queued.id, run.leaseToken!, outcome, `sat/${queued.id}`, 'a'.repeat(40));
 
-    assert.throws(() => finish({ verdict: 'pass', summary: 'План без разбиения', plan: '1. Сделать всё сразу.' }),
+    await assert.rejects(async () => await finish({ verdict: 'pass', summary: 'План без разбиения', plan: '1. Сделать всё сразу.' }),
       /требует декомпозиции/, 'the analyst cannot pass a large task without a split');
 
-    const drafted = finish({ verdict: 'pass', summary: 'План с разбиением', plan: '1. Разбить на две части.', decomposition });
+    const drafted = await finish({ verdict: 'pass', summary: 'План с разбиением', plan: '1. Разбить на две части.', decomposition });
     assert.equal(drafted.status, 'waiting');
     assert.equal(drafted.dag?.phase, 'draft');
     assert.equal(drafted.dag?.nodes.length, 2);
 
-    const confirmed = service.confirmDag(drafted.id, drafted.dag!.revision);
+    const confirmed = await service.confirmDag(drafted.id, drafted.dag!.revision);
     assert.equal(confirmed.dag?.phase, 'confirmed');
-    assert.equal(app.taskService.getTaskCard(card.id).subtasks.length, 2);
+    assert.equal((await app.taskService.getTaskCard(card.id)).subtasks.length, 2);
 
-    const first = service.claim('worker-1')!;
+    const first = (await service.claim('worker-1'))!;
     assert.equal(first.dagParentRunId, drafted.id);
     assert.deepEqual(first.skillVersions, drafted.skillVersions);
-    assert.deepEqual(service.stageSkills(first.id, first.leaseToken!).map(s => s.id), ['regression-tests']);
+    assert.deepEqual((await service.stageSkills(first.id, first.leaseToken!)).map(s => s.id), ['regression-tests']);
     assert.equal((await service.skillMetrics()).find(s => s.skillId === 'regression-tests')?.offered, 1);
     assert.equal(first.decompositionAllowed, false, 'a child run never decomposes again');
-    assert.equal(service.claim('worker-2'), null, 'a second subtask does not start while the first is running');
+    assert.equal((await service.claim('worker-2')), null, 'a second subtask does not start while the first is running');
 
-    const childCard = app.taskService.getTaskCard(first.taskId);
+    const childCard = await app.taskService.getTaskCard(first.taskId);
     assert.match(String(childCard.description ?? ''), /Первая часть/);
-  } finally { app.close(); }
+  } finally { await app.close(); }
 });

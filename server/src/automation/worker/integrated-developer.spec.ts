@@ -12,21 +12,21 @@ import { TerminalAgentError } from '../runners/terminal-agent-error.js';
 import { DEFAULT_AUTOMATION_SETTINGS, type AgentJob } from '../../../../shared/automation/contracts.js';
 
 test('planless developer saves its own plan, resumes same session and hands concise evidence to tester', async () => {
-  const fixture = await gitFixture(), app = createContainer({ config: { dbPath: ':memory:' }, logger: new SilentLogger() });
+  const fixture = await gitFixture(), app = await createContainer({ config: { dbPath: ':memory:' }, logger: new SilentLogger() });
   const tools = new TrackerToolRegistry(app); let calls = 0; const roles: string[] = [];
   try {
-    app.automationService.configure({ ...structuredClone(DEFAULT_AUTOMATION_SETTINGS), repositoryPath: fixture.repository, baseBranch: 'master',
+    await app.automationService.configure({ ...structuredClone(DEFAULT_AUTOMATION_SETTINGS), repositoryPath: fixture.repository, baseBranch: 'master',
       connections: [{ id: 'n', label: 'Native', kind: 'native', supportsImages: false }],
       agents: (['developer', 'tester'] as const).map(role => ({ id: role, role, runner: 'antigravity', model: 'fixture', connectionId: 'n', instructions: '' })), pipeline: ['developer', 'tester'], checks: [{ command: process.execPath, args: ['--version'] }] });
-    const task = app.taskService.createTask({ title: 'Fix the answer without a separate analyst', description: 'Update a.txt, preserve b.txt and verify the result.' });
-    const run = app.automationService.enqueue(task.id);
+    const task = await app.taskService.createTask({ title: 'Fix the answer without a separate analyst', description: 'Update a.txt, preserve b.txt and verify the result.' });
+    const run = await app.automationService.enqueue(task.id);
     class Runners extends AgentRunnerRegistry {
       public override get() { return { id: 'antigravity' as const, async run(job: AgentJob) {
         calls++; roles.push(job.profile.role);
         if (calls === 1) {
           job.onSession?.('developer-session');
           await job.onCheckpoint!({ summary: 'Путь изменения найден', implementationPlan: ['Изменить a.txt и сохранить b.txt', 'Проверить значение a.txt'], nextStep: 'Изменить a.txt' });
-          assert.ok(app.taskService.getTaskCard(task.id).plan, 'Plan is in the task before editing');
+          assert.ok((await app.taskService.getTaskCard(task.id)).plan, 'Plan is in the task before editing');
           throw new TerminalAgentError('Controlled infrastructure interruption after plan');
         }
         if (job.profile.role === 'developer') {
@@ -52,9 +52,9 @@ test('planless developer saves its own plan, resumes same session and hands conc
       const result = await tools.call(name, args); const text = result.content.filter(c => c.type === 'text').map(c => c.type === 'text' ? c.text : '').join('');
       if (result.isError) throw new Error(text); return JSON.parse(text) as T;
     } }, 'integrated-fixture', fixture.executor, new Runners());
-    await worker().tick(); assert.equal(app.automationService.detail(run.id).run.status, 'failed');
-    app.automationService.resume(run.id); await worker().tick();
-    assert.equal(app.automationService.detail(run.id).run.status, 'review', app.automationService.detail(run.id).run.summary);
+    await worker().tick(); assert.equal((await app.automationService.detail(run.id)).run.status, 'failed');
+    await app.automationService.resume(run.id); await worker().tick();
+    assert.equal((await app.automationService.detail(run.id)).run.status, 'review', (await app.automationService.detail(run.id)).run.summary);
     assert.deepEqual(roles, ['developer', 'developer', 'tester']);
-  } finally { app.close(); await fixture.dispose(); }
+  } finally { await app.close(); await fixture.dispose(); }
 });

@@ -47,22 +47,22 @@ export class ImprovementService {
     return { proposal, reviewKey };
   }
 
-  public isMarketExperiment(taskId: string): boolean {
-    return !!this.runs.db.prepare("SELECT 1 FROM automation_improvement_cases WHERE improvement_task_id = ? AND cause_key LIKE 'market:%'").get([taskId]);
+  public async isMarketExperiment(taskId: string): Promise<boolean> {
+    return !!(await this.runs.db.prepare("SELECT 1 FROM automation_improvement_cases WHERE improvement_task_id = ? AND cause_key LIKE 'market:%'").get([taskId]));
   }
 
-  public approveMarketResearch(input: unknown, reviewKey: unknown, create: (title: string, rationale: string) => { taskId: string }) {
+  public async approveMarketResearch(input: unknown, reviewKey: unknown, create: (title: string, rationale: string) => Promise<{ taskId: string }>) {
     const reviewed = ImprovementService.reviewMarketResearch(input);
     if (reviewed.reviewKey !== reviewKey) throw new TrackerError('VALIDATION_FAILED', 'Подтвердите текущую версию предложения');
     const p = reviewed.proposal;
     const identity = [p.process, p.problem, p.solution].map(part => part.toLowerCase().replace(/\s+/g, ' '));
     const key = 'market:' + createHash('sha256').update(JSON.stringify(identity)).digest('hex');
-    return this.runs.db.transaction(() => {
-      const existing = this.runs.db.prepare('SELECT improvement_task_id AS id FROM automation_improvement_cases WHERE cause_key = ?')
+    return await this.runs.db.transaction(async () => {
+      const existing = await this.runs.db.prepare('SELECT improvement_task_id AS id FROM automation_improvement_cases WHERE cause_key = ?')
         .get<{ id: string }>([key]);
       if (existing) return { taskId: existing.id };
-      const card = create(p.solution, Object.entries(p).map(([label, value]) => `${label}: ${value}`).join('\n\n'));
-      this.runs.db.prepare('INSERT INTO automation_improvement_cases(cause_key, improvement_task_id) VALUES (?, ?)').run([key, card.taskId]);
+      const card = await create(p.solution, Object.entries(p).map(([label, value]) => `${label}: ${value}`).join('\n\n'));
+      await this.runs.db.prepare('INSERT INTO automation_improvement_cases(cause_key, improvement_task_id) VALUES (?, ?)').run([key, card.taskId]);
       return card;
     });
   }
@@ -71,7 +71,7 @@ export class ImprovementService {
     private readonly runs: AgentRunRepository,
     private readonly tasks: TaskService,
     private readonly workspace: string,
-    private readonly resolveFeatureId?: () => string | undefined,
+    private readonly resolveFeatureId?: () => string | undefined | Promise<string | undefined>,
   ) {}
 
   public static clusterKey(input: Pick<OccurrenceInput, 'phase' | 'role' | 'fact' | 'cause'>): string {
@@ -152,9 +152,9 @@ export class ImprovementService {
     return proposals.sort((a, b) => b.occurrences - a.occurrences);
   }
 
-  public recordOccurrence(input: OccurrenceInput): ImprovementOccurrence {
-    return this.runs.db.transaction(() => {
-      const existing = this.runs.occurrence(input.runId, input.eventId);
+  public async recordOccurrence(input: OccurrenceInput): Promise<ImprovementOccurrence> {
+    return await this.runs.db.transaction(async () => {
+      const existing = await this.runs.occurrence(input.runId, input.eventId);
       if (existing) return existing;
       const { cause, diagnostic, node, cluster, ...source } = input;
       const detail = (diagnostic ?? input.fact).trim();
@@ -175,15 +175,15 @@ export class ImprovementService {
         signalKey: key,
         reviewState: 'new',
       };
-      const featureId = this.targetFeatureId();
+      const featureId = await this.targetFeatureId();
       const previous = !occurrence.journalOnly && !cause && !integrity
-        ? this.runs.db.prepare('SELECT run_id, event_id FROM automation_occurrences WHERE cause_key = ? AND run_id <> ? AND at BETWEEN ? AND ? ORDER BY at DESC LIMIT 1')
-          .get<{ run_id: string; event_id: number }>([key, input.runId, new Date(Date.parse(input.at) - 30 * 86400000).toISOString(), input.at])
+        ? (await this.runs.db.prepare('SELECT run_id, event_id FROM automation_occurrences WHERE cause_key = ? AND run_id <> ? AND at BETWEEN ? AND ? ORDER BY at DESC LIMIT 1')
+          .get<{ run_id: string; event_id: number }>([key, input.runId, new Date(Date.parse(input.at) - 30 * 86400000).toISOString(), input.at]))
         : undefined;
-      if (!occurrence.journalOnly && (cause || integrity || previous) && featureId && this.canCreateCard(input.taskId, featureId)) {
-        this.updateCard(occurrence, key, featureId, previous);
+      if (!occurrence.journalOnly && (cause || integrity || previous) && featureId && (await this.canCreateCard(input.taskId, featureId))) {
+        await this.updateCard(occurrence, key, featureId, previous);
       }
-      this.runs.db.prepare(`INSERT INTO automation_occurrences(event_id, run_id, task_id, at, cause_key, improvement_task_id, payload)
+      await this.runs.db.prepare(`INSERT INTO automation_occurrences(event_id, run_id, task_id, at, cause_key, improvement_task_id, payload)
         VALUES (?, ?, ?, ?, ?, ?, ?)`).run([
         input.eventId,
         input.runId,
@@ -197,27 +197,27 @@ export class ImprovementService {
     });
   }
 
-  public recommend(occurrence: ImprovementOccurrence, recommendation: string): void {
-    this.runs.db.prepare('UPDATE automation_occurrences SET payload = ? WHERE run_id = ? AND event_id = ?')
+  public async recommend(occurrence: ImprovementOccurrence, recommendation: string): Promise<void> {
+    await this.runs.db.prepare('UPDATE automation_occurrences SET payload = ? WHERE run_id = ? AND event_id = ?')
       .run([JSON.stringify({ ...occurrence, recommendation: recommendation.slice(0, 1000) }), occurrence.runId, occurrence.eventId]);
   }
 
-  private targetFeatureId(): string | undefined {
-    const configured = this.resolveFeatureId?.()?.trim();
+  private async targetFeatureId(): Promise<string | undefined> {
+    const configured = (await this.resolveFeatureId?.())?.trim();
     if (configured) return configured;
     return this.workspace === 'simple-ai-tracker' ? LEGACY_TRACKER_FEATURE_ID : undefined;
   }
 
-  private canCreateCard(taskId: string, featureId: string): boolean {
-    const task = this.runs.db.prepare('SELECT parent_id FROM tasks WHERE id = ?').get<{ parent_id: string | null }>([taskId]);
-    const feature = this.runs.db.prepare('SELECT type FROM tasks WHERE id = ?').get<{ type: string }>([featureId]);
+  private async canCreateCard(taskId: string, featureId: string): Promise<boolean> {
+    const task = await this.runs.db.prepare('SELECT parent_id FROM tasks WHERE id = ?').get<{ parent_id: string | null }>([taskId]);
+    const feature = await this.runs.db.prepare('SELECT type FROM tasks WHERE id = ?').get<{ type: string }>([featureId]);
     return !!task && taskId !== featureId && task.parent_id !== featureId && feature?.type === 'feature';
   }
 
-  private updateCard(occurrence: ImprovementOccurrence, key: string, featureId: string, previous?: { run_id: string; event_id: number }): void {
-    const link = this.runs.db.prepare(`SELECT c.improvement_task_id AS id FROM automation_improvement_cases c
+  private async updateCard(occurrence: ImprovementOccurrence, key: string, featureId: string, previous?: { run_id: string; event_id: number }): Promise<void> {
+    const link = await this.runs.db.prepare(`SELECT c.improvement_task_id AS id FROM automation_improvement_cases c
       JOIN tasks t ON t.id = c.improvement_task_id WHERE c.cause_key = ?`).get<{ id: string }>([key]);
-    const card = link ? this.tasks.getTaskCard(link.id) : undefined;
+    const card = link ? (await this.tasks.getTaskCard(link.id)) : undefined;
     const evidence = `[Запуск ${occurrence.runId}, событие ${occurrence.eventId}](?workspace=${encodeURIComponent(this.workspace)}&automationRun=${encodeURIComponent(occurrence.runId)}&eventId=${occurrence.eventId})`;
     const body = [
       SECTION_START,
@@ -237,17 +237,17 @@ export class ImprovementService {
       const end = start < 0 ? -1 : card.description.indexOf(SECTION_END, start + SECTION_START.length);
       const description = end < 0 ? `${card.description}\n\n${body}`
         : card.description.slice(0, start) + body + card.description.slice(end + SECTION_END.length);
-      this.tasks.updateTask({ id: card.id, description });
-      this.tasks.addComment({ id: card.id, text: `Новое свидетельство отказа. ${evidence}\n\n${occurrence.fact}`, actor: 'agent' });
+      await this.tasks.updateTask({ id: card.id, description });
+      await this.tasks.addComment({ id: card.id, text: `Новое свидетельство отказа. ${evidence}\n\n${occurrence.fact}`, actor: 'agent' });
     } else {
-      const created = this.tasks.createTask({
+      const created = await this.tasks.createTask({
         title: `${occurrence.taskId} · ${occurrence.role ?? occurrence.phase} · ${occurrence.confirmedCause ?? occurrence.fact}`.slice(0, 200),
         parentId: featureId,
         status: TaskStatus.Backlog,
         description: body,
       });
       occurrence.improvementTaskId = created.id;
-      this.runs.db.prepare(`INSERT INTO automation_improvement_cases(cause_key, improvement_task_id) VALUES (?, ?)
+      await this.runs.db.prepare(`INSERT INTO automation_improvement_cases(cause_key, improvement_task_id) VALUES (?, ?)
         ON CONFLICT(cause_key) DO UPDATE SET improvement_task_id = excluded.improvement_task_id`).run([key, created.id]);
     }
   }

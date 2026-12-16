@@ -89,8 +89,8 @@ describe('SAT-79: Live micro-graph progress, MCP preflight, and full autonomous 
     assert.equal(healthy.issues.length, 0);
   });
 
-  it('Full autonomous E2E: autoEnqueue -> claim -> live micro-graph checkpoints -> StageAudit -> autoMergeTrusted -> metrics', () => {
-    const app = createContainer({ config: { dbPath: ':memory:' }, logger: new SilentLogger() });
+  it('Full autonomous E2E: autoEnqueue -> claim -> live micro-graph checkpoints -> StageAudit -> autoMergeTrusted -> metrics', async () => {
+    const app = await createContainer({ config: { dbPath: ':memory:' }, logger: new SilentLogger() });
     try {
       const devPlaybook = AgentPlaybooks.defaultForRole(AgentRole.Developer, 'developer');
       const graph: WorkflowGraph = {
@@ -109,10 +109,10 @@ describe('SAT-79: Live micro-graph progress, MCP preflight, and full autonomous 
         ],
       };
 
-      app.automationService.configure(createAutonomousSettings(graph));
+      await app.automationService.configure(createAutonomousSettings(graph));
 
       // 1. Create trusted task with triggerTag 'auto' and multi-step WorkOrder plan
-      const task = app.taskService.createTask({
+      const task = await app.taskService.createTask({
         title: 'Автономная E2E задача',
         tags: ['auto'],
         trustedExecution: true,
@@ -125,24 +125,24 @@ describe('SAT-79: Live micro-graph progress, MCP preflight, and full autonomous 
         '2. [S2] Реализовать сервис и эндпоинт',
         '3. [S3] Написать автотесты',
       ].join('\n');
-      app.taskService.attachPlan({ id: task.id, planContent: planMarkdown, summary: 'Пошаговый план', actor: 'agent' });
-      app.taskService.setStatus({ id: task.id, status: TaskStatus.Ready, actor: 'user' });
+      await app.taskService.attachPlan({ id: task.id, planContent: planMarkdown, summary: 'Пошаговый план', actor: 'agent' });
+      await app.taskService.setStatus({ id: task.id, status: TaskStatus.Ready, actor: 'user' });
 
       // 2. Verify autoEnqueue automatically queued the task
-      const queued = app.automationService.list().filter(r => r.taskId === task.id);
+      const queued = (await app.automationService.list()).filter(r => r.taskId === task.id);
       assert.equal(queued.length, 1, 'Task with tag "auto" in Ready status should auto-enqueue');
 
       // 3. Worker claims and begins Developer stage
-      const claimed = app.automationService.claim('e2e-worker')!;
+      const claimed = (await app.automationService.claim('e2e-worker'))!;
       assert.ok(claimed && claimed.leaseToken);
-      const attemptId = app.automationService.beginStage(claimed.id, claimed.leaseToken);
+      const attemptId = await app.automationService.beginStage(claimed.id, claimed.leaseToken);
 
-      const afterBegin = app.automationService.detail(claimed.id).run;
+      const afterBegin = (await app.automationService.detail(claimed.id)).run;
       assert.ok(afterBegin.workflowState?.activeSubNodeId, 'beginStage must initialize activeSubNodeId');
 
       // 4. Live micro-graph checkpoint updates as agent completes steps S1 and S2
       const key = createHash('sha256').update('e2e-stage-key').digest('hex');
-      app.automationService.checkpoint(claimed.id, claimed.leaseToken, attemptId, {
+      await app.automationService.checkpoint(claimed.id, claimed.leaseToken, attemptId, {
         key,
         note: {
           summary: 'Шаг S1 выполнен',
@@ -151,11 +151,11 @@ describe('SAT-79: Live micro-graph progress, MCP preflight, and full autonomous 
           checks: [],
         },
       });
-      const afterCp1 = app.automationService.detail(claimed.id).run;
+      const afterCp1 = (await app.automationService.detail(claimed.id)).run;
       assert.ok(afterCp1.workflowState?.subTrace?.some(t => t.status === WorkflowNodeStatus.Passed));
       const subNodeAfterS1 = afterCp1.workflowState?.activeSubNodeId;
 
-      app.automationService.checkpoint(claimed.id, claimed.leaseToken, attemptId, {
+      await app.automationService.checkpoint(claimed.id, claimed.leaseToken, attemptId, {
         key,
         note: {
           summary: 'Шаги S1 и S2 выполнены',
@@ -164,12 +164,12 @@ describe('SAT-79: Live micro-graph progress, MCP preflight, and full autonomous 
           checks: ['npm test'],
         },
       });
-      const afterCp2 = app.automationService.detail(claimed.id).run;
+      const afterCp2 = (await app.automationService.detail(claimed.id)).run;
       assert.notEqual(afterCp2.workflowState?.activeSubNodeId, subNodeAfterS1, 'activeSubNodeId should advance after completing S2');
       assert.ok((afterCp2.workflowState?.subNodeProgressPercent ?? 0) >= (afterCp1.workflowState?.subNodeProgressPercent ?? 0));
 
       // 5. StageAudit persisted into SQLite (same path as MCP tracker_automation_stage_audit)
-      app.automationService.recordStageAudit({
+      await app.automationService.recordStageAudit({
         id: attemptId,
         runId: claimed.id,
         taskId: task.id,
@@ -185,15 +185,15 @@ describe('SAT-79: Live micro-graph progress, MCP preflight, and full autonomous 
 
       // 6. Complete Developer -> Reviewer -> AutoMergeTrusted -> Merged
       const sha = 'c'.repeat(40);
-      const dev = app.automationService.completeWorkerStage([
+      const dev = await app.automationService.completeWorkerStage([
         claimed.id, claimed.leaseToken, { verdict: AgentVerdict.Pass, summary: 'Dev done' }, `sat/${claimed.id}`, sha,
       ], [{ nodeId: 'check-1', trigger: WorkflowEdgeTrigger.Pass, summary: 'Fixture checks passed' }]);
       assert.ok(!('workflowNode' in dev));
-      app.automationService.beginStage(claimed.id, claimed.leaseToken);
-      const afterRev = app.automationService.completeStage(claimed.id, claimed.leaseToken, { verdict: AgentVerdict.Pass, summary: 'Review ok' }, `sat/${claimed.id}`, sha);
+      await app.automationService.beginStage(claimed.id, claimed.leaseToken);
+      const afterRev = await app.automationService.completeStage(claimed.id, claimed.leaseToken, { verdict: AgentVerdict.Pass, summary: 'Review ok' }, `sat/${claimed.id}`, sha);
       assert.equal(afterRev.status, RunStatus.Integrating, 'Trusted task without manual tests should auto-transition to Integrating');
 
-      app.automationService.integration(claimed.id, claimed.leaseToken, {
+      await app.automationService.integration(claimed.id, claimed.leaseToken, {
         state: 'publishing',
         targetBranch: 'main',
         sourceSha: sha,
@@ -202,21 +202,21 @@ describe('SAT-79: Live micro-graph progress, MCP preflight, and full autonomous 
         worktreePath: '/fixture/.sat-wt',
         attempt: 1,
       });
-      app.automationService.merged(claimed.id, claimed.leaseToken);
-      const merged = app.automationService.detail(claimed.id).run;
+      await app.automationService.merged(claimed.id, claimed.leaseToken);
+      const merged = (await app.automationService.detail(claimed.id)).run;
       assert.equal(merged.status, RunStatus.Merged);
       assert.equal(merged.workflowState?.nodeStatus, WorkflowNodeStatus.Passed);
       assert.equal(merged.workflowState?.nodeProgressPercent, 100);
 
       // 7. Verify telemetry & versioned metrics
-      const metrics = app.automationService.metrics();
+      const metrics = await app.automationService.metrics();
       assert.ok(metrics.byWorkflowVersion && metrics.byWorkflowVersion.length >= 1, 'Metrics must include workflowVersion breakdown');
       assert.equal(metrics.byWorkflowVersion[0].runs, 1);
       assert.equal(metrics.byWorkflowVersion[0].acceptedTasks, 1);
       assert.equal(metrics.byWorkflowVersion[0].failures, 0);
       assert.ok((metrics.stageAudit?.totalAudits ?? 0) >= 1, 'StageAudit must be reflected in metrics');
     } finally {
-      app.close();
+      await app.close();
     }
   });
 });

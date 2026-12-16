@@ -10,16 +10,16 @@ import { TrackerToolRegistry } from './tools.js';
 import { DEFAULT_AUTOMATION_SETTINGS } from '../../../shared/automation/contracts.js';
 
 it('MCP enqueue preserves per-run settings, validates limits, and leaves global configuration unchanged', async () => {
-  const app = createApp();
+  const app = await createApp();
   try {
     const settings = { ...structuredClone(DEFAULT_AUTOMATION_SETTINGS), repositoryPath: '/fixture',
       connections: [{ id: 'native', label: 'Fixture', kind: 'native' as const, supportsImages: false }],
       agents: (['analyst', 'developer', 'tester', 'reviewer'] as const).map(role => ({ id: role, role,
         runner: 'codex' as const, connectionId: 'native', model: 'fixture', instructions: '' })),
       pipeline: ['analyst', 'developer', 'tester', 'reviewer'], checks: [{ command: 'node', args: ['--version'] }] };
-    app.automationService.configure(settings);
-    const task = app.taskService.createTask({ title: 'MCP settings fixture' });
-    app.taskService.attachPlan({ id: task.id, planContent: '# Ready plan', actor: 'agent' });
+    await app.automationService.configure(settings);
+    const task = await app.taskService.createTask({ title: 'MCP settings fixture' });
+    await app.taskService.attachPlan({ id: task.id, planContent: '# Ready plan', actor: 'agent' });
     const registry = new TrackerToolRegistry(app);
     const perRun = { ...settings, pipeline: ['developer', 'tester', 'reviewer'], maxAgentCalls: 3, maxRunMinutes: 10 };
     const bad = await registry.call('tracker_automation_enqueue', { workspace: 'default', taskId: task.id,
@@ -31,13 +31,13 @@ it('MCP enqueue preserves per-run settings, validates limits, and leaves global 
     assert.deepEqual(run.settings.pipeline, perRun.pipeline);
     assert.equal(run.settings.maxAgentCalls, 3);
     assert.equal(run.settings.maxRunMinutes, 10);
-    assert.equal(app.automationService.settings().maxAgentCalls, settings.maxAgentCalls);
-    assert.deepEqual(app.automationService.settings().pipeline, settings.pipeline);
-  } finally { app.close(); }
+    assert.equal((await app.automationService.settings()).maxAgentCalls, settings.maxAgentCalls);
+    assert.deepEqual((await app.automationService.settings()).pipeline, settings.pipeline);
+  } finally { await app.close(); }
 });
 
-function createApp(): AppContainer {
-  return createContainer({
+async function createApp(): Promise<AppContainer> {
+  return await createContainer({
     config: { dbPath: ':memory:', idPrefix: 'SAT' },
     db: new NodeSqliteDatabase({ file: ':memory:' }),
     logger: new SilentLogger(),
@@ -60,8 +60,8 @@ describe('MCP-инструменты', () => {
   let app: AppContainer;
   let registry: TrackerToolRegistry;
 
-  beforeEach(() => {
-    app = createApp();
+  beforeEach(async () => {
+    app = (await createApp());
     registry = new TrackerToolRegistry(app);
   });
 
@@ -249,7 +249,7 @@ describe('MCP-инструменты', () => {
 
   it('S1: call выбирает workspace и проверяет content/isError для валидных и ошибочных вызовов', async () => {
     const root = mkdtempSync(path.join(os.tmpdir(), 'sat-mcp-ws-'));
-    const multi = createContainer({
+    const multi = await createContainer({
       config: {
         appRoot: root,
         dbPath: path.join(root, 'data', 'tracker.db'),
@@ -259,10 +259,10 @@ describe('MCP-инструменты', () => {
       logger: new SilentLogger(),
     });
     try {
-      multi.taskService.createTask({ title: 'Alpha workspace task' });
-      multi.workspaceManager.create('beta');
-      multi.workspaceManager.within('beta', () => {
-        multi.taskService.createTask({ title: 'Beta workspace task' });
+      await multi.taskService.createTask({ title: 'Alpha workspace task' });
+      await multi.workspaceManager.create('beta');
+      await multi.workspaceManager.within('beta', async () => {
+        await multi.taskService.createTask({ title: 'Beta workspace task' });
       });
       const wsRegistry = new TrackerToolRegistry(multi);
 
@@ -290,7 +290,7 @@ describe('MCP-инструменты', () => {
       const alphaList = parse(await wsRegistry.call('tracker_list_tasks', { workspace: 'default' })) as { title: string }[];
       assert.deepEqual(alphaList.map((item) => item.title), ['Alpha workspace task']);
     } finally {
-      multi.close();
+      await multi.close();
       rmSync(root, { recursive: true, force: true });
     }
   });

@@ -11,9 +11,9 @@ import type { StageAuditRecord } from '../../../shared/automation/improvement-me
 
 test('SAT-76: StageAudit.save emits structured StageAuditRecord via onAudit into SQLite and ImprovementMetrics', async () => {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'sat-stage-audit-'));
-  const app = createContainer({ config: { dbPath: ':memory:' }, logger: new SilentLogger() });
+  const app = await createContainer({ config: { dbPath: ':memory:' }, logger: new SilentLogger() });
   try {
-    const settings = app.automationService.configure({
+    const settings = await app.automationService.configure({
       ...structuredClone(DEFAULT_AUTOMATION_SETTINGS),
       repositoryPath: '/fixture',
       connections: [{ id: 'n', label: 'Native', kind: 'native', supportsImages: true }],
@@ -21,9 +21,9 @@ test('SAT-76: StageAudit.save emits structured StageAuditRecord via onAudit into
       pipeline: ['developer'],
       checks: [{ command: 'npm', args: ['test'] }],
     });
-    const task = app.taskService.createTask({ title: 'Audited MCP run' });
-    app.taskService.attachPlan({ id: task.id, planContent: '# Plan', actor: 'agent' });
-    const run = app.automationService.enqueue(task.id, settings, false);
+    const task = await app.taskService.createTask({ title: 'Audited MCP run' });
+    await app.taskService.attachPlan({ id: task.id, planContent: '# Plan', actor: 'agent' });
+    const run = await app.automationService.enqueue(task.id, settings, false);
 
     const delivered: StageAuditRecord[] = [];
     const audit = new StageAudit({
@@ -42,9 +42,9 @@ test('SAT-76: StageAudit.save emits structured StageAuditRecord via onAudit into
         revision: 0,
         handoffBytes: 256,
       },
-      onAudit: record => {
+      onAudit: async record => {
         delivered.push(record);
-        app.automationService.recordStageAudit(record);
+        await app.automationService.recordStageAudit(record);
       },
     }, dir);
 
@@ -62,12 +62,12 @@ test('SAT-76: StageAudit.save emits structured StageAuditRecord via onAudit into
     assert.equal(delivered[0].repeatedReads, 1);
     assert.equal(delivered[0].inputGrowth, 3500);
 
-    const metrics = app.automationService.metrics();
+    const metrics = await app.automationService.metrics();
     assert.equal(metrics.stageAudit?.totalAudits, 1);
     assert.equal(metrics.stageAudit?.repeatedReads, 1);
     assert.equal(metrics.stageAudit?.avgInputGrowth, 3500);
   } finally {
-    app.close();
-    await fs.rm(dir, { recursive: true, force: true });
+    await app.close();
+    await fs.rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
   }
 });

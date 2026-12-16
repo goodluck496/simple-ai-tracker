@@ -30,7 +30,7 @@ export class PostOperationRunner {
 
     const key = createHash('sha256').update(JSON.stringify(projectRelative ? [projectRelative, op.command, op.args] : [op.command, op.args])).digest('hex');
     const directory = path.join(common, 'sat-runtime');
-    const coordinator = new RuntimeCoordinator(path.join(directory, 'coordination.sqlite'));
+    const coordinator = new RuntimeCoordinator(path.join(directory, 'coordination.json'));
     try {
       const lease = await coordinator.acquire('post-operation:' + key, signal);
       try {

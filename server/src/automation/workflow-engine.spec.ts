@@ -131,11 +131,11 @@ test('WorkflowEngine.version is deterministic and ignores layout coordinates', (
   assert.equal(WorkflowEngine.version(g1), WorkflowEngine.version(g2));
 });
 
-test('AutomationService updates live workflowState across lifecycle and exposes it in QueueItem', () => {
-  const app = createContainer({ config: { dbPath: ':memory:' }, logger: new SilentLogger() });
+test('AutomationService updates live workflowState across lifecycle and exposes it in QueueItem', async () => {
+  const app = await createContainer({ config: { dbPath: ':memory:' }, logger: new SilentLogger() });
   try {
     const service = app.automationService;
-    const settings = service.configure({
+    const settings = await service.configure({
       ...structuredClone(DEFAULT_AUTOMATION_SETTINGS),
       repositoryPath: '/fixture',
       connections: [{ id: 'n', label: 'Native', kind: 'native', supportsImages: true }],
@@ -143,42 +143,42 @@ test('AutomationService updates live workflowState across lifecycle and exposes 
       pipeline: ['developer', 'reviewer'],
       checks: [{ command: 'npm', args: ['test'] }],
     });
-    const task = app.taskService.createTask({ title: 'Live workflow progress test' });
-    app.taskService.attachPlan({ id: task.id, planContent: '# Plan\n1. Do work', actor: 'agent' });
+    const task = await app.taskService.createTask({ title: 'Live workflow progress test' });
+    await app.taskService.attachPlan({ id: task.id, planContent: '# Plan\n1. Do work', actor: 'agent' });
 
-    const queued = service.enqueue(task.id, settings, false);
+    const queued = await service.enqueue(task.id, settings, false);
     assert.ok(queued.workflowVersion?.startsWith('wf-'));
     assert.equal(queued.workflowState?.activeNodeId, 'stage-1');
     assert.equal(queued.workflowState?.nodeProgressPercent, 0);
 
-    const owned = service.claim('worker-1')!;
-    service.progress(owned.id, owned.leaseToken!, 'Подготовка...', RunPhase.Preparing);
-    const preparing = service.detail(owned.id).run;
+    const owned = (await service.claim('worker-1'))!;
+    await service.progress(owned.id, owned.leaseToken!, 'Подготовка...', RunPhase.Preparing);
+    const preparing = (await service.detail(owned.id)).run;
     assert.equal(preparing.workflowState?.nodeStatus, WorkflowNodeStatus.Pulsing);
     assert.equal(preparing.workflowState?.nodeProgressPercent, 18);
 
-    service.beginStage(owned.id, owned.leaseToken!);
-    const running = service.detail(owned.id).run;
+    await service.beginStage(owned.id, owned.leaseToken!);
+    const running = (await service.detail(owned.id)).run;
     assert.equal(running.workflowState?.activeNodeId, 'stage-1');
     assert.equal(running.workflowState?.nodeProgressPercent, 45);
 
-    const queueItem = service.queue().items.find(i => i.id === owned.id)!;
+    const queueItem = (await service.queue()).items.find(i => i.id === owned.id)!;
     assert.equal(queueItem.workflowState?.activeNodeId, 'stage-1');
     assert.equal(queueItem.workflowState?.nodeStatus, WorkflowNodeStatus.Pulsing);
 
-    service.completeStage(owned.id, owned.leaseToken!, { verdict: AgentVerdict.Pass, summary: 'Dev done' }, `sat/${owned.id}`, 'a'.repeat(40));
-    const afterDev = service.detail(owned.id).run;
+    await service.completeStage(owned.id, owned.leaseToken!, { verdict: AgentVerdict.Pass, summary: 'Dev done' }, `sat/${owned.id}`, 'a'.repeat(40));
+    const afterDev = (await service.detail(owned.id)).run;
     assert.ok(afterDev.workflowState!.trace.length >= 2);
     assert.ok(Object.keys(afterDev.workflowState!.edgeTraversals).length >= 1);
 
-    service.beginStage(owned.id, owned.leaseToken!);
-    service.completeStage(owned.id, owned.leaseToken!, { verdict: AgentVerdict.Pass, summary: 'Review done' }, `sat/${owned.id}`, 'a'.repeat(40));
-    const finished = service.detail(owned.id).run;
+    await service.beginStage(owned.id, owned.leaseToken!);
+    await service.completeStage(owned.id, owned.leaseToken!, { verdict: AgentVerdict.Pass, summary: 'Review done' }, `sat/${owned.id}`, 'a'.repeat(40));
+    const finished = (await service.detail(owned.id)).run;
     assert.equal(finished.status, RunStatus.Review);
     assert.equal(finished.workflowState?.nodeProgressPercent, 100);
     assert.equal(finished.workflowState?.nodeStatus, WorkflowNodeStatus.WaitingHuman);
   } finally {
-    app.close();
+    await app.close();
   }
 });
 

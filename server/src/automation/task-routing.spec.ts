@@ -43,92 +43,92 @@ test('acceptance report cannot omit, duplicate or label automated criteria manua
     assert.throws(()=>TaskRouting.acceptance(JSON.stringify({results}),brief));
   assert.equal(TaskRouting.acceptance(JSON.stringify({results:[{id:'AC-1',status:'passed',evidence:'test persistence: value returned after reload'}]}),brief)[0].status,'passed');
 });
-test('router lifecycle persists decisions, actual usage model and acceptance metrics, rejects missing and stale reports', () => {
-  const app=createContainer({config:{dbPath:':memory:'},logger:new SilentLogger()});
+test('router lifecycle persists decisions, actual usage model and acceptance metrics, rejects missing and stale reports', async () => {
+  const app=await createContainer({config:{dbPath:':memory:'},logger:new SilentLogger()});
   try {
-    const service=app.automationService; service.configure(settings());
-    const task=app.taskService.createTask({title:'Routed task',description:'Persist a value'});service.enqueue(task.id);
-    const run=service.claim('test-worker')!;const token=run.leaseToken!;const sha='a'.repeat(40);
-    const finish=(plan='',commit=sha)=>service.completeStage(run.id,token,{verdict:'pass',summary:'Verified',plan},`sat/${run.id}`,commit);
-    service.beginStage(run.id,token);finish(JSON.stringify(decision()));
-    service.beginStage(run.id,token);finish('# Plan\n1. Persist value and add reload test.');
-    service.beginStage(run.id,token);
-    assert.equal(service.detail(run.id).run.usageAttempts?.at(-1)?.model,'strong-model');finish();
-    service.beginStage(run.id,token);assert.throws(()=>finish(),/JSON|Unexpected/);
-    assert.equal(service.detail(run.id).run.stage,3);
-    finish(JSON.stringify({results:[{id:'AC-1',status:'passed',evidence:'persistence.test: value survives reload'}]}));
-    service.beginStage(run.id,token);assert.throws(()=>finish('','b'.repeat(40)),/Current commit/);
-    const completed=finish();assert.equal(completed.status,'review');
+    const service=app.automationService; await service.configure(settings());
+    const task=await app.taskService.createTask({title:'Routed task',description:'Persist a value'});await service.enqueue(task.id);
+    const run=(await service.claim('test-worker'))!;const token=run.leaseToken!;const sha='a'.repeat(40);
+    const finish=async (plan='',commit=sha)=>await service.completeStage(run.id,token,{verdict:'pass',summary:'Verified',plan},`sat/${run.id}`,commit);
+    await service.beginStage(run.id,token);await finish(JSON.stringify(decision()));
+    await service.beginStage(run.id,token);await finish('# Plan\n1. Persist value and add reload test.');
+    await service.beginStage(run.id,token);
+    assert.equal((await service.detail(run.id)).run.usageAttempts?.at(-1)?.model,'strong-model');await finish();
+    await service.beginStage(run.id,token);await assert.rejects(async ()=>await finish(),/JSON|Unexpected/);
+    assert.equal((await service.detail(run.id)).run.stage,3);
+    await finish(JSON.stringify({results:[{id:'AC-1',status:'passed',evidence:'persistence.test: value survives reload'}]}));
+    await service.beginStage(run.id,token);await assert.rejects(async ()=>await finish('','b'.repeat(40)),/Current commit/);
+    const completed=await finish();assert.equal(completed.status,'review');
     assert.equal(completed.acceptance?.results.length,1);
-    const events=service.detail(run.id).events;
+    const events=(await service.detail(run.id)).events;
     assert.ok(events.some(e=>e.kind==='routing'));assert.ok(events.some(e=>e.kind==='acceptance'));
     assert.equal(completed.settings.maxAgentCalls,settings().maxAgentCalls);
-    assert.equal(app.taskService.getTaskCard(task.id).status,'review');
-  } finally {app.close();}
+    assert.equal((await app.taskService.getTaskCard(task.id)).status,'review');
+  } finally {await app.close();}
 });
 
 test('changed requirements resume through router in the same checkout, including an obsolete Doctor repair request', async () => {
   for (const repair of [false, true]) {
-    const app=createContainer({config:{dbPath:':memory:'},logger:new SilentLogger()});
+    const app=await createContainer({config:{dbPath:':memory:'},logger:new SilentLogger()});
     try {
-      const service=app.automationService;service.configure(settings());
-      const task=app.taskService.createTask({title:'Clarified while writing',description:'Original scope'});
-      const queued=service.enqueue(task.id);const run=service.claim('fixture')!;const token=run.leaseToken!;
+      const service=app.automationService;await service.configure(settings());
+      const task=await app.taskService.createTask({title:'Clarified while writing',description:'Original scope'});
+      const queued=await service.enqueue(task.id);const run=(await service.claim('fixture'))!;const token=run.leaseToken!;
       const checkout={repositoryRoot:'/project',worktreePath:'/saved-worktree',baseSha:'b'.repeat(40),dependencyMode:'isolated'};
-      service.checkout(run.id,token,checkout);
-      const finish=(plan='')=>service.completeStage(run.id,token,{verdict:'pass',summary:'Stage complete',plan},`sat/${run.id}`,'a'.repeat(40));
-      service.beginStage(run.id,token);finish(JSON.stringify(decision()));
-      service.beginStage(run.id,token);finish('# Original plan');
-      service.beginStage(run.id,token);
-      app.taskService.updateTask({id:task.id,description:'Original scope plus evidence requirement',actor:'user'});
-      assert.throws(()=>finish(),/Requirements changed after routing/);
-      service.fail(run.id,token,'Requirements changed after routing; restart the run.');
-      const before=service.detail(run.id).run;
+      await service.checkout(run.id,token,checkout);
+      const finish=async (plan='')=>await service.completeStage(run.id,token,{verdict:'pass',summary:'Stage complete',plan},`sat/${run.id}`,'a'.repeat(40));
+      await service.beginStage(run.id,token);await finish(JSON.stringify(decision()));
+      await service.beginStage(run.id,token);await finish('# Original plan');
+      await service.beginStage(run.id,token);
+      await app.taskService.updateTask({id:task.id,description:'Original scope plus evidence requirement',actor:'user'});
+      await assert.rejects(async ()=>await finish(),/Requirements changed after routing/);
+      await service.fail(run.id,token,'Requirements changed after routing; restart the run.');
+      const before=(await service.detail(run.id)).run;
       const fix=await service.diagnoseFix(run.id);
       assert.equal(fix.action,'retry_stage');assert.match(fix.title,/маршрутизацию/);
-      const resumed=repair ? service.resume(run.id,undefined,undefined,true) : await service.applyFix(run.id);
+      const resumed=repair ? (await service.resume(run.id,undefined,undefined,true)) : await service.applyFix(run.id);
       assert.equal(resumed.id,queued.id);assert.equal(resumed.stage,0);assert.equal(resumed.revision,before.revision+1);
       assert.equal(resumed.routing,undefined);assert.equal(resumed.acceptance,undefined);assert.equal(resumed.doctorRepair,undefined);
       assert.deepEqual(resumed.checkout,before.checkout);assert.equal(resumed.branch,before.branch);assert.equal(resumed.commitSha,before.commitSha);
       assert.deepEqual(resumed.usageAttempts,before.usageAttempts);assert.deepEqual(resumed.settings,before.settings);
-      const current=service.claim('fixture')!;
-      service.beginStage(run.id,current.leaseToken!);
-      const rerouted=service.completeStage(run.id,current.leaseToken!,{verdict:'pass',summary:'Rerouted',plan:JSON.stringify(decision())},`sat/${run.id}`,'c'.repeat(40));
+      const current=(await service.claim('fixture'))!;
+      await service.beginStage(run.id,current.leaseToken!);
+      const rerouted=await service.completeStage(run.id,current.leaseToken!,{verdict:'pass',summary:'Rerouted',plan:JSON.stringify(decision())},`sat/${run.id}`,'c'.repeat(40));
       assert.equal(rerouted.routing?.sourceDescription,'Original scope plus evidence requirement');
       assert.equal(rerouted.stage,1);
-      service.beginStage(run.id,current.leaseToken!);
-      service.completeStage(run.id,current.leaseToken!,{verdict:'pass',summary:'Replanned',plan:'# Updated plan including evidence'},`sat/${run.id}`,'c'.repeat(40));
-      service.beginStage(run.id,current.leaseToken!);
-      assert.equal(service.detail(run.id).run.stage,2);
-    } finally { app.close(); }
+      await service.beginStage(run.id,current.leaseToken!);
+      await service.completeStage(run.id,current.leaseToken!,{verdict:'pass',summary:'Replanned',plan:'# Updated plan including evidence'},`sat/${run.id}`,'c'.repeat(40));
+      await service.beginStage(run.id,current.leaseToken!);
+      assert.equal((await service.detail(run.id)).run.stage,2);
+    } finally { await app.close(); }
   }
 });
 
-test('manual future profile choice during router execution wins over the router proposal',()=>{
-  const app=createContainer({config:{dbPath:':memory:'},logger:new SilentLogger()});
+test('manual future profile choice during router execution wins over the router proposal',async ()=>{
+  const app=await createContainer({config:{dbPath:':memory:'},logger:new SilentLogger()});
   try {
-    const service=app.automationService;service.configure(settings());
-    const task=app.taskService.createTask({title:'Manual model choice',description:'Fixed requirements'});
-    service.enqueue(task.id);const run=service.claim('fixture')!;const token=run.leaseToken!;
-    service.beginStage(run.id,token);
-    service.changeStageProfile(run.id,2,'alternate','human-selected-model');
-    const result=service.completeStage(run.id,token,{verdict:'pass',summary:'Routed',plan:JSON.stringify(decision())},`sat/${run.id}`,'a'.repeat(40));
+    const service=app.automationService;await service.configure(settings());
+    const task=await app.taskService.createTask({title:'Manual model choice',description:'Fixed requirements'});
+    await service.enqueue(task.id);const run=(await service.claim('fixture'))!;const token=run.leaseToken!;
+    await service.beginStage(run.id,token);
+    await service.changeStageProfile(run.id,2,'alternate','human-selected-model');
+    const result=await service.completeStage(run.id,token,{verdict:'pass',summary:'Routed',plan:JSON.stringify(decision())},`sat/${run.id}`,'a'.repeat(40));
     assert.deepEqual(result.routing?.decision.assignments,[]);
     assert.equal(TaskRouting.profile(result.settings,2,result.routing).model,'human-selected-model');
-  } finally {app.close();}
+  } finally {await app.close();}
 });
-test('requirements changed while router is running cannot be published as a current decision',()=>{
-  const app=createContainer({config:{dbPath:':memory:'},logger:new SilentLogger()});
+test('requirements changed while router is running cannot be published as a current decision',async ()=>{
+  const app=await createContainer({config:{dbPath:':memory:'},logger:new SilentLogger()});
   try {
-    const service=app.automationService;service.configure(settings());
-    const task=app.taskService.createTask({title:'Race with clarification',description:'Old scope'});
-    service.enqueue(task.id);const run=service.claim('fixture')!;service.beginStage(run.id,run.leaseToken!);
-    app.taskService.updateTask({id:task.id,description:'New scope',actor:'user'});
-    assert.throws(()=>service.completeStage(run.id,run.leaseToken!,{verdict:'pass',summary:'Old proposal',plan:JSON.stringify(decision())},`sat/${run.id}`,'a'.repeat(40)),/Requirements changed/);
-  } finally {app.close();}
+    const service=app.automationService;await service.configure(settings());
+    const task=await app.taskService.createTask({title:'Race with clarification',description:'Old scope'});
+    await service.enqueue(task.id);const run=(await service.claim('fixture'))!;await service.beginStage(run.id,run.leaseToken!);
+    await app.taskService.updateTask({id:task.id,description:'New scope',actor:'user'});
+    await assert.rejects(async ()=>await service.completeStage(run.id,run.leaseToken!,{verdict:'pass',summary:'Old proposal',plan:JSON.stringify(decision())},`sat/${run.id}`,'a'.repeat(40)),/Requirements changed/);
+  } finally {await app.close();}
 });
 
-for (const withTester of [true, false]) test(`acceptance with tester=${withTester} links checks and PNGs of the same attempt and SHA`, () => {
+for (const withTester of [true, false]) test(`acceptance with tester=${withTester} links checks and PNGs of the same attempt and SHA`, async () => {
   const pngBytes = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+X2dIAAAAASUVORK5CYII=', 'base64');
   const pngDataUrl = `data:image/png;base64,${pngBytes.toString('base64')}`;
   const digest = createHash('sha256').update(pngDataUrl).digest('hex');
@@ -143,33 +143,33 @@ for (const withTester of [true, false]) test(`acceptance with tester=${withTeste
       ],
     },
   });
-  const app = createContainer({ config: { dbPath: ':memory:' }, logger: new SilentLogger() });
+  const app = await createContainer({ config: { dbPath: ':memory:' }, logger: new SilentLogger() });
   try {
     const service = app.automationService;
     const cfg = settings();
-    service.configure(cfg);
-    const legacy = service.enqueue(app.taskService.createTask({title: 'Previously queued'}).id);
+    await service.configure(cfg);
+    const legacy = await service.enqueue((await app.taskService.createTask({title: 'Previously queued'})).id);
     if (!withTester) cfg.pipeline = cfg.pipeline.filter(id => id !== 'tester');
-    service.configure(cfg);
-    assert.ok(service.detail(legacy.id).run.settings.pipeline.includes('tester'));
-    service.dequeue(legacy.id);
-    const task = app.taskService.createTask({ title: 'Evidence check task', description: 'Verify criterion source' });
-    service.enqueue(task.id);
-    const run = service.claim('test-worker')!;
+    await service.configure(cfg);
+    assert.ok((await service.detail(legacy.id)).run.settings.pipeline.includes('tester'));
+    await service.dequeue(legacy.id);
+    const task = await app.taskService.createTask({ title: 'Evidence check task', description: 'Verify criterion source' });
+    await service.enqueue(task.id);
+    const run = (await service.claim('test-worker'))!;
     const token = run.leaseToken!;
     const sha = 'c'.repeat(40);
     const fp = checkFingerprint(cfg.checks);
-    const finish = (plan = '', checkIds?: string[], criterionImages?: string[]) =>
-      service.completeStage(run.id, token, { verdict: 'pass', summary: 'ok', plan }, `sat/${run.id}`, sha, undefined, false, checkIds, criterionImages);
+    const finish = async (plan = '', checkIds?: string[], criterionImages?: string[]) =>
+      await service.completeStage(run.id, token, { verdict: 'pass', summary: 'ok', plan }, `sat/${run.id}`, sha, undefined, false, checkIds, criterionImages);
 
     // router -> analyst -> developer
-    service.beginStage(run.id, token); finish(JSON.stringify(browserDecision()));
-    service.beginStage(run.id, token); finish('# Plan\n1. Build and test.');
-    if (withTester) { service.beginStage(run.id, token); finish(); }
+    await service.beginStage(run.id, token); await finish(JSON.stringify(browserDecision()));
+    await service.beginStage(run.id, token); await finish('# Plan\n1. Build and test.');
+    if (withTester) { await service.beginStage(run.id, token); await finish(); }
 
     const acceptanceStage = withTester ? 3 : 2;
-    service.beginStage(run.id, token);
-    const recordCheck = (check: {
+    await service.beginStage(run.id, token);
+    const recordCheck = async (check: {
       id: string; sha: string; browserResults?: { criterionId: string; action: string; assertion: string; actual: string; screenshot: string; imageDigest: string }[];
     }) => {
       const base = {
@@ -177,11 +177,11 @@ for (const withTester of [true, false]) test(`acceptance with tester=${withTeste
         revision: 0, sha: check.sha, fingerprint: fp, position: 0, command: cfg.checks[0].command, args: cfg.checks[0].args,
         at: new Date().toISOString(),
       };
-      service.checkExecution(run.id, token, { ...base, outcome: { kind: 'unknown' } }, true);
-      service.checkExecution(run.id, token, { ...base, outcome: { kind: 'exit', code: 0 }, browserResults: check.browserResults }, false);
+      await service.checkExecution(run.id, token, { ...base, outcome: { kind: 'unknown' } }, true);
+      await service.checkExecution(run.id, token, { ...base, outcome: { kind: 'exit', code: 0 }, browserResults: check.browserResults }, false);
     };
     // Record check from wrong SHA: must NOT link to criterion
-    recordCheck({ id: '11111111-1111-4111-8111-111111111111', sha: 'd'.repeat(40) });
+    await recordCheck({ id: '11111111-1111-4111-8111-111111111111', sha: 'd'.repeat(40) });
     // Record valid check for current SHA with browserResult matching pngBytes
     const validCheck = {
       id: '22222222-2222-4222-8222-222222222222', sha,
@@ -190,10 +190,10 @@ for (const withTester of [true, false]) test(`acceptance with tester=${withTeste
         screenshot: '.sat/screenshots/ui.png', imageDigest: digest,
       }],
     };
-    recordCheck(validCheck);
+    await recordCheck(validCheck);
 
     // The optional legacy tester may supply text-only unit evidence. The writer must link a verified check.
-    const afterReport = finish(
+    const afterReport = await finish(
       JSON.stringify({
         results: [
           { id: 'AC-1', status: 'passed', evidence: 'unit assertion', ...(withTester ? {} : { checkPosition: 0 }) },
@@ -210,34 +210,34 @@ for (const withTester of [true, false]) test(`acceptance with tester=${withTeste
     assert.equal(ac2?.source?.checkId, validCheck.id);
     assert.equal(ac2?.source?.sha, sha);
     assert.ok(ac2?.source?.browser?.imageUrl, 'Browser criterion source must include saved PNG URL');
-    service.beginStage(run.id, token); assert.equal(finish().status, 'review');
-  } finally { app.close(); }
+    await service.beginStage(run.id, token); assert.equal((await finish()).status, 'review');
+  } finally { await app.close(); }
 });
 
-test('a routed writer retries the current stage when a claimed pass has no check evidence', () => {
-  const app = createContainer({ config: { dbPath: ':memory:' }, logger: new SilentLogger() });
+test('a routed writer retries the current stage when a claimed pass has no check evidence', async () => {
+  const app = await createContainer({ config: { dbPath: ':memory:' }, logger: new SilentLogger() });
   try {
     const service = app.automationService;
     const cfg = settings();
-    service.configure({ ...cfg, pipeline: cfg.pipeline.filter(id => id !== 'tester') });
-    const task = app.taskService.createTask({ title: 'Missing evidence', description: 'Persist a value' });
-    service.enqueue(task.id);
-    const run = service.claim('fixture')!;
-    const finish = (plan: string) => {
-      service.beginStage(run.id, run.leaseToken!);
-      return service.completeStage(run.id, run.leaseToken!, { verdict: 'pass', summary: 'ok', plan }, `sat/${run.id}`, 'a'.repeat(40));
+    await service.configure({ ...cfg, pipeline: cfg.pipeline.filter(id => id !== 'tester') });
+    const task = await app.taskService.createTask({ title: 'Missing evidence', description: 'Persist a value' });
+    await service.enqueue(task.id);
+    const run = (await service.claim('fixture'))!;
+    const finish = async (plan: string) => {
+      await service.beginStage(run.id, run.leaseToken!);
+      return await service.completeStage(run.id, run.leaseToken!, { verdict: 'pass', summary: 'ok', plan }, `sat/${run.id}`, 'a'.repeat(40));
     };
-    finish(JSON.stringify(decision()));
-    finish('1. Add the persistence test.');
-    const result = finish(JSON.stringify({ results: [{ id: 'AC-1', status: 'passed', checkPosition: 0, evidence: 'claimed green' }] }));
+    await finish(JSON.stringify(decision()));
+    await finish('1. Add the persistence test.');
+    const result = await finish(JSON.stringify({ results: [{ id: 'AC-1', status: 'passed', checkPosition: 0, evidence: 'claimed green' }] }));
     assert.equal(result.stage, 2);
     assert.equal(result.revision, 1);
     assert.equal(result.acceptance?.results[0].status, 'failed');
     assert.match(result.summary, /AC-1.*worker check evidence/);
-  } finally { app.close(); }
+  } finally { await app.close(); }
 });
 
-test('router validates estimatedFileCount and unlocks required decomposition for complex tasks after routing', () => {
+test('router validates estimatedFileCount and unlocks required decomposition for complex tasks after routing', async () => {
   const config = settings();
   const parsed = TaskRouting.parse(JSON.stringify({ ...decision(), estimatedFileCount: 6 }), config, 0);
   assert.equal(parsed.estimatedFileCount, 6);
@@ -246,17 +246,17 @@ test('router validates estimatedFileCount and unlocks required decomposition for
   assert.throws(() => TaskRouting.parse(JSON.stringify({ ...decision(), estimatedFileCount: -1 }), config, 0), /Invalid router decision/);
   assert.throws(() => TaskRouting.parse(JSON.stringify({ ...decision(), estimatedFileCount: 2.5 }), config, 0), /Invalid router decision/);
 
-  const app = createContainer({ config: { dbPath: ':memory:' }, logger: new SilentLogger() });
+  const app = await createContainer({ config: { dbPath: ':memory:' }, logger: new SilentLogger() });
   try {
     const service = app.automationService;
-    service.configure(config);
-    const task = app.taskService.createTask({ title: 'Complex routed task', type: 'task', description: 'Touches 6+ modules' });
-    const queued = service.enqueue(task.id);
+    await service.configure(config);
+    const task = await app.taskService.createTask({ title: 'Complex routed task', type: 'task', description: 'Touches 6+ modules' });
+    const queued = await service.enqueue(task.id);
     assert.equal(queued.decompositionAllowed, false, 'Before routing, normal task has decompositionAllowed=false');
-    const run = service.claim('router-worker')!;
+    const run = (await service.claim('router-worker'))!;
     const token = run.leaseToken!;
-    service.beginStage(run.id, token);
-    const afterRouter = service.completeStage(run.id, token, {
+    await service.beginStage(run.id, token);
+    const afterRouter = await service.completeStage(run.id, token, {
       verdict: 'pass',
       summary: 'Routed as complex',
       plan: JSON.stringify({ ...decision(), complexity: 'complex', estimatedFileCount: 6 }),
@@ -265,8 +265,8 @@ test('router validates estimatedFileCount and unlocks required decomposition for
     assert.equal(afterRouter.routing?.decision.estimatedFileCount, 6);
 
     // Empty decomposition on required complex task must throw recoverable validation error
-    service.beginStage(run.id, token);
-    assert.throws(() => service.completeStage(run.id, token, {
+    await service.beginStage(run.id, token);
+    await assert.rejects(async () => await service.completeStage(run.id, token, {
       verdict: 'pass',
       summary: 'No split',
       plan: '# Single plan',
@@ -274,11 +274,11 @@ test('router validates estimatedFileCount and unlocks required decomposition for
     }, `sat/${run.id}`, 'a'.repeat(40)), /декомпозиции/);
 
     // Questions verdict still works normally without decomposition
-    const asked = service.completeStage(run.id, token, {
+    const asked = await service.completeStage(run.id, token, {
       verdict: 'questions',
       summary: 'Need clarification',
       questions: ['Clarify scope?'],
     }, `sat/${run.id}`, 'a'.repeat(40));
     assert.equal(asked.status, 'waiting');
-  } finally { app.close(); }
+  } finally { await app.close(); }
 });

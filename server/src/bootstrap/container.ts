@@ -39,15 +39,16 @@ export interface AppContainer {
   readonly imageService: ImageService;
   /** WorkspaceManager — переключение между пространствами. */
   readonly workspaceManager: WorkspaceManager;
-  close(): void;
+  close(): Promise<void>;
 }
 
-export function createContainer(options: ContainerOptions = {}): AppContainer {
+export async function createContainer(options: ContainerOptions = {}): Promise<AppContainer> {
   const logger = options.logger ?? new StderrLogger('tracker');
   const baseConfig = loadConfig(options.config ?? {});
 
   const manager = new WorkspaceManager(baseConfig, logger, options);
 
+  await manager.initialize();
   return {
     get automationService() { return manager.active.automationService; },
     get config() { return manager.active.config; },
@@ -62,7 +63,7 @@ export function createContainer(options: ContainerOptions = {}): AppContainer {
     get backupService() { return manager.active.backupService; },
     get imageService() { return manager.active.imageService; },
     workspaceManager: manager,
-    close: () => manager.close(),
+    close: async () => await manager.close(),
   };
 }
 

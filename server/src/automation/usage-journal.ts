@@ -1,6 +1,5 @@
 import { executeAsync, statements, type Plan } from '../db/repository-plan.js';
 import type { SqlDatabase } from '../db/sql-database.js';
-import { McpUsageTracker } from './mcp-usage.js';
 
 const cursor = 'usage_journal_v1';
 const tool = /^(?:Antigravity|Model API) tool call_mcp_tool(?: \(([\w.-]{1,128})\/([\w.-]{1,180})\))?: (завершён\.|ошибка(?: — .*|\.))$/;
@@ -8,8 +7,8 @@ const codex = /^MCP ([\w.-]{1,100})\/([\w.-]{1,100}): (завершён\.|оши
 const file = /^Antigravity tool read_file \((?:.*\/)?\.sat\/skills\/[\w-]+\/([\w-]{1,80})-v\d+\.md(?::\d+)?\): завершён\.$/;
 const read = /^Model API tool read_skill \(([\w-]{1,80})\): завершён\.$/;
 
-export function ensureAccessSchema(db: SqlDatabase): void {
-  db.exec(`CREATE TABLE IF NOT EXISTS skill_access_events (
+export async function ensureAccessSchema(db: SqlDatabase): Promise<void> {
+  await db.exec(`CREATE TABLE IF NOT EXISTS skill_access_events (
       event_id INTEGER NOT NULL, skill_id TEXT NOT NULL, kind TEXT NOT NULL,
       PRIMARY KEY(event_id, skill_id, kind))`);
 }
@@ -18,8 +17,6 @@ type Entry = { id: number; run_id: string; task_id: string; at: string; kind: st
 
 /** The journal is durable even for interrupted stages. Index only terminal lines, once per workspace. */
 export function indexUsageJournal(db: SqlDatabase): Promise<void> {
-  ensureAccessSchema(db);
-  new McpUsageTracker(db);
   return executeAsync(db, indexEntries(), true);
 }
 

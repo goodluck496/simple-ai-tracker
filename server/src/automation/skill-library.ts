@@ -142,14 +142,14 @@ export function validateSkillContent(content: string): void {
 export class SkillLibrary {
   constructor(private readonly store: () => { db: SqlDatabase; repos: Repositories }) {}
 
-  public list(): SkillSummary[] {
-    const stored: SkillSummary[] | null = JSON.parse(this.store().repos.meta.get(INDEX) ?? 'null');
+  public async list(): Promise<SkillSummary[]> {
+    const stored: SkillSummary[] | null = JSON.parse((await this.store().repos.meta.get(INDEX)) ?? 'null');
     if (!stored) return STARTER_SKILLS.map(({ content, ...summary }) => summary);
     return stored.map(item => ({ ...item, ...skillProvenance(item) }));
   }
 
-  public read({ id, version }: SkillReference): LibrarySkill {
-    const stored = this.store().repos.meta.get(`agent_skill:${id}:${version}`);
+  public async read({ id, version }: SkillReference): Promise<LibrarySkill> {
+    const stored = await this.store().repos.meta.get(`agent_skill:${id}:${version}`);
     if (stored) {
       const parsed = JSON.parse(stored) as LibrarySkill;
       return { ...parsed, ...skillProvenance(parsed) };
@@ -159,7 +159,7 @@ export class SkillLibrary {
     return { ...starter, origin: 'builtin' };
   }
 
-  public save(input: unknown, id?: string): LibrarySkill {
+  public async save(input: unknown, id?: string): Promise<LibrarySkill> {
     const draft = input as Partial<LibrarySkill> | null;
     const field = (value: unknown, max: number): value is string => typeof value === 'string' && !!value.trim() && value.length <= max;
     if (!field(draft?.name, SKILL_LIMITS.name)) throw new TrackerError('VALIDATION_FAILED', `Укажите название навыка (до ${SKILL_LIMITS.name} символов).`);
@@ -180,14 +180,14 @@ export class SkillLibrary {
     const draftSourceUrl = draft.sourceUrl;
     const draftVersion = draft.version;
     const { db, repos } = this.store();
-    return db.transaction(() => {
-      const index = this.list();
+    return await db.transaction(async () => {
+      const index = await this.list();
       const old = index.find(skill => skill.id === id);
       if (id && !old) throw new TrackerError('SKILL_NOT_FOUND', 'Навык не найден.');
       if (old && old.version !== draftVersion) throw new TrackerError('CONFLICT', 'Навык уже изменён. Откройте актуальную версию.');
       let preservedSourceUrl = old?.sourceUrl;
       if (old && preservedSourceUrl === undefined && draftSourceUrl === undefined) {
-        const previousRaw = repos.meta.get(`agent_skill:${old.id}:${old.version}`);
+        const previousRaw = await repos.meta.get(`agent_skill:${old.id}:${old.version}`);
         if (previousRaw) preservedSourceUrl = (JSON.parse(previousRaw) as LibrarySkill).sourceUrl;
       }
       const sourceUrl = draftSourceUrl !== undefined ? draftSourceUrl : preservedSourceUrl;
@@ -201,14 +201,14 @@ export class SkillLibrary {
         ...provenance,
       };
       const { content: _content, ...summary } = skill;
-      repos.meta.set(`agent_skill:${skill.id}:${skill.version}`, JSON.stringify(skill));
-      repos.meta.set(INDEX, JSON.stringify(old ? index.map(item => item.id === id ? summary : item) : [...index, summary]));
+      await repos.meta.set(`agent_skill:${skill.id}:${skill.version}`, JSON.stringify(skill));
+      await repos.meta.set(INDEX, JSON.stringify(old ? index.map(item => item.id === id ? summary : item) : [...index, summary]));
       return skill;
     });
   }
 
-  public versions(bindings: SkillBinding[]): SkillReference[] {
-    const index = this.list();
+  public async versions(bindings: SkillBinding[]): Promise<SkillReference[]> {
+    const index = await this.list();
     return bindings.map(({ skillId }) => {
       const skill = index.find(item => item.id === skillId);
       if (!skill) throw new TrackerError('VALIDATION_FAILED', 'Неизвестный навык проекта: ' + skillId);

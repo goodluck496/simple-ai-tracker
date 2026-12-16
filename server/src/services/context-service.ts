@@ -96,8 +96,8 @@ const DECISION_EVENT_TYPES = new Set([
 export class ContextService {
   public constructor(private readonly taskService: TaskService) {}
 
-  public build(taskId: string): AgentContextPack {
-    const card = this.taskService.getTaskCard(taskId);
+  public async build(taskId: string): Promise<AgentContextPack> {
+    const card = await this.taskService.getTaskCard(taskId);
 
     const openQuestions: ContextQuestion[] = card.questions
       .filter((question) => question.isOpen)
@@ -132,7 +132,7 @@ export class ContextService {
     for (const link of card.links) {
       const isOutgoing = link.taskId === card.id;
       const otherId = isOutgoing ? link.linkedTaskId : link.taskId;
-      const other = this.taskService.getSummary(otherId);
+      const other = await this.taskService.getSummary(otherId);
       if (!other) continue;
       const relation = isOutgoing ? link.relation : invertRelation(link.relation);
       const key = `${relation}:${otherId}`;

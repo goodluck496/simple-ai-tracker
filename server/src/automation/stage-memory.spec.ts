@@ -26,40 +26,40 @@ test('checkpoints accept bounded prose, reject code/diff/raw output and bound co
   assert.doesNotMatch(JSON.stringify(packet), /RAW_OUTPUT|old fact/);
 });
 
-test('checkpoint MCP persistence is lease/attempt fenced and deduplicated across resume', () => {
-  const app = createContainer({ config: { dbPath: ':memory:' }, logger: new SilentLogger() });
+test('checkpoint MCP persistence is lease/attempt fenced and deduplicated across resume', async () => {
+  const app = await createContainer({ config: { dbPath: ':memory:' }, logger: new SilentLogger() });
   try {
     const service = app.automationService;
-    service.configure({ ...structuredClone(DEFAULT_AUTOMATION_SETTINGS), repositoryPath: '/fixture',
+    await service.configure({ ...structuredClone(DEFAULT_AUTOMATION_SETTINGS), repositoryPath: '/fixture',
       connections: [{ id: 'n', label: 'Native', kind: 'native', supportsImages: false }],
       agents: [{ id: 'analyst', role: 'analyst', runner: 'antigravity', model: 'fixture', connectionId: 'n', instructions: '' }], pipeline: ['analyst'] });
-    const task = app.taskService.createTask({ title: 'Checkpoint fixture' });
-    const queued = service.enqueue(task.id);
-    const run = service.claim('worker')!;
-    const attempt = service.beginStage(run.id, run.leaseToken!);
+    const task = await app.taskService.createTask({ title: 'Checkpoint fixture' });
+    const queued = await service.enqueue(task.id);
+    const run = (await service.claim('worker'))!;
+    const attempt = await service.beginStage(run.id, run.leaseToken!);
     const update = { key: 'a'.repeat(64), conversationId: 'session-1', note };
-    assert.throws(() => service.checkpoint(run.id, 'wrong-lease', attempt, update), /lease/);
-    service.checkpoint(run.id, run.leaseToken!, attempt, update);
-    service.checkpoint(run.id, run.leaseToken!, attempt, update);
-    service.usage(run.id, run.leaseToken!, attempt, { inputTokens: 100, outputTokens: 10, source: 'antigravity-json', reportedRequests: 3, missingRequests: 0 }, false);
-    assert.equal(service.detail(run.id).events.filter(event => event.kind === 'checkpoint').length, 1);
-    assert.throws(() => service.checkpoint(run.id, run.leaseToken!, attempt, { ...update, conversationId: 'other-session' }), /conversation changed/);
-    service.fail(run.id, run.leaseToken!, 'fixture interruption');
-    service.resume(queued.id);
-    const resumed = service.claim('worker-2')!;
+    await assert.rejects(async () => await service.checkpoint(run.id, 'wrong-lease', attempt, update), /lease/);
+    await service.checkpoint(run.id, run.leaseToken!, attempt, update);
+    await service.checkpoint(run.id, run.leaseToken!, attempt, update);
+    await service.usage(run.id, run.leaseToken!, attempt, { inputTokens: 100, outputTokens: 10, source: 'antigravity-json', reportedRequests: 3, missingRequests: 0 }, false);
+    assert.equal((await service.detail(run.id)).events.filter(event => event.kind === 'checkpoint').length, 1);
+    await assert.rejects(async () => await service.checkpoint(run.id, run.leaseToken!, attempt, { ...update, conversationId: 'other-session' }), /conversation changed/);
+    await service.fail(run.id, run.leaseToken!, 'fixture interruption');
+    await service.resume(queued.id);
+    const resumed = (await service.claim('worker-2'))!;
     assert.equal(resumed.stageMemory?.conversationId, 'session-1');
     assert.deepEqual(resumed.stageMemory?.note, note);
-    const nextAttempt = service.beginStage(run.id, resumed.leaseToken!);
-    assert.throws(() => service.checkpoint(run.id, run.leaseToken!, attempt, update), /lease/);
-    assert.throws(() => service.checkpoint(run.id, resumed.leaseToken!, attempt, update), /inactive agent/);
-    service.checkpoint(run.id, resumed.leaseToken!, nextAttempt, update);
-    assert.equal(service.detail(run.id).events.filter(event => event.kind === 'checkpoint').length, 1);
-    service.checkpoint(run.id, resumed.leaseToken!, nextAttempt, { key: 'b'.repeat(64), conversationId: 'session-2', note });
-    assert.equal(service.detail(run.id).run.stageMemory?.conversationId, 'session-2');
-    assert.equal(service.detail(run.id).events.filter(event => event.kind === 'checkpoint').length, 2);
-    service.usage(run.id, resumed.leaseToken!, nextAttempt, { inputTokens: 100, outputTokens: 10, source: 'antigravity-json', reportedRequests: 3, missingRequests: 0 }, false);
-    service.usage(run.id, resumed.leaseToken!, nextAttempt, { inputTokens: 90, outputTokens: 9, source: 'antigravity-json', reportedRequests: 1, missingRequests: 0 }, true);
-    assert.equal(service.detail(run.id).run.usageAttempts!.at(-1)!.finished, true);
-    assert.equal(service.detail(run.id).run.usageAttempts!.at(-1)!.usage!.inputTokens, 90, 'Final aggregate replaces partial records');
-  } finally { app.close(); }
+    const nextAttempt = await service.beginStage(run.id, resumed.leaseToken!);
+    await assert.rejects(async () => await service.checkpoint(run.id, run.leaseToken!, attempt, update), /lease/);
+    await assert.rejects(async () => await service.checkpoint(run.id, resumed.leaseToken!, attempt, update), /inactive agent/);
+    await service.checkpoint(run.id, resumed.leaseToken!, nextAttempt, update);
+    assert.equal((await service.detail(run.id)).events.filter(event => event.kind === 'checkpoint').length, 1);
+    await service.checkpoint(run.id, resumed.leaseToken!, nextAttempt, { key: 'b'.repeat(64), conversationId: 'session-2', note });
+    assert.equal((await service.detail(run.id)).run.stageMemory?.conversationId, 'session-2');
+    assert.equal((await service.detail(run.id)).events.filter(event => event.kind === 'checkpoint').length, 2);
+    await service.usage(run.id, resumed.leaseToken!, nextAttempt, { inputTokens: 100, outputTokens: 10, source: 'antigravity-json', reportedRequests: 3, missingRequests: 0 }, false);
+    await service.usage(run.id, resumed.leaseToken!, nextAttempt, { inputTokens: 90, outputTokens: 9, source: 'antigravity-json', reportedRequests: 1, missingRequests: 0 }, true);
+    assert.equal((await service.detail(run.id)).run.usageAttempts!.at(-1)!.finished, true);
+    assert.equal((await service.detail(run.id)).run.usageAttempts!.at(-1)!.usage!.inputTokens, 90, 'Final aggregate replaces partial records');
+  } finally { await app.close(); }
 });

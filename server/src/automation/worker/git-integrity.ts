@@ -152,7 +152,7 @@ export class GitIntegrity {
     worktree: string,
     signal: AbortSignal,
   ): Promise<void> {
-    const coordinator = new RuntimeCoordinator(path.join(common, 'sat-runtime', 'coordination.sqlite'));
+    const coordinator = new RuntimeCoordinator(path.join(common, 'sat-runtime', 'coordination.json'));
     const lease = await coordinator.acquire('git-worktree-config', signal);
     try {
       const enabled = (await gitOptional(executor, ['config', '--local', '--get', 'extensions.worktreeConfig'], repository, signal))?.trim().toLowerCase();

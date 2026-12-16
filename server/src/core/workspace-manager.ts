@@ -1,3 +1,6 @@
+import { McpUsageTracker } from '../automation/mcp-usage.js';
+import { SkillUsageTracker } from '../automation/skill-usage.js';
+import { ensureAccessSchema } from '../automation/usage-journal.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
@@ -54,7 +57,7 @@ const WORKSPACE_NAME_RE = /^[a-z0-9][a-z0-9-_]{0,49}$/i;
  */
 export class WorkspaceManager {
   private registry: WorkspaceRegistry;
-  private activeContainer: ActiveContainer;
+  private activeContainer!: ActiveContainer;
   private readonly scope = new AsyncLocalStorage<ActiveContainer>();
   private readonly containers = new Map<string, ActiveContainer>();
   private readonly dataDir: string;
@@ -80,7 +83,10 @@ export class WorkspaceManager {
     if (!this.registry.workspaces.some((workspace) => workspace.name === this.registry.current)) {
       throw new TrackerError('WORKSPACE_NOT_FOUND', 'Configured SAT_WORKSPACE does not exist.');
     }
-    this.activeContainer = this.buildContainer(this.registry.current);
+  }
+
+  public async initialize(): Promise<void> {
+    this.activeContainer = (await this.buildContainer(this.registry.current));
     this.containers.set(this.registry.current, this.activeContainer);
   }
 
@@ -95,13 +101,15 @@ export class WorkspaceManager {
   }
 
   /** Pin an asynchronous request to one workspace for its entire lifetime. */
-  public within<T>(name: string, action: () => T): T {
+  public async within<T>(name: string, action: () => T): Promise<T> {
     this.get(name);
     let container = this.containers.get(name);
     if (!container) {
-      container = this.buildContainer(name);
+      container = (await this.buildContainer(name));
       this.containers.set(name, container);
     }
+    const prefix = await container.repos.meta.get('id_prefix');
+    if (prefix) Object.assign(container.config, {idPrefix: prefix});
     return this.scope.run(container, action);
   }
 
@@ -120,7 +128,7 @@ export class WorkspaceManager {
   }
 
   /** Создать новое пространство (БД создаётся при первом обращении). */
-  create(name: string, label?: string, idPrefix = this.baseConfig.idPrefix): WorkspaceInfo {
+  async create(name: string, label?: string, idPrefix = this.baseConfig.idPrefix): Promise<WorkspaceInfo> {
     this.refreshRegistry();
     const prefix = this.validatePrefix(idPrefix);
     if (typeof name !== 'string' || (label !== undefined && typeof label !== 'string')) {
@@ -144,7 +152,7 @@ export class WorkspaceManager {
     }
 
     // Create the DB file immediately (runs migrations)
-    this.openWorkspaceDb(ws, prefix);
+    await this.openWorkspaceDb(ws, prefix);
     this.registry.workspaces.push(ws);
     this.saveRegistry();
 
@@ -153,7 +161,7 @@ export class WorkspaceManager {
   }
 
   /** Rename the display label without changing task/worker/storage identity. */
-  public renameLabel(name: string, label: string, idPrefix?: string, background?: WorkspaceBackground | null): WorkspaceInfo {
+  public async renameLabel(name: string, label: string, idPrefix?: string, background?: WorkspaceBackground | null): Promise<WorkspaceInfo> {
     const current = this.get(name);
     const prefix = idPrefix === undefined ? undefined : this.validatePrefix(idPrefix);
     if (typeof label !== 'string' || !label.trim() || label.trim().length > 100 || /[\u0000-\u001f\u007f]/.test(label)) {
@@ -165,11 +173,14 @@ export class WorkspaceManager {
     const renamed = { ...current, label: label.trim(), ...(background !== undefined ? { background: background ?? undefined } : {}) };
     this.registry.workspaces = this.registry.workspaces.map(ws => ws.name === name ? renamed : ws);
     this.saveRegistry();
-    if (prefix !== undefined) this.within(name, () => this.active.repos.meta.set('id_prefix', prefix));
+    if (prefix !== undefined) await this.within(name, async () => {
+      await this.active.repos.meta.set('id_prefix', prefix);
+      Object.assign(this.active.config, {idPrefix: prefix});
+    });
     return renamed;
   }
 
-  public prefix(name: string): string { return this.within(name, () => this.active.config.idPrefix); }
+  public async prefix(name: string): Promise<string> { return await this.within(name, () => this.active.config.idPrefix); }
 
   private validatePrefix(value: string): string {
     if (typeof value !== 'string' || !/^[A-Za-z][A-Za-z0-9_]{0,19}$/.test(value.trim())) {
@@ -179,13 +190,13 @@ export class WorkspaceManager {
   }
 
   /** Переключить активное пространство. */
-  activate(name: string): WorkspaceInfo {
+  async activate(name: string): Promise<WorkspaceInfo> {
     const ws = this.get(name);
     if (name === this.registry.current) return ws;
 
     this.logger.info('Переключение пространства', { from: this.registry.current, to: name });
 
-    const next = this.containers.get(name) ?? this.buildContainer(name);
+    const next = this.containers.get(name) ?? (await this.buildContainer(name));
     this.containers.set(name, next);
     this.registry.current = name;
     this.saveRegistry();
@@ -214,14 +225,14 @@ export class WorkspaceManager {
   }
 
   /** Пересобрать текущий контейнер (например, после смену workspace извне). */
-  rebuild(): void {
-    this.activeContainer.close();
-    this.activeContainer = this.buildContainer(this.registry.current);
+  async rebuild(): Promise<void> {
+    await this.activeContainer.close();
+    this.activeContainer = (await this.buildContainer(this.registry.current));
     this.containers.set(this.registry.current, this.activeContainer);
   }
 
-  close(): void {
-    for (const container of this.containers.values()) container.close();
+  async close(): Promise<void> {
+    for (const container of this.containers.values()) await container.close();
     this.containers.clear();
   }
 
@@ -255,16 +266,16 @@ export class WorkspaceManager {
   }
 
   /** Open the workspace DB (creates file + runs migrations if needed). */
-  private openWorkspaceDb(ws: WorkspaceInfo, prefix: string): void {
-    const db = this.postgres ? new PostgresDatabase(ws.name, true) : new NodeSqliteDatabase({ file: ws.dbPath });
+  private async openWorkspaceDb(ws: WorkspaceInfo, prefix: string): Promise<void> {
+    const db = this.postgres ? await PostgresDatabase.open(ws.name, true) : new NodeSqliteDatabase({ file: ws.dbPath });
     try {
-      new MigrationRunner(db, this.logger).run();
-      createRepositories(db).meta.set('id_prefix', prefix);
-    } finally { db.close(); }
+      await new MigrationRunner(db, this.logger).run();
+      await createRepositories(db).meta.set('id_prefix', prefix);
+    } finally { await db.close(); }
   }
 
   /** Build all services against a specific workspace's DB. */
-  private buildContainer(workspaceName: string): ActiveContainer {
+  private async buildContainer(workspaceName: string): Promise<ActiveContainer> {
     const dbPath = this.dbPathFor(workspaceName);
     const backupDir = this.backupDirFor(workspaceName);
 
@@ -276,24 +287,29 @@ export class WorkspaceManager {
     };
 
     const db = workspaceName === 'default' && this.options.db
-      ? this.options.db : this.postgres ? new PostgresDatabase(workspaceName) : new NodeSqliteDatabase({ file: config.dbPath });
-    if (!this.options.skipMigrations) new MigrationRunner(db, this.logger).run();
+      ? this.options.db : this.postgres ? await PostgresDatabase.open(workspaceName) : new NodeSqliteDatabase({ file: config.dbPath });
+    if (!this.options.skipMigrations) await new MigrationRunner(db, this.logger).run();
 
     const repos = createRepositories(db);
+    if (!this.options.skipMigrations && !this.postgres) {
+      await new McpUsageTracker(db).ensureSchema();
+      await new SkillUsageTracker(db).ensureSchema();
+      await ensureAccessSchema(db);
+    }
 
     // Preserve ID prefix per workspace
-    db.transaction(() => {
-      if (!repos.meta.get('id_prefix')) {
+    await db.transaction(async () => {
+      if (!(await repos.meta.get('id_prefix'))) {
         // Legacy databases may already contain project IDs but no prefix metadata.
-        const first = repos.taskQueries.listSummaries({ limit: 1 })[0];
+        const first = (await repos.taskQueries.listSummaries({ limit: 1 }))[0];
         const existing = first?.id.match(/^(.+)-\d+$/)?.[1];
-        repos.meta.set('id_prefix', existing ?? this.baseConfig.idPrefix);
+        await repos.meta.set('id_prefix', existing ?? this.baseConfig.idPrefix);
       }
     });
     // Other API/MCP/worker processes may change this setting while we stay open.
-    const finalConfig: TrackerConfig = { ...config, get idPrefix() { return repos.meta.get('id_prefix') ?? config.idPrefix; } };
-    if (!repos.meta.get('created_at')) {
-      repos.meta.set('created_at', systemClock.now());
+    const finalConfig: TrackerConfig = { ...config, idPrefix: (await repos.meta.get('id_prefix')) ?? config.idPrefix };
+    if (!(await repos.meta.get('created_at'))) {
+      await repos.meta.set('created_at', systemClock.now());
     }
 
     const clock = this.options.clock ?? systemClock;
@@ -305,13 +321,14 @@ export class WorkspaceManager {
     const backupService = new BackupService(finalConfig, db, clock, this.logger);
     const imageService = new ImageService(finalConfig, this.logger);
     const runs = new AgentRunRepository(db);
-    const shared = () => this.within('default', () => this.active);
+    const common = workspaceName === 'default' ? { db, repos } : (await this.within('default', () => this.active));
+    const shared = () => common;
     const library = new SkillLibrary(shared);
     const projectTeam = new ProjectTeamSettings(repos.meta, shared);
-    const improvements = new ImprovementService(runs, taskService, workspaceName, () => projectTeam.read().settings.improvementFeatureId);
+    const improvements = new ImprovementService(runs, taskService, workspaceName, async () => (await projectTeam.read()).settings.improvementFeatureId);
     const automationService = new AutomationService(runs, repos, taskService, clock, workspaceName, imageService, improvements, library, projectTeam);
-    taskService.onQuestionsAnswered = (taskId) => automationService.handleQuestionsAnswered(taskId);
-    taskService.onTaskChanged = (taskId, reason) => automationService.handleTaskChanged(taskId, reason);
+    taskService.onQuestionsAnswered = async (taskId) => await automationService.handleQuestionsAnswered(taskId);
+    taskService.onTaskChanged = async (taskId, reason) => await automationService.handleTaskChanged(taskId, reason);
 
     return {
       config: finalConfig,
@@ -325,7 +342,7 @@ export class WorkspaceManager {
       backupService,
       imageService,
       automationService,
-      close: () => db.close(),
+      close: async () => await db.close(),
     };
   }
 
@@ -393,5 +410,5 @@ export interface ActiveContainer {
   readonly verificationService: VerificationService;
   readonly backupService: BackupService;
   readonly imageService: ImageService;
-  close(): void;
+  close(): Promise<void>;
 }

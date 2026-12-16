@@ -17,30 +17,30 @@ export class MigrationRunner {
     private readonly migrations: readonly Migration[] = MIGRATIONS,
   ) {}
 
-  public run(): MigrationResult {
-    const from = this.db.getSchemaVersion();
+  public async run(): Promise<MigrationResult> {
+    const from = await this.db.getSchemaVersion();
     const pending = [...this.migrations]
       .filter((migration) => migration.version > from)
       .sort((a, b) => a.version - b.version);
 
     const applied: string[] = [];
     for (const migration of pending) {
-      const changed = this.db.transaction(() => {
+      const changed = await this.db.transaction(async () => {
         // Another API/MCP process may have migrated while this process waited for the write lock.
-        if (this.db.getSchemaVersion() >= migration.version) return false;
+        if ((await this.db.getSchemaVersion()) >= migration.version) return false;
         if (this.db.location === 'postgres') {
           if (!migration.postgres) throw Error('Missing PostgreSQL migration ' + migration.version);
-          this.db.exec(migration.postgres);
+          await this.db.exec(migration.postgres);
         } else {
-          this.db.exec(migration.sql);
+          await this.db.exec(migration.sql);
           if (migration.name === 'run-columns') {
             const update = this.db.prepare('UPDATE agent_runs SET lease_token_hash=? WHERE id=?');
-            for (const row of this.db.prepare("SELECT id, payload ->> '$.leaseToken' AS token FROM agent_runs").all<{id:string;token:string|null}>()) {
-              if (row.token) update.run([createHash('sha256').update(row.token).digest('hex'),row.id]);
+            for (const row of (await this.db.prepare("SELECT id, payload ->> '$.leaseToken' AS token FROM agent_runs").all<{id:string;token:string|null}>())) {
+              if (row.token) await update.run([createHash('sha256').update(row.token).digest('hex'),row.id]);
             }
           }
         }
-        this.db.setSchemaVersion(migration.version);
+        await this.db.setSchemaVersion(migration.version);
         return true;
       });
       if (!changed) continue;
@@ -48,7 +48,7 @@ export class MigrationRunner {
       this.logger?.info('Применена миграция схемы', { version: migration.version, name: migration.name });
     }
 
-    const to = this.db.getSchemaVersion();
+    const to = await this.db.getSchemaVersion();
     return { from, to, applied };
   }
 

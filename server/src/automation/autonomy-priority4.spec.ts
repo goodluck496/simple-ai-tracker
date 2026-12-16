@@ -7,10 +7,10 @@ import { SilentLogger } from '../core/logger.js';
 import { NotificationOutbox, type NotificationChannel, type NotificationEvent } from './notification-outbox.js';
 
 test('SAT-120: NotificationOutbox coalesces burst events, respects quiet hours, and delivers idempotently', async () => {
-  const app = createContainer({ config: { dbPath: ':memory:' }, logger: new SilentLogger() });
+  const app = await createContainer({ config: { dbPath: ':memory:' }, logger: new SilentLogger() });
   try {
     const outbox = new NotificationOutbox(app.db);
-    const e1 = outbox.enqueue({
+    const e1 = await outbox.enqueue({
       kind: 'task.questions_asked',
       taskId: 'SAT-120',
       title: 'Question 1',
@@ -18,7 +18,7 @@ test('SAT-120: NotificationOutbox coalesces burst events, respects quiet hours, 
       link: '?task=SAT-120',
       now: '2026-12-13T10:00:00.000Z',
     });
-    const e2 = outbox.enqueue({
+    const e2 = await outbox.enqueue({
       kind: 'task.questions_asked',
       taskId: 'SAT-120',
       title: 'Question 2',
@@ -27,7 +27,7 @@ test('SAT-120: NotificationOutbox coalesces burst events, respects quiet hours, 
       now: '2026-12-13T10:00:30.000Z',
     });
     assert.equal(e1.id, e2.id, 'events within 60s for same task+kind must coalesce');
-    assert.equal(outbox.listPending().length, 1);
+    assert.equal((await outbox.listPending()).length, 1);
 
     const sent: { event: NotificationEvent; key: string }[] = [];
     const channel: NotificationChannel = {
@@ -55,9 +55,9 @@ test('SAT-120: NotificationOutbox coalesces burst events, respects quiet hours, 
     assert.equal(sent.length, 1);
     assert.equal(sent[0].event.title, 'Question 2');
     assert.equal(sent[0].key, `${e1.id}:telegram:chat-1`);
-    assert.equal(outbox.listPending().length, 0);
+    assert.equal((await outbox.listPending()).length, 0);
   } finally {
-    app.close();
+    await app.close();
   }
 });
 

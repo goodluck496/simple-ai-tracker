@@ -21,8 +21,8 @@ export function registerAdminRoutes(router: Router, app: AppContainer): void {
     });
   });
 
-  router.post('/api/admin/backup', ({ res }) => {
-    const backup = app.backupService.create('manual');
+  router.post('/api/admin/backup', async ({ res }) => {
+    const backup = await app.backupService.create('manual');
     const removed = app.backupService.prune(app.config.backupKeep);
     sendJson(res, 201, { backup, removedByRotation: removed, keep: app.config.backupKeep });
   });

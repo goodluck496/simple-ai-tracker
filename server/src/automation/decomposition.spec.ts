@@ -112,11 +112,11 @@ test('Decomposition.applyDraftEdges allows removing redundant edge when transiti
   assert.throws(() => Decomposition.applyDraftEdges(withoutDirect, [{ from: 'A', to: 'B' }, { from: 'B', to: 'C' }, { from: 'C', to: 'A' }]), /Цикл/);
 });
 
-test('published DAG draft releases lease and exposes zero claimable children until confirmed', () => {
-  const app = createContainer({ config: { dbPath: ':memory:' }, logger: new SilentLogger() });
+test('published DAG draft releases lease and exposes zero claimable children until confirmed', async () => {
+  const app = await createContainer({ config: { dbPath: ':memory:' }, logger: new SilentLogger() });
   try {
     const roles: AgentRole[] = ['analyst', 'developer', 'reviewer'];
-    app.automationService.configure({
+    await app.automationService.configure({
       ...structuredClone(DEFAULT_AUTOMATION_SETTINGS),
       repositoryPath: '/project',
       connections: [{ id: 'n', label: 'Native', kind: 'native', supportsImages: false }],
@@ -124,11 +124,11 @@ test('published DAG draft releases lease and exposes zero claimable children unt
       pipeline: roles,
       checks: [{ command: 'npm', args: ['test'] }],
     });
-    const feature = app.taskService.createTask({ title: 'Decomposed feature', type: 'feature', description: 'Build two independent parts' });
-    const queued = app.automationService.enqueue(feature.id);
-    const run = app.automationService.claim('worker-1')!;
-    app.automationService.beginStage(run.id, run.leaseToken!);
-    const afterAnalyst = app.automationService.completeStage(run.id, run.leaseToken!, {
+    const feature = await app.taskService.createTask({ title: 'Decomposed feature', type: 'feature', description: 'Build two independent parts' });
+    const queued = await app.automationService.enqueue(feature.id);
+    const run = (await app.automationService.claim('worker-1'))!;
+    await app.automationService.beginStage(run.id, run.leaseToken!);
+    const afterAnalyst = await app.automationService.completeStage(run.id, run.leaseToken!, {
       verdict: 'pass',
       summary: 'Draft ready',
       plan: '# Feature plan\n1. Part A and Part B.',
@@ -141,10 +141,10 @@ test('published DAG draft releases lease and exposes zero claimable children unt
     assert.equal(afterAnalyst.status, 'waiting');
     assert.equal(afterAnalyst.leaseToken, null);
     assert.equal(afterAnalyst.dag?.phase, 'draft');
-    assert.equal(app.taskService.getTaskCard(feature.id).subtasks.length, 0);
-    assert.equal(app.automationService.claim('worker-2'), null, 'Unconfirmed draft must not dispatch children');
-    assert.equal(app.automationService.getTaskDag(feature.id)?.dag.nodes.length, 2);
+    assert.equal((await app.taskService.getTaskCard(feature.id)).subtasks.length, 0);
+    assert.equal((await app.automationService.claim('worker-2')), null, 'Unconfirmed draft must not dispatch children');
+    assert.equal((await app.automationService.getTaskDag(feature.id))?.dag.nodes.length, 2);
   } finally {
-    app.close();
+    await app.close();
   }
 });

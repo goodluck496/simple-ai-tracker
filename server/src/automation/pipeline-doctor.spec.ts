@@ -33,10 +33,10 @@ test('provider usage limit gives an access recovery plan instead of a code repai
 });
 
 test('pipeline doctor creates proposed fix and handles apply/discard', async () => {
-  const app = createContainer({ config: { dbPath: ':memory:' }, logger: new SilentLogger() });
+  const app = await createContainer({ config: { dbPath: ':memory:' }, logger: new SilentLogger() });
   try {
-    const task = app.taskService.createTask({ title: 'Doctor fixture' });
-    app.automationService.configure({
+    const task = await app.taskService.createTask({ title: 'Doctor fixture' });
+    await app.automationService.configure({
       ...structuredClone(DEFAULT_AUTOMATION_SETTINGS),
       repositoryPath: '/fixture',
       connections: [{ id: 'n', label: 'Native', kind: 'native', supportsImages: false }],
@@ -46,9 +46,9 @@ test('pipeline doctor creates proposed fix and handles apply/discard', async () 
       pipeline: ['a1'],
       checks: [{ command: 'node', args: ['--version'] }],
     });
-    const run = app.automationService.enqueue(task.id);
-    const claimed = app.automationService.claim('fixture-worker')!;
-    app.automationService.fail(claimed.id, claimed.leaseToken!, 'TypeScript build failed: ts(2304) Cannot find name AuthOptions');
+    const run = await app.automationService.enqueue(task.id);
+    const claimed = (await app.automationService.claim('fixture-worker'))!;
+    await app.automationService.fail(claimed.id, claimed.leaseToken!, 'TypeScript build failed: ts(2304) Cannot find name AuthOptions');
 
     // Diagnose directly
     const fix = await app.automationService.diagnoseFix(run.id);
@@ -56,26 +56,26 @@ test('pipeline doctor creates proposed fix and handles apply/discard', async () 
     assert.match(fix.title, /синтаксиса|компиляции/);
     assert.ok(fix.explanation.includes('компиляции'));
 
-    const detailWithFix = app.automationService.detail(run.id);
+    const detailWithFix = await app.automationService.detail(run.id);
     assert.ok(detailWithFix.run.proposedFix);
     assert.equal(detailWithFix.item?.proposedFix?.id, fix.id);
 
     // Discard fix
     const discarded = await app.automationService.discardFix(run.id);
     assert.equal(discarded.proposedFix, null);
-    assert.equal(app.automationService.detail(run.id).run.proposedFix, null);
+    assert.equal((await app.automationService.detail(run.id)).run.proposedFix, null);
   } finally {
-    app.close();
+    await app.close();
   }
 });
 
-test('local connection preset automatically sets trustedExecution on new runs', () => {
-  const app = createContainer({ config: { dbPath: ':memory:' }, logger: new SilentLogger() });
+test('local connection preset automatically sets trustedExecution on new runs', async () => {
+  const app = await createContainer({ config: { dbPath: ':memory:' }, logger: new SilentLogger() });
   try {
-    const task = app.taskService.createTask({ title: 'Local model fixture' });
+    const task = await app.taskService.createTask({ title: 'Local model fixture' });
     assert.equal(task.trustedExecution, false);
 
-    app.automationService.configure({
+    await app.automationService.configure({
       ...structuredClone(DEFAULT_AUTOMATION_SETTINGS),
       repositoryPath: '/fixture',
       connections: [
@@ -88,30 +88,30 @@ test('local connection preset automatically sets trustedExecution on new runs', 
       checks: [{ command: 'node', args: ['--version'] }],
     });
 
-    const run = app.automationService.enqueue(task.id);
+    const run = await app.automationService.enqueue(task.id);
     assert.equal(run.trustedExecution, true, 'Run with local model must have trustedExecution enabled automatically');
   } finally {
-    app.close();
+    await app.close();
   }
 });
 
 test('doctor queues a fresh repair in the saved worktree with the existing budget', async () => {
-  const app = createContainer({ config: { dbPath: ':memory:' }, logger: new SilentLogger() });
+  const app = await createContainer({ config: { dbPath: ':memory:' }, logger: new SilentLogger() });
   try {
-    const task = app.taskService.createTask({ title: 'Repair fixture' });
+    const task = await app.taskService.createTask({ title: 'Repair fixture' });
     const service = app.automationService;
-    service.configure({
+    await service.configure({
       ...structuredClone(DEFAULT_AUTOMATION_SETTINGS), repositoryPath: '/fixture', maxRevisions: 1,
       connections: [{ id: 'n', label: 'Native', kind: 'native', supportsImages: false }],
       agents: [{ id: 'dev', role: 'developer', runner: 'codex', connectionId: 'n', model: 'fixture', instructions: '' }],
       pipeline: ['dev'], checks: [{ command: 'node', args: ['--version'] }],
     });
-    const run = service.enqueue(task.id);
-    const owned = service.claim('fixture-worker')!;
+    const run = await service.enqueue(task.id);
+    const owned = (await service.claim('fixture-worker'))!;
     const checkout = { repositoryRoot: '/fixture', worktreePath: '/fixture-worktree', baseSha: 'b'.repeat(40), dependencyMode: 'isolated' };
-    service.checkout(run.id, owned.leaseToken!, checkout);
-    service.beginStage(run.id, owned.leaseToken!);
-    service.fail(run.id, owned.leaseToken!, 'TypeScript build failed: ts(2304) Cannot find name AuthOptions');
+    await service.checkout(run.id, owned.leaseToken!, checkout);
+    await service.beginStage(run.id, owned.leaseToken!);
+    await service.fail(run.id, owned.leaseToken!, 'TypeScript build failed: ts(2304) Cannot find name AuthOptions');
     assert.equal((await service.diagnoseFix(run.id)).action, 'repair_stage');
     const queued = await service.applyFix(run.id);
     assert.equal(queued.status, 'queued');
@@ -120,12 +120,12 @@ test('doctor queues a fresh repair in the saved worktree with the existing budge
     assert.equal(queued.usageAttempts?.length, 1);
     assert.match(queued.doctorRepair?.diagnostic ?? '', /AuthOptions/);
     await assert.rejects(service.applyFix(run.id), /Нет предложенного исправления/);
-    const repair = service.claim('fixture-worker')!;
-    const failed = service.completeStage(run.id, repair.leaseToken!, { verdict: 'changes_requested', summary: 'Check still fails' }, 'sat/fixture', 'c'.repeat(40), undefined, true);
+    const repair = (await service.claim('fixture-worker'))!;
+    const failed = await service.completeStage(run.id, repair.leaseToken!, { verdict: 'changes_requested', summary: 'Check still fails' }, 'sat/fixture', 'c'.repeat(40), undefined, true);
     assert.equal(failed.status, 'failed');
     assert.equal(failed.doctorRepair, undefined);
   } finally {
-    app.close();
+    await app.close();
   }
 });
 

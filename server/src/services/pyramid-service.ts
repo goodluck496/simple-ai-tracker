@@ -1,3 +1,4 @@
+import { asyncList } from '../core/async-list.js';
 import crypto from 'node:crypto';
 import type { SqlDatabase } from '../db/sql-database.js';
 import { TrackerError } from '../core/errors.js';
@@ -662,18 +663,18 @@ const SAT_SEED_LAYERS: readonly SeedLayerDef[] = [
 export class PyramidService {
   constructor(private readonly db: SqlDatabase) {}
 
-  public getRoadmap(workspaceName: string): PyramidRoadmap {
-    this.ensureMetaAndAutoSeed(workspaceName);
-    const meta = this.db.prepare('SELECT title, vision, seeded FROM roadmap_meta WHERE id = 1').get<MetaRow>() ?? {
+  public async getRoadmap(workspaceName: string): Promise<PyramidRoadmap> {
+    await this.ensureMetaAndAutoSeed(workspaceName);
+    const meta = (await this.db.prepare('SELECT title, vision, seeded FROM roadmap_meta WHERE id = 1').get<MetaRow>()) ?? {
       title: 'Архитектурная пирамида',
       vision: '',
       seeded: 0,
     };
 
-    const layerRows = this.db
+    const layerRows = await this.db
       .prepare('SELECT id, level, title, subtitle, color FROM roadmap_layers ORDER BY level ASC, id ASC')
       .all<LayerRow>();
-    const blockRows = this.db
+    const blockRows = await this.db
       .prepare(
         'SELECT id, layer_id, title, description, position, manual_status, tags_json, depends_on_json, task_ids_json FROM roadmap_blocks ORDER BY position ASC, id ASC',
       )
@@ -692,7 +693,7 @@ export class PyramidService {
       };
     });
 
-    const taskMap = this.loadTasksByIds(Array.from(allTaskIds));
+    const taskMap = await this.loadTasksByIds(Array.from(allTaskIds));
     const layerById = new Map(layerRows.map((layer) => [layer.id, layer]));
     const blockById = new Map(parsedBlocks.map((entry) => [entry.row.id, entry]));
 
@@ -824,35 +825,35 @@ export class PyramidService {
     };
   }
 
-  public updateMeta(workspaceName: string, input: UpdatePyramidMetaInput): PyramidRoadmap {
-    this.ensureMetaAndAutoSeed(workspaceName);
-    const current = this.db.prepare('SELECT title, vision FROM roadmap_meta WHERE id = 1').get<MetaRow>();
+  public async updateMeta(workspaceName: string, input: UpdatePyramidMetaInput): Promise<PyramidRoadmap> {
+    await this.ensureMetaAndAutoSeed(workspaceName);
+    const current = await this.db.prepare('SELECT title, vision FROM roadmap_meta WHERE id = 1').get<MetaRow>();
     const title = typeof input.title === 'string' && input.title.trim() ? input.title.trim() : (current?.title ?? 'Архитектурная пирамида');
     const vision = typeof input.vision === 'string' ? input.vision.trim() : (current?.vision ?? '');
-    this.db.prepare('UPDATE roadmap_meta SET title = ?, vision = ? WHERE id = 1').run([title, vision]);
-    return this.getRoadmap(workspaceName);
+    await this.db.prepare('UPDATE roadmap_meta SET title = ?, vision = ? WHERE id = 1').run([title, vision]);
+    return await this.getRoadmap(workspaceName);
   }
 
-  public createLayer(workspaceName: string, input: CreatePyramidLayerInput): PyramidRoadmap {
-    this.ensureMetaAndAutoSeed(workspaceName);
+  public async createLayer(workspaceName: string, input: CreatePyramidLayerInput): Promise<PyramidRoadmap> {
+    await this.ensureMetaAndAutoSeed(workspaceName);
     const title = input.title?.trim();
     if (!title) throw new TrackerError('VALIDATION_FAILED', 'Название слоя обязательно.');
 
-    const maxLevelRow = this.db.prepare('SELECT COALESCE(MAX(level), 0) AS max_level FROM roadmap_layers').get<{ max_level: number }>();
+    const maxLevelRow = await this.db.prepare('SELECT COALESCE(MAX(level), 0) AS max_level FROM roadmap_layers').get<{ max_level: number }>();
     const level = typeof input.level === 'number' && Number.isFinite(input.level) ? Math.max(1, Math.round(input.level)) : (maxLevelRow?.max_level ?? 0) + 1;
     const id = `layer-${crypto.randomBytes(4).toString('hex')}`;
     const subtitle = input.subtitle?.trim() ?? '';
     const color = input.color?.trim() || '#3b82f6';
 
-    this.db
+    await this.db
       .prepare('INSERT INTO roadmap_layers (id, level, title, subtitle, color) VALUES (?, ?, ?, ?, ?)')
       .run([id, level, title, subtitle, color]);
-    return this.getRoadmap(workspaceName);
+    return await this.getRoadmap(workspaceName);
   }
 
-  public updateLayer(workspaceName: string, layerId: string, input: UpdatePyramidLayerInput): PyramidRoadmap {
-    this.ensureMetaAndAutoSeed(workspaceName);
-    const existing = this.db.prepare('SELECT id, level, title, subtitle, color FROM roadmap_layers WHERE id = ?').get<LayerRow>([layerId]);
+  public async updateLayer(workspaceName: string, layerId: string, input: UpdatePyramidLayerInput): Promise<PyramidRoadmap> {
+    await this.ensureMetaAndAutoSeed(workspaceName);
+    const existing = await this.db.prepare('SELECT id, level, title, subtitle, color FROM roadmap_layers WHERE id = ?').get<LayerRow>([layerId]);
     if (!existing) throw new TrackerError('ROADMAP_NOT_FOUND', `Слой ${layerId} не найден.`);
 
     const title = typeof input.title === 'string' && input.title.trim() ? input.title.trim() : existing.title;
@@ -860,33 +861,33 @@ export class PyramidService {
     const color = typeof input.color === 'string' && input.color.trim() ? input.color.trim() : existing.color;
     const level = typeof input.level === 'number' && Number.isFinite(input.level) ? Math.max(1, Math.round(input.level)) : existing.level;
 
-    this.db
+    await this.db
       .prepare('UPDATE roadmap_layers SET title = ?, subtitle = ?, color = ?, level = ? WHERE id = ?')
       .run([title, subtitle, color, level, layerId]);
-    return this.getRoadmap(workspaceName);
+    return await this.getRoadmap(workspaceName);
   }
 
-  public deleteLayer(workspaceName: string, layerId: string): PyramidRoadmap {
-    this.ensureMetaAndAutoSeed(workspaceName);
-    this.db.transaction(() => {
-      const blocksInLayer = this.db.prepare('SELECT id FROM roadmap_blocks WHERE layer_id = ?').all<{ id: string }>([layerId]);
+  public async deleteLayer(workspaceName: string, layerId: string): Promise<PyramidRoadmap> {
+    await this.ensureMetaAndAutoSeed(workspaceName);
+    await this.db.transaction(async () => {
+      const blocksInLayer = await this.db.prepare('SELECT id FROM roadmap_blocks WHERE layer_id = ?').all<{ id: string }>([layerId]);
       const removedIds = new Set(blocksInLayer.map((b) => b.id));
-      this.db.prepare('DELETE FROM roadmap_layers WHERE id = ?').run([layerId]);
+      await this.db.prepare('DELETE FROM roadmap_layers WHERE id = ?').run([layerId]);
       if (removedIds.size > 0) {
-        this.cleanupRemovedDependencies(removedIds);
+        await this.cleanupRemovedDependencies(removedIds);
       }
     });
-    return this.getRoadmap(workspaceName);
+    return await this.getRoadmap(workspaceName);
   }
 
-  public createBlock(workspaceName: string, input: CreatePyramidBlockInput): PyramidRoadmap {
-    this.ensureMetaAndAutoSeed(workspaceName);
+  public async createBlock(workspaceName: string, input: CreatePyramidBlockInput): Promise<PyramidRoadmap> {
+    await this.ensureMetaAndAutoSeed(workspaceName);
     const title = input.title?.trim();
     if (!title) throw new TrackerError('VALIDATION_FAILED', 'Название блока обязательно.');
-    const layer = this.db.prepare('SELECT id FROM roadmap_layers WHERE id = ?').get<{ id: string }>([input.layerId]);
+    const layer = await this.db.prepare('SELECT id FROM roadmap_layers WHERE id = ?').get<{ id: string }>([input.layerId]);
     if (!layer) throw new TrackerError('ROADMAP_NOT_FOUND', `Слой ${input.layerId} не найден.`);
 
-    const maxPosRow = this.db
+    const maxPosRow = await this.db
       .prepare('SELECT COALESCE(MAX(position), -1) AS max_pos FROM roadmap_blocks WHERE layer_id = ?')
       .get<{ max_pos: number }>([input.layerId]);
     const position = (maxPosRow?.max_pos ?? -1) + 1;
@@ -897,7 +898,7 @@ export class PyramidService {
     const dependsOn = Array.from(new Set((input.dependsOn ?? []).filter((d) => typeof d === 'string' && d.trim().length > 0 && d !== id)));
     const taskIds = Array.from(new Set((input.taskIds ?? []).map((t) => t.trim()).filter(Boolean)));
 
-    this.db
+    await this.db
       .prepare(
         'INSERT INTO roadmap_blocks (id, layer_id, title, description, position, manual_status, tags_json, depends_on_json, task_ids_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
       )
@@ -913,12 +914,12 @@ export class PyramidService {
         JSON.stringify(taskIds),
       ]);
 
-    return this.getRoadmap(workspaceName);
+    return await this.getRoadmap(workspaceName);
   }
 
-  public updateBlock(workspaceName: string, blockId: string, input: UpdatePyramidBlockInput): PyramidRoadmap {
-    this.ensureMetaAndAutoSeed(workspaceName);
-    const existing = this.db
+  public async updateBlock(workspaceName: string, blockId: string, input: UpdatePyramidBlockInput): Promise<PyramidRoadmap> {
+    await this.ensureMetaAndAutoSeed(workspaceName);
+    const existing = await this.db
       .prepare(
         'SELECT id, layer_id, title, description, position, manual_status, tags_json, depends_on_json, task_ids_json FROM roadmap_blocks WHERE id = ?',
       )
@@ -939,11 +940,11 @@ export class PyramidService {
       ? Array.from(new Set(input.taskIds.map((t) => t.trim()).filter(Boolean)))
       : parseJsonStringArray(existing.task_ids_json);
 
-    if (input.dependsOn && this.wouldCreateCycle(blockId, dependsOn)) {
+    if (input.dependsOn && (await this.wouldCreateCycle(blockId, dependsOn))) {
       throw new TrackerError('VALIDATION_FAILED', 'Обнаружена циклическая зависимость между блоками пирамиды.');
     }
 
-    this.db
+    await this.db
       .prepare(
         'UPDATE roadmap_blocks SET layer_id = ?, title = ?, description = ?, manual_status = ?, tags_json = ?, depends_on_json = ?, task_ids_json = ? WHERE id = ?',
       )
@@ -958,28 +959,28 @@ export class PyramidService {
         blockId,
       ]);
 
-    return this.getRoadmap(workspaceName);
+    return await this.getRoadmap(workspaceName);
   }
 
-  public deleteBlock(workspaceName: string, blockId: string): PyramidRoadmap {
-    this.ensureMetaAndAutoSeed(workspaceName);
-    this.db.transaction(() => {
-      this.db.prepare('DELETE FROM roadmap_blocks WHERE id = ?').run([blockId]);
-      this.cleanupRemovedDependencies(new Set([blockId]));
+  public async deleteBlock(workspaceName: string, blockId: string): Promise<PyramidRoadmap> {
+    await this.ensureMetaAndAutoSeed(workspaceName);
+    await this.db.transaction(async () => {
+      await this.db.prepare('DELETE FROM roadmap_blocks WHERE id = ?').run([blockId]);
+      await this.cleanupRemovedDependencies(new Set([blockId]));
     });
-    return this.getRoadmap(workspaceName);
+    return await this.getRoadmap(workspaceName);
   }
 
-  public seedTemplate(workspaceName: string, template: 'sat' | 'blank' = 'sat'): PyramidRoadmap {
-    this.db.transaction(() => {
-      this.db.prepare('DELETE FROM roadmap_blocks').run();
-      this.db.prepare('DELETE FROM roadmap_layers').run();
-      this.db.prepare('DELETE FROM roadmap_meta').run();
+  public async seedTemplate(workspaceName: string, template: 'sat' | 'blank' = 'sat'): Promise<PyramidRoadmap> {
+    await this.db.transaction(async () => {
+      await this.db.prepare('DELETE FROM roadmap_blocks').run();
+      await this.db.prepare('DELETE FROM roadmap_layers').run();
+      await this.db.prepare('DELETE FROM roadmap_meta').run();
 
       if (template === 'sat') {
-        this.insertSatSeed();
+        await this.insertSatSeed();
       } else {
-        this.db
+        await this.db
           .prepare('INSERT INTO roadmap_meta (id, title, vision, seeded) VALUES (1, ?, ?, ?)')
           .run([
             `Пирамида проекта: ${workspaceName}`,
@@ -988,30 +989,30 @@ export class PyramidService {
           ]);
       }
     });
-    return this.getRoadmap(workspaceName);
+    return await this.getRoadmap(workspaceName);
   }
 
-  private ensureMetaAndAutoSeed(workspaceName: string): void {
-    const meta = this.db.prepare('SELECT title, vision, seeded FROM roadmap_meta WHERE id = 1').get<MetaRow>();
+  private async ensureMetaAndAutoSeed(workspaceName: string): Promise<void> {
+    const meta = await this.db.prepare('SELECT title, vision, seeded FROM roadmap_meta WHERE id = 1').get<MetaRow>();
     if (meta) {
       // Автоматически обновляем старый v1 6-слойный шаблон на расширенный 12-слойный v2
-      if (meta.seeded === 1 && this.shouldAutoSeedSat(workspaceName)) {
-        const oldLayer = this.db
+      if (meta.seeded === 1 && (await this.shouldAutoSeedSat(workspaceName))) {
+        const oldLayer = await this.db
           .prepare("SELECT id FROM roadmap_layers WHERE id = 'layer-1-foundation'")
           .get<{ id: string }>();
         if (oldLayer) {
-          this.seedTemplate(workspaceName, 'sat');
+          await this.seedTemplate(workspaceName, 'sat');
         }
       }
       return;
     }
 
-    const shouldSeedSat = this.shouldAutoSeedSat(workspaceName);
-    this.db.transaction(() => {
+    const shouldSeedSat = await this.shouldAutoSeedSat(workspaceName);
+    await this.db.transaction(async () => {
       if (shouldSeedSat) {
-        this.insertSatSeed();
+        await this.insertSatSeed();
       } else {
-        this.db
+        await this.db
           .prepare('INSERT INTO roadmap_meta (id, title, vision, seeded) VALUES (1, ?, ?, ?)')
           .run([
             `Пирамида проекта: ${workspaceName}`,
@@ -1022,15 +1023,15 @@ export class PyramidService {
     });
   }
 
-  private shouldAutoSeedSat(workspaceName: string): boolean {
+  private async shouldAutoSeedSat(workspaceName: string): Promise<boolean> {
     const normalized = workspaceName.toLowerCase();
     if (normalized === 'default' || normalized === 'simple-ai-tracker') return true;
-    const satTask = this.db.prepare("SELECT id FROM tasks WHERE id LIKE 'SAT-%' LIMIT 1").get<{ id: string }>();
+    const satTask = await this.db.prepare("SELECT id FROM tasks WHERE id LIKE 'SAT-%' LIMIT 1").get<{ id: string }>();
     return Boolean(satTask);
   }
 
-  private insertSatSeed(): void {
-    this.db
+  private async insertSatSeed(): Promise<void> {
+    await this.db
       .prepare('INSERT INTO roadmap_meta (id, title, vision, seeded) VALUES (1, ?, ?, ?)')
       .run([SAT_SEED_TITLE, SAT_SEED_VISION, CURRENT_SAT_SEED_VERSION]);
 
@@ -1042,9 +1043,9 @@ export class PyramidService {
     );
 
     for (const layer of SAT_SEED_LAYERS) {
-      insertLayer.run([layer.id, layer.level, layer.title, layer.subtitle, layer.color]);
-      layer.blocks.forEach((block, index) => {
-        insertBlock.run([
+      await insertLayer.run([layer.id, layer.level, layer.title, layer.subtitle, layer.color]);
+      (await asyncList.forEach(layer.blocks, async (block, index) => {
+        await insertBlock.run([
           block.id,
           layer.id,
           block.title,
@@ -1055,15 +1056,15 @@ export class PyramidService {
           JSON.stringify(block.dependsOn),
           JSON.stringify(block.taskIds),
         ]);
-      });
+      }));
     }
   }
 
-  private loadTasksByIds(ids: readonly string[]): Map<string, TaskLookupRow> {
+  private async loadTasksByIds(ids: readonly string[]): Promise<Map<string, TaskLookupRow>> {
     const map = new Map<string, TaskLookupRow>();
     if (ids.length === 0) return map;
     const placeholders = ids.map(() => '?').join(', ');
-    const rows = this.db
+    const rows = await this.db
       .prepare(`SELECT id, title, status, type FROM tasks WHERE id IN (${placeholders})`)
       .all<TaskLookupRow>(ids);
     for (const row of rows) {
@@ -1072,20 +1073,20 @@ export class PyramidService {
     return map;
   }
 
-  private cleanupRemovedDependencies(removedIds: ReadonlySet<string>): void {
-    const rows = this.db.prepare('SELECT id, depends_on_json FROM roadmap_blocks').all<{ id: string; depends_on_json: string }>();
+  private async cleanupRemovedDependencies(removedIds: ReadonlySet<string>): Promise<void> {
+    const rows = await this.db.prepare('SELECT id, depends_on_json FROM roadmap_blocks').all<{ id: string; depends_on_json: string }>();
     const update = this.db.prepare('UPDATE roadmap_blocks SET depends_on_json = ? WHERE id = ?');
     for (const row of rows) {
       const deps = parseJsonStringArray(row.depends_on_json);
       const filtered = deps.filter((d) => !removedIds.has(d));
       if (filtered.length !== deps.length) {
-        update.run([JSON.stringify(filtered), row.id]);
+        await update.run([JSON.stringify(filtered), row.id]);
       }
     }
   }
 
-  private wouldCreateCycle(startId: string, newDeps: readonly string[]): boolean {
-    const rows = this.db.prepare('SELECT id, depends_on_json FROM roadmap_blocks').all<{ id: string; depends_on_json: string }>();
+  private async wouldCreateCycle(startId: string, newDeps: readonly string[]): Promise<boolean> {
+    const rows = await this.db.prepare('SELECT id, depends_on_json FROM roadmap_blocks').all<{ id: string; depends_on_json: string }>();
     const graph = new Map<string, string[]>();
     for (const row of rows) {
       graph.set(row.id, row.id === startId ? [...newDeps] : parseJsonStringArray(row.depends_on_json));

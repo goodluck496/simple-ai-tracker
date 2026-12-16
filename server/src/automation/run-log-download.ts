@@ -5,7 +5,7 @@ import type { AutomationService } from './automation-service.js';
 export class RunLogDownload {
   public constructor(private readonly service: AutomationService) {}
   public async send(id: string, response: ServerResponse): Promise<void> {
-    let events = this.service.logPage(id);
+    let events = await this.service.logPage(id);
     response.writeHead(200, { 'Content-Type': 'application/x-ndjson; charset=utf-8',
       'Content-Disposition': 'attachment; filename="execution-log.jsonl"', 'Cache-Control': 'no-store' });
     while (events.length && !response.destroyed) {
@@ -16,7 +16,7 @@ export class RunLogDownload {
           response.once('drain', done); response.once('close', done);
         });
       }
-      events = this.service.logPage(id, events.at(-1)!.id);
+      events = (await this.service.logPage(id, events.at(-1)!.id));
     }
     response.end();
   }

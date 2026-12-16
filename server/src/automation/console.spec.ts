@@ -81,20 +81,20 @@ test('progress buffer preserves ordinary JSON fragments and makes backlog loss e
 
 test('raw log download streams more than the preview window without losing long JSON and respects workspace scope', async () => {
   const root = mkdtempSync(path.join(os.tmpdir(), 'sat-log-'));
-  const app = createContainer({ config: { appRoot: root, dbPath: path.join(root, 'data', 'tracker.db') }, logger: new SilentLogger() });
+  const app = await createContainer({ config: { appRoot: root, dbPath: path.join(root, 'data', 'tracker.db') }, logger: new SilentLogger() });
   const server = createApiServer(app);
   try {
-    app.automationService.configure({ ...structuredClone(DEFAULT_AUTOMATION_SETTINGS), repositoryPath: '/fixture',
+    await app.automationService.configure({ ...structuredClone(DEFAULT_AUTOMATION_SETTINGS), repositoryPath: '/fixture',
       connections: [{ id: 'fixture', label: 'Fixture', kind: 'native', supportsImages: false }],
       agents: STANDARD_TEAM_ROLES.map((role) => ({ id: role, role, runner: 'codex', model: 'fixture', connectionId: 'fixture', instructions: '' })),
       pipeline: [...STANDARD_TEAM_ROLES], checks: [{ command: 'npm', args: ['test'] }] });
-    const task = app.taskService.createTask({ title: 'Fixture log' }); app.automationService.enqueue(task.id);
-    const run = app.automationService.claim('fixture')!;
+    const task = await app.taskService.createTask({ title: 'Fixture log' }); await app.automationService.enqueue(task.id);
+    const run = (await app.automationService.claim('fixture'))!;
     const long = JSON.stringify({ type: 'item.completed', item: { id: 'long', aggregated_output: 'я'.repeat(25000) + '\n', exit_code: 0 } }) + '\n';
-    app.automationService.progress(run.id, run.leaseToken!, long);
-    for (let i = 0; i < 210; i++) app.automationService.progress(run.id, run.leaseToken!, `line ${i}\n`);
-    assert.equal(app.automationService.detail(run.id).events.length, 200);
-    app.workspaceManager.create('other');
+    await app.automationService.progress(run.id, run.leaseToken!, long);
+    for (let i = 0; i < 210; i++) await app.automationService.progress(run.id, run.leaseToken!, `line ${i}\n`);
+    assert.equal((await app.automationService.detail(run.id)).events.length, 200);
+    await app.workspaceManager.create('other');
     await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
     const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
     const response = await fetch(`${base}/api/automation/runs/${run.id}/log`);
@@ -104,5 +104,5 @@ test('raw log download streams more than the preview window without losing long 
     assert.ok(all.length > 210); assert.equal(new Set(all.map((entry) => entry.id)).size, all.length);
     assert.equal(all.filter((entry) => entry.kind === 'progress').map((entry) => entry.text).join(''), long + Array.from({ length: 210 }, (_, i) => `line ${i}\n`).join(''));
     assert.equal((await fetch(`${base}/api/automation/runs/${run.id}/log`, { headers: { 'X-Tracker-Workspace': 'other' } })).status, 404);
-  } finally { server.closeAllConnections(); await new Promise<void>((resolve) => server.close(() => resolve())); app.close(); rmSync(root, { recursive: true, force: true }); }
+  } finally { server.closeAllConnections(); await new Promise<void>((resolve) => server.close(() => resolve())); await app.close(); rmSync(root, { recursive: true, force: true }); }
 });

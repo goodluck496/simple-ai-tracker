@@ -27,7 +27,7 @@ test('Task DAG executes parallel branches A||B concurrently in separate worktree
   await mkdir(repo);
   const executor = new ProcessExecutor();
   const git = (args: string[], cwd = repo) => executor.run({ command: 'git', args, cwd, signal: AbortSignal.timeout(30000) });
-  const app = createContainer({ config: { dbPath: ':memory:' }, logger: new SilentLogger() });
+  const app = await createContainer({ config: { dbPath: ':memory:' }, logger: new SilentLogger() });
   let bDevAttempts = 0;
   let finalReviewerCalls = 0;
   let activeParallel = 0;
@@ -46,7 +46,7 @@ test('Task DAG executes parallel branches A||B concurrently in separate worktree
     await git(['commit', '-m', 'initial']);
 
     const roles: AgentRole[] = ['router', 'analyst', 'developer', 'reviewer'];
-    app.automationService.configure({
+    await app.automationService.configure({
       ...structuredClone(DEFAULT_AUTOMATION_SETTINGS),
       repositoryPath: repo,
       baseBranch: 'main',
@@ -60,12 +60,12 @@ test('Task DAG executes parallel branches A||B concurrently in separate worktree
       checks: [{ command: process.execPath, args: ['-e', 'process.exit(0)'] }],
     });
 
-    const task = app.taskService.createTask({
+    const task = await app.taskService.createTask({
       title: 'Complex parallel DAG task',
       type: 'task',
       description: 'Deliver A and B in parallel, then C combining both.',
     });
-    const parentRun = app.automationService.enqueue(task.id);
+    const parentRun = await app.automationService.enqueue(task.id);
 
     class DagFixtureRunners extends AgentRunnerRegistry {
       public override get() {
@@ -215,15 +215,15 @@ test('Task DAG executes parallel branches A||B concurrently in separate worktree
 
     // Step 1: Router + Analyst produce DAG draft and pause in waiting
     await makeWorker('w-plan').tick();
-    const drafted = app.automationService.detail(parentRun.id).run;
+    const drafted = (await app.automationService.detail(parentRun.id)).run;
     assert.equal(drafted.status, RunStatus.Waiting);
     assert.equal(drafted.dag?.phase, 'draft');
-    assert.equal(app.taskService.getTaskCard(task.id).subtasks.length, 0);
+    assert.equal((await app.taskService.getTaskCard(task.id)).subtasks.length, 0);
 
     // Step 2: Confirm DAG
-    const confirmed = app.automationService.confirmDag(parentRun.id, drafted.dag!.revision);
+    const confirmed = await app.automationService.confirmDag(parentRun.id, drafted.dag!.revision);
     assert.equal(confirmed.dag.phase, 'confirmed');
-    assert.equal(app.taskService.getTaskCard(task.id).subtasks.length, 3);
+    assert.equal((await app.taskService.getTaskCard(task.id)).subtasks.length, 3);
 
     // Step 3: Two workers execute A and B in parallel
     await Promise.all([makeWorker('w-1').tick(), makeWorker('w-2').tick()]);
@@ -231,45 +231,45 @@ test('Task DAG executes parallel branches A||B concurrently in separate worktree
     assert.notEqual(worktreesByNode.get('Branch A'), worktreesByNode.get('Branch B'), 'Parallel branches must use distinct worktrees');
 
     // B failed ack after Git merge; C must still be blocked in backlog
-    const midDag = app.automationService.getRunDag(parentRun.id).dag;
+    const midDag = (await app.automationService.getRunDag(parentRun.id)).dag;
     const nodeA = midDag.nodes.find(n => n.key === 'A')!;
     const nodeB = midDag.nodes.find(n => n.key === 'B')!;
     const nodeC = midDag.nodes.find(n => n.key === 'C')!;
     assert.equal(nodeA.status, 'merged', `nodeA failed: ${nodeA.error}`);
     assert.equal(nodeB.status, 'failed');
     assert.equal(nodeC.status, 'backlog');
-    assert.equal(app.automationService.claim('w-check'), null, 'C must not start while B is not merged');
+    assert.equal((await app.automationService.claim('w-check')), null, 'C must not start while B is not merged');
 
     // Step 4: Resume failed child B -> idempotent delivery reuses existing commit without duplicate card
     const commitsBeforeResume = Number((await git(['rev-list', '--count', `main..sat/${parentRun.id}`])).trim());
-    app.automationService.resume(nodeB.childRunId!);
-    assert.equal(app.taskService.getTaskCard(task.id).subtasks.length, 3, 'Resuming child B must not create a second card');
+    await app.automationService.resume(nodeB.childRunId!);
+    assert.equal((await app.taskService.getTaskCard(task.id)).subtasks.length, 3, 'Resuming child B must not create a second card');
     await makeWorker('w-1').tick();
     const commitsAfterResume = Number((await git(['rev-list', '--count', `main..sat/${parentRun.id}`])).trim());
     assert.equal(commitsAfterResume, commitsBeforeResume, 'Restart after Git merge must reuse existing delivery commit');
 
     // Step 5: Now C is unlocked and runs, seeing both A and B
     await makeWorker('w-1').tick();
-    const afterC = app.automationService.getRunDag(parentRun.id).dag;
+    const afterC = (await app.automationService.getRunDag(parentRun.id)).dag;
     assert.equal(afterC.phase, 'completed');
     assert.equal(afterC.nodes.find(n => n.key === 'C')?.status, 'merged');
 
     // Step 6: Parent resumes ONCE for final reviewer stage
     await makeWorker('w-1').tick();
     assert.equal(finalReviewerCalls, 1, 'Parent final stage must execute exactly once');
-    const finalParent = app.automationService.detail(parentRun.id).run;
+    const finalParent = (await app.automationService.detail(parentRun.id)).run;
     assert.equal(finalParent.status, RunStatus.Review, `Final parent failed: ${finalParent.summary}`);
   } finally {
-    app.close();
+    await app.close();
     await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
 });
 
 test('Task DAG completes sequentially when maxParallelRuns = 1 and legacy >6-child feature runs remain readable/resumable', async () => {
-  const app = createContainer({ config: { dbPath: ':memory:' }, logger: new SilentLogger() });
+  const app = await createContainer({ config: { dbPath: ':memory:' }, logger: new SilentLogger() });
   try {
     const roles: AgentRole[] = ['analyst', 'developer', 'reviewer'];
-    app.automationService.configure({
+    await app.automationService.configure({
       ...structuredClone(DEFAULT_AUTOMATION_SETTINGS),
       repositoryPath: '/fixture',
       maxParallelRuns: 1,
@@ -280,11 +280,11 @@ test('Task DAG completes sequentially when maxParallelRuns = 1 and legacy >6-chi
     });
 
     // Waiting parent must not occupy a slot when maxParallelRuns = 1
-    const feature = app.taskService.createTask({ title: 'Sequential DAG feature', type: 'feature', description: 'Two tasks' });
-    const parent = app.automationService.enqueue(feature.id);
-    const claimedParent = app.automationService.claim('w1')!;
-    app.automationService.beginStage(claimedParent.id, claimedParent.leaseToken!);
-    app.automationService.completeStage(claimedParent.id, claimedParent.leaseToken!, {
+    const feature = await app.taskService.createTask({ title: 'Sequential DAG feature', type: 'feature', description: 'Two tasks' });
+    const parent = await app.automationService.enqueue(feature.id);
+    const claimedParent = (await app.automationService.claim('w1'))!;
+    await app.automationService.beginStage(claimedParent.id, claimedParent.leaseToken!);
+    await app.automationService.completeStage(claimedParent.id, claimedParent.leaseToken!, {
       verdict: 'pass',
       summary: 'Draft',
       plan: '# Plan',
@@ -293,22 +293,22 @@ test('Task DAG completes sequentially when maxParallelRuns = 1 and legacy >6-chi
         { key: 'B', title: 'B', description: 'B', plan: '1. B', dependsOn: [], touchedFiles: ['b.ts'] },
       ],
     }, `sat/${claimedParent.id}`, 'a'.repeat(40));
-    app.automationService.confirmDag(claimedParent.id, 1);
-    const childA = app.automationService.claim('w1');
+    await app.automationService.confirmDag(claimedParent.id, 1);
+    const childA = await app.automationService.claim('w1');
     assert.ok(childA, 'Waiting parent must not block slot limit 1');
     assert.equal(childA.dagNodeKey, 'A');
 
     // Legacy compatibility: FeaturePlanning.apply supports 7-12 children and Decomposition.child resolves active child
-    const legacyTask = app.taskService.createTask({ title: 'Legacy 7-child feature', type: 'feature', description: 'Legacy' });
-    const legacyRun = app.automationService.enqueue(legacyTask.id);
+    const legacyTask = await app.taskService.createTask({ title: 'Legacy 7-child feature', type: 'feature', description: 'Legacy' });
+    const legacyRun = await app.automationService.enqueue(legacyTask.id);
     const sevenParts = Array.from({ length: 7 }, (_, i) => ({
       key: `P${i + 1}`, title: `Part ${i + 1}`, description: `Desc ${i + 1}`, plan: `1. Step ${i + 1}`, dependsOn: i === 0 ? [] : [`P${i}`],
     }));
-    const legacyPlanned = FeaturePlanning.apply(legacyRun, { verdict: 'pass', summary: 'Legacy', decomposition: sevenParts }, app.taskService);
+    const legacyPlanned = await FeaturePlanning.apply(legacyRun, { verdict: 'pass', summary: 'Legacy', decomposition: sevenParts }, app.taskService);
     assert.equal(legacyPlanned.feature.children.length, 7);
     const midRun = { ...legacyRun, stage: legacyPlanned.feature.children[3].developerStage, feature: legacyPlanned.feature };
     assert.equal(Decomposition.child(midRun)?.key, 'P4', 'Decomposition.child must resolve mid-run legacy >6-child feature');
   } finally {
-    app.close();
+    await app.close();
   }
 });

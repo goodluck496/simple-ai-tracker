@@ -1,3 +1,5 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
+import type { SqlDatabase, SqlStatement, SqlValue } from './sql-database.js';
 import { Kysely, PostgresDialect, SqliteDialect, CompiledQuery } from 'kysely';
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
@@ -45,7 +47,13 @@ export function sqliteQueries(db: DatabaseSync): AsyncDatabase {
   return new Kysely<Tables>({ dialect: new SqliteDialect({ database: {
     close() { /* NodeSqliteDatabase owns the handle. */ },
     prepare(query) {
-      const stmt = db.prepare(query);
+      if (query.startsWith('/*script*/')) {
+        return { reader: false, all: () => [], *iterate() {}, run: () => {
+          db.exec(query);
+          return {changes: 0, lastInsertRowid: 0};
+        } };
+      }
+      const stmt = db.prepare(query === 'begin' ? 'BEGIN IMMEDIATE' : query);
       return {
         reader: stmt.columns().length > 0,
         all: args => stmt.all(...args as SQLInputValue[]),
@@ -57,4 +65,61 @@ export function sqliteQueries(db: DatabaseSync): AsyncDatabase {
       };
     },
   } }) });
+}
+
+interface Scope { connection: AsyncDatabase; active: boolean; readOnly: boolean }
+
+/** A transaction belongs to the current async chain, never to the workspace as a whole. */
+export abstract class KyselyDatabase implements SqlDatabase {
+  abstract readonly location: string;
+  protected abstract readonly pool: AsyncDatabase;
+  private readonly context = new AsyncLocalStorage<Scope>();
+
+  get queries(): AsyncDatabase {
+    const scope = this.context.getStore();
+    return scope?.active ? scope.connection : this.pool;
+  }
+
+  protected translate(source: string) { return source; }
+  protected async lock(_connection: AsyncDatabase): Promise<void> {}
+
+  async transaction<T>(fn: () => T | Promise<T>, readOnly = false): Promise<T> {
+    const parent = this.context.getStore();
+    if (parent?.active) {
+      if (parent.readOnly && !readOnly) throw Error('Cannot start a write inside a read transaction');
+      return fn();
+    }
+    const builder = this.pool.transaction();
+    const tx = readOnly && this.location === 'postgres' ? builder.setIsolationLevel('repeatable read') : builder;
+    return tx.execute(async connection => {
+      if (!readOnly) await this.lock(connection);
+      const scope = {connection, active:true, readOnly};
+      try { return await this.context.run(scope, fn); }
+      finally { scope.active = false; }
+    });
+  }
+
+  prepare(source: string): SqlStatement {
+    const query = this.translate(source);
+    const execute = (params: readonly SqlValue[] = []) =>
+      this.queries.executeQuery<Record<string, unknown>>(CompiledQuery.raw(query, [...params]));
+    return {
+      get: async <T>(params?: readonly SqlValue[]) => (await execute(params)).rows[0] as T | undefined,
+      all: async <T>(params?: readonly SqlValue[]) => (await execute(params)).rows as T[],
+      run: async params => {
+        const result = await execute(params);
+        return { changes: Number(result.numAffectedRows ?? 0),
+          lastInsertRowId: Number(result.insertId ?? result.rows?.[0]?.id ?? 0) };
+      },
+    };
+  }
+
+  async exec(source: string) {
+    await this.queries.executeQuery(CompiledQuery.raw('/*script*/' + source));
+  }
+
+  abstract getSchemaVersion(): Promise<number>;
+  abstract setSchemaVersion(version: number): Promise<void>;
+  abstract backupTo(file: string): Promise<void>;
+  async close() { await this.pool.destroy(); }
 }

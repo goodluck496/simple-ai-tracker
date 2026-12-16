@@ -60,13 +60,13 @@ const HELP = `Simple AI Tracker CLI
 async function main(): Promise<void> {
   const args = parseArgs(process.argv.slice(2));
   const logger = new StderrLogger('cli', 'debug');
-  const app = createContainer({ logger });
+  const app = await createContainer({ logger });
   const databasePath = app.db.location === 'postgres' ? 'postgres/' + process.env.PGDATABASE : app.config.dbPath;
 
   try {
     switch (args.command) {
       case 'db:migrate': {
-        const result = new MigrationRunner(app.db, logger).run();
+        const result = await new MigrationRunner(app.db, logger).run();
         console.log(
           JSON.stringify({ schemaFrom: result.from, schemaTo: result.to, applied: result.applied, db: databasePath }, null, 2),
         );
@@ -77,9 +77,9 @@ async function main(): Promise<void> {
           JSON.stringify(
             {
               db: databasePath,
-              schemaVersion: app.db.getSchemaVersion(),
-              stats: app.taskService.getStats(),
-              meta: app.repos.meta.all(),
+              schemaVersion: (await app.db.getSchemaVersion()),
+              stats: (await app.taskService.getStats()),
+              meta: (await app.repos.meta.all()),
             },
             null,
             2,
@@ -90,7 +90,7 @@ async function main(): Promise<void> {
       case 'doctor': {
         const pg = app.db.location === 'postgres';
         const dbExists = pg || fs.existsSync(app.config.dbPath);
-        const dbSize = pg ? app.db.prepare('SELECT pg_database_size(current_database()) AS bytes').get<{bytes:number}>()?.bytes : dbExists ? fs.statSync(app.config.dbPath).size : 0;
+        const dbSize = pg ? (await app.db.prepare('SELECT pg_database_size(current_database()) AS bytes').get<{bytes:number}>())?.bytes : dbExists ? fs.statSync(app.config.dbPath).size : 0;
         const webIndex = path.join(app.config.webDistDir, 'index.html');
         const mcpEntry = path.join(app.config.appRoot, 'dist', 'server', 'mcp.mjs');
         const backups = app.backupService.list();
@@ -103,9 +103,9 @@ async function main(): Promise<void> {
                 path: databasePath,
                 created: dbExists,
                 sizeBytes: dbSize,
-                schemaVersion: app.db.getSchemaVersion(),
-                tasks: app.taskService.getStats().total,
-                tags: app.taskService.getStats().tags,
+                schemaVersion: (await app.db.getSchemaVersion()),
+                tasks: (await app.taskService.getStats()).total,
+                tags: (await app.taskService.getStats()).tags,
                 note: dbExists ? undefined : 'база создаётся автоматически при первом запуске',
               },
               http: { host: app.config.httpHost, port: app.config.httpPort, idPrefix: app.config.idPrefix },
@@ -133,12 +133,12 @@ async function main(): Promise<void> {
         return;
       }
       case 'db:backup': {
-        const backup = app.backupService.create('cli');
+        const backup = await app.backupService.create('cli');
         const removed = app.backupService.prune(app.config.backupKeep);
         let exportedFiles = 0;
         if (args.flags['export']) {
           const stamp = backup.name.replace(/\.db$/, '');
-          const report = new ExportService(app).exportToJson(path.join(app.config.appRoot, 'export', stamp));
+          const report = await new ExportService(app).exportToJson(path.join(app.config.appRoot, 'export', stamp));
           exportedFiles = report.files.length;
         }
         console.log(
@@ -182,7 +182,7 @@ async function main(): Promise<void> {
           console.log('Restored to',target);
           return;
         }
-        const result = app.backupService.restore(file, { connection: app.db });
+        const result = await app.backupService.restore(file, { connection: app.db });
         console.log(
           JSON.stringify(
             {
@@ -198,7 +198,7 @@ async function main(): Promise<void> {
       case 'import:json': {
         const source = typeof args.flags['source'] === 'string' ? args.flags['source'] : undefined;
         if (!source) throw new Error('Укажи каталог legacy-проекта: --source <dir>');
-        const report = new ImportService(app.repos, undefined, logger).importFromJson({
+        const report = await new ImportService(app.repos, undefined, logger).importFromJson({
           sourceDir: source,
           replace: Boolean(args.flags['replace']),
           requiresManualTest: Boolean(args.flags['manual-test']),
@@ -208,12 +208,12 @@ async function main(): Promise<void> {
       }
       case 'export:json': {
         const out = typeof args.flags['out'] === 'string' ? args.flags['out'] : 'export';
-        const report = new ExportService(app).exportToJson(out);
+        const report = await new ExportService(app).exportToJson(out);
         console.log(JSON.stringify({ outDir: report.outDir, tasks: report.tasks, tags: report.tags }, null, 2));
         return;
       }
       case 'reindex': {
-        const indexed = app.repos.search.rebuildAll();
+        const indexed = await app.repos.search.rebuildAll();
         console.log(JSON.stringify({ indexed }, null, 2));
         return;
       }
@@ -221,7 +221,7 @@ async function main(): Promise<void> {
         console.log(HELP);
     }
   } finally {
-    app.close();
+    await app.close();
   }
 }
 

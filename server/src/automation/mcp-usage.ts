@@ -18,12 +18,10 @@ export interface McpUsageMetric {
 }
 
 export class McpUsageTracker {
-  public constructor(private readonly db: SqlDatabase) {
-    this.ensureSchema();
-  }
+  public constructor(private readonly db: SqlDatabase) {}
 
-  private ensureSchema(): void {
-    this.db.exec(`
+  public async ensureSchema(): Promise<void> {
+    await this.db.exec(`
       CREATE TABLE IF NOT EXISTS mcp_usage_events (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         server_name TEXT NOT NULL,
@@ -39,7 +37,7 @@ export class McpUsageTracker {
     `);
   }
 
-  public record(input: {
+  public async record(input: {
     serverName: string;
     toolName: string;
     runId: string;
@@ -48,13 +46,13 @@ export class McpUsageTracker {
     ok: boolean;
     durationMs?: number;
     calledAt?: string;
-  }): void {
+  }): Promise<void> {
     const serverName = input.serverName.trim();
     const toolName = input.toolName.trim();
     if (!serverName || !toolName) return;
     const calledAt = input.calledAt ?? new Date().toISOString();
     const durationMs = Math.max(0, Math.round(input.durationMs ?? 0));
-    this.db.prepare(
+    await this.db.prepare(
       `INSERT INTO mcp_usage_events (server_name, tool_name, run_id, task_id, role, ok, duration_ms, called_at)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
     ).run([serverName, toolName, input.runId, input.taskId, input.role, input.ok ? 1 : 0, durationMs, calledAt]);

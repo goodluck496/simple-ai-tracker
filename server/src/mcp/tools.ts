@@ -52,7 +52,7 @@ export class TrackerToolRegistry {
         return dispatchWorkspaceTool(this.app, name, this.workspace)!;
       }
       const target = asString(args, 'workspace') ?? this.workspace;
-      return await this.app.workspaceManager.within(target, () => this.dispatch(name, args, target));
+      return await this.app.workspaceManager.within(target, async () => await this.dispatch(name, args, target));
     } catch (error) {
       if (isTrackerError(error)) {
         return text(`Ошибка (${error.code}): ${error.message}`, true);
@@ -61,16 +61,16 @@ export class TrackerToolRegistry {
     }
   }
 
-  private dispatch(name: string, args: Args, workspace = this.workspace): McpTextResult | Promise<McpTextResult> {
+  private async dispatch(name: string, args: Args, workspace = this.workspace): Promise<McpTextResult | Promise<McpTextResult>> {
     if (name.startsWith(AUTOMATION_TOOL_PREFIX)) {
-      const result = dispatchAutomationTool(this.app, name, args);
+      const result = await dispatchAutomationTool(this.app, name, args);
       if (result) return result;
     }
     return (
       dispatchWorkspaceTool(this.app, name, this.workspace)
       ?? dispatchKnowledgeTool(this.app, name, args, workspace)
-      ?? dispatchTaskTool(this.app, name, args)
-      ?? dispatchTaskDiscussionTool(this.app, name, args)
+      ?? (await dispatchTaskTool(this.app, name, args))
+      ?? (await dispatchTaskDiscussionTool(this.app, name, args))
       ?? text(`Неизвестный инструмент: ${name}`, true)
     );
   }

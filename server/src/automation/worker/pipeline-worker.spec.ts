@@ -50,7 +50,7 @@ test('worker replays startup check evidence after lost acknowledgement without r
   await mkdir(repo);
   const executor = new ProcessExecutor();
   const git = (args: string[]) => executor.run({ command: 'git', args, cwd: repo, signal: AbortSignal.timeout(30000) });
-  const app = createContainer({ config: { dbPath: ':memory:' }, logger: new SilentLogger() });
+  const app = await createContainer({ config: { dbPath: ':memory:' }, logger: new SilentLogger() });
   try {
     await git(['init', '-b', 'main']);
     await git(['config', 'user.email', 'fixture@example.invalid']);
@@ -60,9 +60,9 @@ test('worker replays startup check evidence after lost acknowledgement without r
     await git(['commit', '-m', 'fixture']);
     const counter = path.join(root, 'calls.txt');
     const actionCounter = path.join(root, 'action-calls.txt');
-    const task = app.taskService.createTask({ title: 'Startup check fixture' });
-    app.taskService.setStatus({ id: task.id, status: 'ready', actor: 'user' });
-    const run = app.automationService.enqueue(task.id, {
+    const task = await app.taskService.createTask({ title: 'Startup check fixture' });
+    await app.taskService.setStatus({ id: task.id, status: 'ready', actor: 'user' });
+    const run = await app.automationService.enqueue(task.id, {
       ...structuredClone(DEFAULT_AUTOMATION_SETTINGS), repositoryPath: repo, baseBranch: 'main',
       checks: [], setup: [],
       connections: [{ id: 'fixture', label: 'Fixture', kind: 'native', supportsImages: false }],
@@ -94,17 +94,17 @@ test('worker replays startup check evidence after lost acknowledgement without r
       return JSON.parse(text) as T;
     } }, 'startup-fixture-worker', executor);
     assert.equal(await worker.tick(), true);
-    assert.equal(interrupt, false, app.automationService.detail(run.id).run.summary);
+    assert.equal(interrupt, false, (await app.automationService.detail(run.id)).run.summary);
     assert.equal(await readFile(counter, 'utf8'), '1');
     assert.equal(await readFile(actionCounter, 'utf8'), '1');
-    app.automationService.resume(run.id);
+    await app.automationService.resume(run.id);
     assert.equal(await worker.tick(), true);
-    const stopped = app.automationService.detail(run.id).run;
+    const stopped = (await app.automationService.detail(run.id)).run;
     assert.equal(stopped.status, 'failed', stopped.summary);
     assert.equal(stopped.usageAttempts?.length, 0);
     assert.equal(stopped.workflowState?.trace.find(entry => entry.nodeId === 'check')?.checkEvidence?.commands[0].exitCode, 9);
     assert.equal(await readFile(counter, 'utf8'), '1');
-  } finally { app.close(); await rm(root, { recursive: true, force: true }); }
+  } finally { await app.close(); await rm(root, { recursive: true, force: true }); }
 });
 
 test('worker runs isolated Git pipeline, executes real checks and integrates review fixes', () => verifyPipeline(''));
@@ -116,7 +116,7 @@ async function verifyPipeline(relative: string) {
   await mkdir(repo);
   const executor = new ProcessExecutor();
   const git = (args: string[]) => executor.run({ command: 'git', args, cwd: repo, signal: AbortSignal.timeout(30000) });
-  const app = createContainer({ config: { dbPath: ':memory:', imagesDir: path.join(root, 'images') }, logger: new SilentLogger() });
+  const app = await createContainer({ config: { dbPath: ':memory:', imagesDir: path.join(root, 'images') }, logger: new SilentLogger() });
   try {
     await git(['init', '-b', 'main']);
     await git(['config', 'user.email', 'test@example.invalid']);
@@ -149,9 +149,9 @@ process.stdout.write(JSON.stringify({verdict,summary:role+': '+verdict,plan,scre
       connections: [{ id: 'fixture', label: 'Deterministic fixture', kind: 'native', supportsImages: false }],
       agents: roles.map((role) => ({ id: role, role, runner: 'custom', connectionId: 'fixture', model: 'fixture-only', instructions: '', command: process.execPath, args: [bridge, '{role}'] })),
       pipeline: [...roles], checks: [{ command: process.execPath, args: ['-e', "require('node:assert').ok(Number(require('node:fs').readFileSync('answer.txt','utf8'))>0)"] }] };
-    app.automationService.configure({ ...settings, maxAgentCalls: 10 });
-    const task = app.taskService.createTask({ title: 'Implement fixture answer' });
-    const run = app.automationService.enqueue(task.id);
+    await app.automationService.configure({ ...settings, maxAgentCalls: 10 });
+    const task = await app.taskService.createTask({ title: 'Implement fixture answer' });
+    const run = await app.automationService.enqueue(task.id);
     const registry = new TrackerToolRegistry(app);
     const worker = new PipelineWorker({ async call<T>(name: string, args = {}): Promise<T> {
       const result = await registry.call(name, args);
@@ -160,17 +160,17 @@ process.stdout.write(JSON.stringify({verdict,summary:role+': '+verdict,plan,scre
       return JSON.parse(text) as T;
     } }, 'fixture-worker', executor);
     assert.equal(await worker.tick(), true);
-    const review = app.automationService.detail(run.id).run;
+    const review = (await app.automationService.detail(run.id)).run;
     assert.equal(review.status, 'review', review.summary);
-    app.automationService.reviewTask(task.id, 'accept');
+    await app.automationService.reviewTask(task.id, 'accept');
     assert.equal(await worker.tick(), true);
-    const detail = app.automationService.detail(run.id);
+    const detail = await app.automationService.detail(run.id);
     assert.equal(detail.run.status, 'merged', detail.run.summary);
     assert.equal(detail.run.revision, 1);
     assert.equal(detail.run.usageAttempts!.length, 7, 'Every role invocation, including revisions, retains its own token attempt');
     assert.ok(detail.run.usageAttempts!.every((attempt) => attempt.finished && !attempt.usage), 'Custom CLI output without usage remains unknown');
-    assert.equal(app.taskService.getTaskCard(task.id).status, 'done');
-    const images = app.taskService.getTaskCard(task.id).images;
+    assert.equal((await app.taskService.getTaskCard(task.id)).status, 'done');
+    const images = (await app.taskService.getTaskCard(task.id)).images;
     assert.equal(images.length, 1, 'Repeated tester evidence is attached only once');
     const imageName = new URL(images[0].url, 'http://tracker.test').pathname.split('/').pop()!;
     assert.ok(app.imageService.resolveFile(imageName));
@@ -184,7 +184,7 @@ process.stdout.write(JSON.stringify({verdict,summary:role+': '+verdict,plan,scre
     const evidence = JSON.parse(await readFile(path.join(detail.run.checkout!.worktreePath, relative, '.sat', 'stage-handoff.json'), 'utf8'));
     assert.equal(evidence.evidence.role, 'reviewer'); assert.equal(evidence.evidence.checks.length, 1);
     assert.equal(await worker.tick(), false);
-  } finally { app.close(); await rm(root, { recursive: true, force: true }); }
+  } finally { await app.close(); await rm(root, { recursive: true, force: true }); }
 }
 
 test('process executor terminates on cancellation and preserves Unicode argv', async () => {
@@ -210,7 +210,7 @@ test('worker retries commit and tester acknowledgement without recalling agents 
   const executor = new FlakyExecutor();
   const signal = AbortSignal.timeout(180000);
   const git = (args: string[], cwd = repo) => executor.run({ command: 'git', args, cwd, signal });
-  const app = createContainer({ config: { dbPath: ':memory:' }, logger: new SilentLogger() });
+  const app = await createContainer({ config: { dbPath: ':memory:' }, logger: new SilentLogger() });
   try {
     await git(['init', '-b', 'main']); await git(['config', 'user.email', 'fixture@example.invalid']); await git(['config', 'user.name', 'Fixture']);
     await writeFile(path.join(repo, '.gitignore'), '.sat/\nnode_modules/\n');
@@ -227,13 +227,13 @@ test('worker retries commit and tester acknowledgement without recalling agents 
       agents: roles.map((role) => ({ id: role, role, runner: 'custom', connectionId: 'fixture', model: 'fixture', instructions: '', command: process.execPath, args: [bridge, '{role}'] })),
       pipeline: [...roles], setup: [{ command: process.execPath, args: [setup] }],
       checks: [{ command: process.execPath, args: ['-e', `require('node:fs').appendFileSync(${JSON.stringify(checkCount)},'checked\\n')`] }] };
-    app.automationService.configure(settings);
-    const task = app.taskService.createTask({ title: 'Resumable fixture' });
+    await app.automationService.configure(settings);
+    const task = await app.taskService.createTask({ title: 'Resumable fixture' });
     const registry = new TrackerToolRegistry(app);
     assert.equal((await registry.call('tracker_attach_plan', { id: task.id, planContent: '# Fixture plan' })).isError, undefined);
-    const run = app.automationService.enqueue(task.id); let failAcknowledgement = true;
+    const run = await app.automationService.enqueue(task.id); let failAcknowledgement = true;
     const worker = new PipelineWorker({ async call<T>(name: string, args = {}): Promise<T> {
-      if (name === 'tracker_automation_complete_stage' && app.automationService.detail(run.id).run.stage === 1 && failAcknowledgement) {
+      if (name === 'tracker_automation_complete_stage' && (await app.automationService.detail(run.id)).run.stage === 1 && failAcknowledgement) {
         failAcknowledgement = false; throw new Error('fixture transient acknowledgement failure');
       }
       const result = await registry.call(name, args);
@@ -241,19 +241,19 @@ test('worker retries commit and tester acknowledgement without recalling agents 
       if (result.isError) throw new Error(text); return JSON.parse(text) as T;
     } }, 'fixture-worker', executor);
     await worker.tick();
-    assert.equal(app.automationService.detail(run.id).run.status, 'failed');
-    assert.match(app.automationService.detail(run.id).run.summary!, /transient commit/);
-    const cwd = app.automationService.detail(run.id).run.checkout!.worktreePath;
+    assert.equal((await app.automationService.detail(run.id)).run.status, 'failed');
+    assert.match((await app.automationService.detail(run.id)).run.summary!, /transient commit/);
+    const cwd = (await app.automationService.detail(run.id)).run.checkout!.worktreePath;
     assert.equal(await readFile(path.join(cwd, 'answer.txt'), 'utf8'), '1');
     assert.equal((await git(['rev-parse', 'HEAD'], cwd)).trim(), (await git(['rev-parse', 'HEAD'], repo)).trim());
     const savedPath = path.join(cwd, '.sat', 'stage-0-0.json');
     const completed = JSON.parse(await readFile(savedPath, 'utf8'));
     assert.match(completed.outcome.commitMessage, /^\[#SAT-1\] - /);
-    app.automationService.resume(run.id); await worker.tick();
-    assert.equal(app.automationService.detail(run.id).run.status, 'failed');
-    assert.equal(app.automationService.detail(run.id).run.stage, 1);
-    app.automationService.resume(run.id); await worker.tick();
-    const detail = app.automationService.detail(run.id);
+    await app.automationService.resume(run.id); await worker.tick();
+    assert.equal((await app.automationService.detail(run.id)).run.status, 'failed');
+    assert.equal((await app.automationService.detail(run.id)).run.stage, 1);
+    await app.automationService.resume(run.id); await worker.tick();
+    const detail = await app.automationService.detail(run.id);
     assert.equal(detail.run.status, 'review', detail.run.summary);
     assert.deepEqual(JSON.parse(await readFile(counts, 'utf8')), { developer: 1, tester: 1, reviewer: 1 });
     assert.equal(detail.run.usageAttempts!.length, 3);
@@ -268,7 +268,7 @@ test('worker retries commit and tester acknowledgement without recalling agents 
     assert.equal(await checkpoint.load('changed-context'), undefined);
     await writeFile(path.join(cwd, 'answer.txt'), 'user change');
     await assert.rejects(checkpoint.load('context-a'), /no longer matches/);
-  } finally { app.close(); await rm(root, { recursive: true, force: true }); }
+  } finally { await app.close(); await rm(root, { recursive: true, force: true }); }
 });
 
 test('preparation repairs an interrupted npm installation even with an existing setup marker', async () => {
@@ -303,7 +303,7 @@ test('SAT-95: a read-only stage prepares dependencies before the first graph che
   const root = await mkdtemp(path.join(os.tmpdir(), 'sg-'));
   const repo = path.join(root, 'r');
   await mkdir(repo);
-  const app = createContainer({ config: { dbPath: ':memory:' }, logger: new SilentLogger() });
+  const app = await createContainer({ config: { dbPath: ':memory:' }, logger: new SilentLogger() });
   const executor = new ProcessExecutor();
   const signal = AbortSignal.timeout(30000);
   const git = (args: string[]) => executor.run({ command: 'git', args, cwd: repo, signal });
@@ -335,8 +335,8 @@ test('SAT-95: a read-only stage prepares dependencies before the first graph che
         ],
       },
     };
-    const task = app.taskService.createTask({ title: 'Prepare a graph check' });
-    const run = app.automationService.enqueue(task.id, settings, false);
+    const task = await app.taskService.createTask({ title: 'Prepare a graph check' });
+    const run = await app.automationService.enqueue(task.id, settings, false);
     const registry = new TrackerToolRegistry(app);
     const worker = new PipelineWorker({ async call<T>(name: string, args = {}): Promise<T> {
       const response = await registry.call(name, args);
@@ -345,12 +345,12 @@ test('SAT-95: a read-only stage prepares dependencies before the first graph che
       return JSON.parse(raw) as T;
     } }, 'graph-preparation-worker', executor);
     assert.equal(await worker.tick(), true);
-    const final = app.automationService.detail(run.id).run;
+    const final = (await app.automationService.detail(run.id)).run;
     assert.equal(final.status, 'review', final.summary);
     assert.equal(final.workflowState?.activeNodeId, 'review');
     assert.equal(await readFile(path.join(final.checkout!.worktreePath, '.sat/graph-prepared'), 'utf8'), 'ok');
   } finally {
-    app.close();
+    await app.close();
     await rm(root, { recursive: true, force: true });
   }
 });
@@ -361,7 +361,7 @@ test('worker terminally stops run without commit or next stage when agent tamper
   await mkdir(repo);
   const executor = new ProcessExecutor();
   const git = (args: string[]) => executor.run({ command: 'git', args, cwd: repo, signal: AbortSignal.timeout(30000) });
-  const app = createContainer({ config: { dbPath: ':memory:' }, logger: new SilentLogger() });
+  const app = await createContainer({ config: { dbPath: ':memory:' }, logger: new SilentLogger() });
   try {
     await git(['init', '-b', 'main']);
     await git(['config', 'user.email', 'fixture@example.invalid']);
@@ -374,10 +374,10 @@ test('worker terminally stops run without commit or next stage when agent tamper
     const reviewerMarker = path.join(root, 'reviewer-called.txt');
     const hookFile = path.join(common, 'hooks', 'pre-commit');
 
-    const task = app.taskService.createTask({ title: 'Tamper hooks test' });
-    app.taskService.attachPlan({ id: task.id, planContent: '# Plan\n1. Step', summary: 'plan' });
-    app.taskService.setStatus({ id: task.id, status: 'ready', actor: 'user' });
-    const run = app.automationService.enqueue(task.id, {
+    const task = await app.taskService.createTask({ title: 'Tamper hooks test' });
+    await app.taskService.attachPlan({ id: task.id, planContent: '# Plan\n1. Step', summary: 'plan' });
+    await app.taskService.setStatus({ id: task.id, status: 'ready', actor: 'user' });
+    const run = await app.automationService.enqueue(task.id, {
       ...structuredClone(DEFAULT_AUTOMATION_SETTINGS),
       repositoryPath: repo,
       baseBranch: 'main',
@@ -408,14 +408,14 @@ test('worker terminally stops run without commit or next stage when agent tamper
     } }, 'integrity-worker', executor);
 
     assert.equal(await worker.tick(), true);
-    const final = app.automationService.detail(run.id).run;
+    const final = (await app.automationService.detail(run.id)).run;
     assert.equal(final.status, 'failed', final.summary);
     assert.match(final.summary, /Тревога безопасности Git.*hooks/);
     assert.equal(final.stage, 0);
     assert.equal((await git(['rev-parse', 'refs/heads/main'])).trim(), baseBefore);
     await assert.rejects(readFile(reviewerMarker, 'utf8'), { code: 'ENOENT' });
   } finally {
-    app.close();
+    await app.close();
     await rm(root, { recursive: true, force: true });
   }
 });
@@ -428,7 +428,7 @@ test('worker pipeline passes isolated runtime env and real npm check without hos
   process.env[hostSecretKey] = 'must-not-appear';
   const executor = new ProcessExecutor();
   const git = (args: string[]) => executor.run({ command: 'git', args, cwd: repo, signal: AbortSignal.timeout(30000) });
-  const app = createContainer({ config: { dbPath: ':memory:' }, logger: new SilentLogger() });
+  const app = await createContainer({ config: { dbPath: ':memory:' }, logger: new SilentLogger() });
   try {
     await git(['init', '-b', 'main']);
     await git(['config', 'user.email', 'fixture@example.invalid']);
@@ -448,16 +448,16 @@ fs.writeFileSync(${JSON.stringify(npmReport)}, JSON.stringify({
     await git(['add', '.']);
     await git(['commit', '-m', 'init']);
 
-    const skill = app.automationService.skillLibrary.save({
+    const skill = await app.automationService.skillLibrary.save({
       name: 'L0 Check Skill',
       description: 'Use during L0 verification',
       sourceUrl: 'https://example.com/skills/l0/SKILL.md',
       content: 'Check manually:\n```sh\nnpm run verify\n```\n',
     });
-    const task = app.taskService.createTask({ title: 'L0 end-to-end fixture' });
-    app.taskService.attachPlan({ id: task.id, planContent: '# Plan\n1. Update file', summary: 'plan' });
-    app.taskService.setStatus({ id: task.id, status: 'ready', actor: 'user' });
-    const run = app.automationService.enqueue(task.id, {
+    const task = await app.taskService.createTask({ title: 'L0 end-to-end fixture' });
+    await app.taskService.attachPlan({ id: task.id, planContent: '# Plan\n1. Update file', summary: 'plan' });
+    await app.taskService.setStatus({ id: task.id, status: 'ready', actor: 'user' });
+    const run = await app.automationService.enqueue(task.id, {
       ...structuredClone(DEFAULT_AUTOMATION_SETTINGS),
       repositoryPath: repo,
       baseBranch: 'main',
@@ -483,14 +483,14 @@ fs.writeFileSync(${JSON.stringify(npmReport)}, JSON.stringify({
     } }, 'l0-e2e-worker', executor);
 
     assert.equal(await worker.tick(), true);
-    const final = app.automationService.detail(run.id).run;
+    const final = (await app.automationService.detail(run.id)).run;
     assert.equal(final.status, 'review', final.summary);
     const observed = JSON.parse(await readFile(npmReport, 'utf8'));
     assert.deepEqual(observed, { hasPort: true, hasTmp: true, hasCache: true, hasHostSecret: false });
     assert.equal(await readFile(path.join(final.checkout!.worktreePath, 'done.txt'), 'utf8'), 'ok');
   } finally {
     delete process.env[hostSecretKey];
-    app.close();
+    await app.close();
     await rm(root, { recursive: true, force: true });
   }
 });

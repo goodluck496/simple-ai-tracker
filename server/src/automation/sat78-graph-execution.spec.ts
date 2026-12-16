@@ -32,37 +32,37 @@ import {
   type WorkflowGraph,
 } from '../../../shared/automation/workflow-graph.js';
 
-function createHarness() {
-  const app = createContainer({ config: { dbPath: ':memory:' }, logger: new SilentLogger() });
+async function createHarness() {
+  const app = await createContainer({ config: { dbPath: ':memory:' }, logger: new SilentLogger() });
   return { app, tasks: app.taskService, automation: app.automationService };
 }
 
-it('SAT-99 creates the experiment only when the user accepts the research plan', () => {
-  const { app, tasks, automation } = createHarness();
+it('SAT-99 creates the experiment only when the user accepts the research plan', async () => {
+  const { app, tasks, automation } = await createHarness();
   try {
     const settings = baseSettings();
     const graph = WORKFLOW_PRESETS.find(preset => preset.id === 'market-research')!.build(settings);
     for (const node of graph.nodes) if (node.kind === WorkflowNodeKind.Agent) assert.equal(node.accessMode, 'read-only');
-    const task = tasks.createTask({ title: 'Research design reviews' });
-    automation.enqueue(task.id, { ...settings, workflowGraph: graph }, false);
-    const run = automation.claim('research-worker')!;
+    const task = await tasks.createTask({ title: 'Research design reviews' });
+    await automation.enqueue(task.id, { ...settings, workflowGraph: graph }, false);
+    const run = (await automation.claim('research-worker'))!;
     assert.ok(run.leaseToken);
     const sha = '2'.repeat(40);
-    automation.checkout(run.id, run.leaseToken, { repositoryRoot: '/fixture', worktreePath: '/fixture-worktree', baseSha: sha, dependencyMode: 'isolated' });
-    automation.beginStage(run.id, run.leaseToken);
+    await automation.checkout(run.id, run.leaseToken, { repositoryRoot: '/fixture', worktreePath: '/fixture-worktree', baseSha: sha, dependencyMode: 'isolated' });
+    await automation.beginStage(run.id, run.leaseToken);
     const evidence = { process: 'Review', problem: 'Delay', source: 'https://example.org/report', date: '2026-01-01',
       observation: 'Weekly reviews', comparison: 'Ad hoc', uncertainty: 'Small sample' };
-    const analysis = automation.completeStage(run.id, run.leaseToken, { verdict: AgentVerdict.Pass, summary: 'Research', plan: JSON.stringify(evidence) }, 'sat/research', sha);
+    const analysis = await automation.completeStage(run.id, run.leaseToken, { verdict: AgentVerdict.Pass, summary: 'Research', plan: JSON.stringify(evidence) }, 'sat/research', sha);
     assert.equal(analysis.workflowState?.activeNodeId, 'market-analyst');
-    automation.beginStage(run.id, run.leaseToken);
+    await automation.beginStage(run.id, run.leaseToken);
     const proposal = { ...evidence, solution: 'Schedule reviews', experiment: 'Try two weeks', metric: 'Days', cost: '1h' };
-    const waiting = automation.completeStage(run.id, run.leaseToken, { verdict: AgentVerdict.Pass, summary: 'Proposal', plan: JSON.stringify(proposal) }, 'sat/research', sha);
+    const waiting = await automation.completeStage(run.id, run.leaseToken, { verdict: AgentVerdict.Pass, summary: 'Proposal', plan: JSON.stringify(proposal) }, 'sat/research', sha);
     assert.equal(waiting.status, RunStatus.Waiting);
-    assert.equal(tasks.listTasks({}).length, 1);
-    automation.acceptManually(run.id);
-    automation.acceptManually(run.id);
-    assert.equal(tasks.listTasks({}).length, 2);
-  } finally { app.db.close(); }
+    assert.equal((await tasks.listTasks({})).length, 1);
+    await automation.acceptManually(run.id);
+    await automation.acceptManually(run.id);
+    assert.equal((await tasks.listTasks({})).length, 2);
+  } finally { await app.db.close(); }
 });
 
 function baseSettings(workflowGraph?: WorkflowGraph): AutomationSettings {
@@ -90,31 +90,31 @@ function baseSettings(workflowGraph?: WorkflowGraph): AutomationSettings {
 }
 
 describe('SAT-78: Graph-driven workflow execution (IF, Action, Parallel/Join, custom edges)', () => {
-  it('waits for a user when the entry is a terminal plan approval', () => {
-    const { tasks, automation } = createHarness();
-    const task = tasks.createTask({ title: 'Согласование готового плана' });
-    tasks.attachPlan({ id: task.id, planContent: '# План', summary: 'План готов', actor: 'user' });
-    tasks.setStatus({ id: task.id, status: 'ready', actor: 'user' });
+  it('waits for a user when the entry is a terminal plan approval', async () => {
+    const { tasks, automation } = await createHarness();
+    const task = await tasks.createTask({ title: 'Согласование готового плана' });
+    await tasks.attachPlan({ id: task.id, planContent: '# План', summary: 'План готов', actor: 'user' });
+    await tasks.setStatus({ id: task.id, status: 'ready', actor: 'user' });
     const graph: WorkflowGraph = { version: 1, id: 'startup-approval', name: 'Согласование', entryNodeId: 'approve',
       nodes: [{ id: 'approve', kind: WorkflowNodeKind.Human, label: 'Согласование', humanKind: WorkflowHumanKind.PlanApproval }],
       edges: [] };
-    automation.enqueue(task.id, baseSettings(graph), false);
-    const run = automation.claim('startup-worker')!;
+    await automation.enqueue(task.id, baseSettings(graph), false);
+    const run = (await automation.claim('startup-worker'))!;
     const token = run.leaseToken!;
     const sha = 'a'.repeat(40);
-    automation.checkout(run.id, token, { repositoryRoot: '/fixture', worktreePath: '/worktree', baseSha: sha, dependencyMode: 'isolated' });
-    const waiting = automation.completeWorkflowNode(run.id, token, `sat/${run.id}`, sha, { edgeTraversals: run.workflowState?.edgeTraversals });
+    await automation.checkout(run.id, token, { repositoryRoot: '/fixture', worktreePath: '/worktree', baseSha: sha, dependencyMode: 'isolated' });
+    const waiting = await automation.completeWorkflowNode(run.id, token, `sat/${run.id}`, sha, { edgeTraversals: run.workflowState?.edgeTraversals });
     assert.equal(waiting.status, RunStatus.Waiting);
     assert.equal(waiting.workflowState?.nodeStatus, WorkflowNodeStatus.WaitingHuman);
     assert.equal(waiting.usageAttempts?.length, 0);
-    assert.equal(automation.acceptManually(run.id).workflowState?.nodeStatus, WorkflowNodeStatus.Passed);
+    assert.equal((await automation.acceptManually(run.id)).workflowState?.nodeStatus, WorkflowNodeStatus.Passed);
   });
 
   for (const exitCode of [0, 1, 'cancelled'] as const) {
-    it(`handles startup check result ${exitCode} before dispatching an agent`, () => {
-      const { tasks, automation } = createHarness();
-      const task = tasks.createTask({ title: 'Стартовая проверка' });
-      tasks.setStatus({ id: task.id, status: 'ready', actor: 'user' });
+    it(`handles startup check result ${exitCode} before dispatching an agent`, async () => {
+      const { tasks, automation } = await createHarness();
+      const task = await tasks.createTask({ title: 'Стартовая проверка' });
+      await tasks.setStatus({ id: task.id, status: 'ready', actor: 'user' });
       const graph: WorkflowGraph = {
         version: 1, id: 'startup-check', name: 'Стартовая проверка', entryNodeId: 'check',
         nodes: [
@@ -125,8 +125,8 @@ describe('SAT-78: Graph-driven workflow execution (IF, Action, Parallel/Join, cu
       };
       const settings = baseSettings(graph);
       settings.agents.push({ ...settings.agents[0], id: 'another-analyst' });
-      const queued = automation.enqueue(task.id, settings, false);
-      const run = automation.claim('startup-worker')!;
+      const queued = await automation.enqueue(task.id, settings, false);
+      const run = (await automation.claim('startup-worker'))!;
       const token = run.leaseToken!;
       const sha = 'a'.repeat(40);
       const branch = `sat/${queued.id}`;
@@ -134,28 +134,28 @@ describe('SAT-78: Graph-driven workflow execution (IF, Action, Parallel/Join, cu
         nodeId: 'check', trigger: exitCode ? WorkflowEdgeTrigger.CheckFailed : WorkflowEdgeTrigger.Pass,
         summary: 'Результат проверки', checkEvidence: { sha, commands: [{ label: 'fixture', exitCode: exitCode === 'cancelled' ? 0 : exitCode }] },
       } };
-      assert.throws(() => automation.beginStage(run.id, token), /active workflow node/);
-      assert.throws(() => automation.completeWorkflowNode(run.id, token, branch, sha, result), /checkout/);
-      automation.checkout(run.id, token, { repositoryRoot: '/fixture', worktreePath: '/worktree', baseSha: sha, dependencyMode: 'isolated' });
+      await assert.rejects(async () => await automation.beginStage(run.id, token), /active workflow node/);
+      await assert.rejects(async () => await automation.completeWorkflowNode(run.id, token, branch, sha, result), /checkout/);
+      await automation.checkout(run.id, token, { repositoryRoot: '/fixture', worktreePath: '/worktree', baseSha: sha, dependencyMode: 'isolated' });
       if (exitCode === 'cancelled') {
-        automation.cancel(run.id);
-        assert.throws(() => automation.completeWorkflowNode(run.id, token, branch, sha, result));
-        assert.equal(automation.detail(run.id).run.status, RunStatus.Cancelled);
+        await automation.cancel(run.id);
+        await assert.rejects(async () => await automation.completeWorkflowNode(run.id, token, branch, sha, result));
+        assert.equal((await automation.detail(run.id)).run.status, RunStatus.Cancelled);
         return;
       }
-      assert.throws(() => automation.completeWorkflowNode(run.id, token, branch, 'b'.repeat(40), result), /checkout/);
-      const next = automation.completeWorkflowNode(run.id, token, branch, sha, result);
+      await assert.rejects(async () => await automation.completeWorkflowNode(run.id, token, branch, 'b'.repeat(40), result), /checkout/);
+      const next = await automation.completeWorkflowNode(run.id, token, branch, sha, result);
       assert.equal(next.status, exitCode ? RunStatus.Failed : RunStatus.Running);
       assert.equal(next.workflowState?.trace.find(entry => entry.nodeId === 'check')?.checkEvidence?.commands[0].exitCode, exitCode);
       if (!exitCode) {
         assert.equal(next.workflowState?.activeNodeId, 'agent');
         assert.equal(next.settings.pipeline[next.stage], 'another-analyst');
       }
-      assert.throws(() => automation.completeWorkflowNode(run.id, token, branch, sha, result));
+      await assert.rejects(async () => await automation.completeWorkflowNode(run.id, token, branch, sha, result));
     });
   }
 
-  it('WorkflowEngine.start resolves leading Condition node and AutomationService starts directly on the chosen branch', () => {
+  it('WorkflowEngine.start resolves leading Condition node and AutomationService starts directly on the chosen branch', async () => {
     const graph: WorkflowGraph = {
       version: 1,
       id: 'cond-entry',
@@ -182,18 +182,18 @@ describe('SAT-78: Graph-driven workflow execution (IF, Action, Parallel/Join, cu
       ],
     };
 
-    const { tasks, automation } = createHarness();
-    const taskWithPlan = tasks.createTask({ title: 'Задача с планом' });
-    tasks.attachPlan({ id: taskWithPlan.id, planContent: '## План\n1. Сделать X', summary: 'План готов', actor: 'user' });
-    tasks.setStatus({ id: taskWithPlan.id, status: 'ready', actor: 'user' });
+    const { tasks, automation } = await createHarness();
+    const taskWithPlan = await tasks.createTask({ title: 'Задача с планом' });
+    await tasks.attachPlan({ id: taskWithPlan.id, planContent: '## План\n1. Сделать X', summary: 'План готов', actor: 'user' });
+    await tasks.setStatus({ id: taskWithPlan.id, status: 'ready', actor: 'user' });
 
-    const run = automation.enqueue(taskWithPlan.id, baseSettings(graph), false);
+    const run = await automation.enqueue(taskWithPlan.id, baseSettings(graph), false);
     assert.equal(run.workflowState?.activeNodeId, 'stage-2');
     assert.equal(run.stage, 1, 'Should jump directly to developer stage (index 1), skipping analyst');
 
-    const taskNoPlan = tasks.createTask({ title: 'Задача без плана' });
-    tasks.setStatus({ id: taskNoPlan.id, status: 'ready', actor: 'user' });
-    const runNoPlan = automation.enqueue(taskNoPlan.id, baseSettings(graph), false);
+    const taskNoPlan = await tasks.createTask({ title: 'Задача без плана' });
+    await tasks.setStatus({ id: taskNoPlan.id, status: 'ready', actor: 'user' });
+    const runNoPlan = await automation.enqueue(taskNoPlan.id, baseSettings(graph), false);
     assert.equal(runNoPlan.workflowState?.activeNodeId, 'stage-1');
     assert.equal(runNoPlan.stage, 0);
   });
@@ -237,7 +237,7 @@ describe('SAT-78: Graph-driven workflow execution (IF, Action, Parallel/Join, cu
     assert.ok(res.state.trace.some(t => t.nodeId === 'join-1' && t.status === WorkflowNodeStatus.Passed));
   });
 
-  it('AutomationService executes custom graph Action (squash_merge) and dynamic custom Agent profile routing', () => {
+  it('AutomationService executes custom graph Action (squash_merge) and dynamic custom Agent profile routing', async () => {
     const graph: WorkflowGraph = {
       version: 1,
       id: 'custom-action-graph',
@@ -258,19 +258,19 @@ describe('SAT-78: Graph-driven workflow execution (IF, Action, Parallel/Join, cu
       ],
     };
 
-    const { tasks, automation } = createHarness();
-    const task = tasks.createTask({ title: 'Тест кастомного графа' });
-    tasks.attachPlan({ id: task.id, planContent: '## План\n1. Сделать фичу', summary: 'План', actor: 'user' });
-    tasks.setStatus({ id: task.id, status: 'ready', actor: 'user' });
+    const { tasks, automation } = await createHarness();
+    const task = await tasks.createTask({ title: 'Тест кастомного графа' });
+    await tasks.attachPlan({ id: task.id, planContent: '## План\n1. Сделать фичу', summary: 'План', actor: 'user' });
+    await tasks.setStatus({ id: task.id, status: 'ready', actor: 'user' });
 
-    const queued = automation.enqueue(task.id, baseSettings(graph), false);
+    const queued = await automation.enqueue(task.id, baseSettings(graph), false);
     assert.equal(queued.stage, 1); // dev
-    const claimed = automation.claim('w-1')!;
+    const claimed = (await automation.claim('w-1'))!;
     assert.ok(claimed.leaseToken);
 
     // Step 1: dev passes -> custom graph routes to node-tester (dynamically appended to pipeline)
-    automation.beginStage(claimed.id, claimed.leaseToken);
-    const afterDev = automation.completeStage(
+    await automation.beginStage(claimed.id, claimed.leaseToken);
+    const afterDev = await automation.completeStage(
       claimed.id,
       claimed.leaseToken,
       { verdict: AgentVerdict.Pass, summary: 'Реализовано' },
@@ -284,8 +284,8 @@ describe('SAT-78: Graph-driven workflow execution (IF, Action, Parallel/Join, cu
     assert.equal(afterDev.settings.pipeline[afterDev.stage], 'tester');
 
     // Step 2: tester passes -> graph executes Action squash_merge -> transitions to Integrating
-    automation.beginStage(claimed.id, claimed.leaseToken);
-    const afterTester = automation.completeStage(
+    await automation.beginStage(claimed.id, claimed.leaseToken);
+    const afterTester = await automation.completeStage(
       claimed.id,
       claimed.leaseToken,
       { verdict: AgentVerdict.Pass, summary: 'Тесты зелёные' },
@@ -373,7 +373,7 @@ describe('SAT-78: Graph-driven workflow execution (IF, Action, Parallel/Join, cu
 
 it('SAT-91: queue uses actual HTTP and per-node check outcomes', async () => {
   const { createServer } = await import('node:http');
-  const { app, tasks, automation } = createHarness();
+  const { app, tasks, automation } = await createHarness();
   let requests = 0;
   let status = 503;
   const server = createServer((_req, res) => {
@@ -409,13 +409,13 @@ it('SAT-91: queue uses actual HTTP and per-node check outcomes', async () => {
     };
     const executor = new ProcessExecutor();
     for (const expected of [['http'], ['http', 'check-a', 'check-b']]) {
-      const task = tasks.createTask({ title: 'Functional nodes' });
-      tasks.attachPlan({ id: task.id, planContent: '## Plan', summary: 'Plan', actor: 'user' });
-      tasks.setStatus({ id: task.id, status: 'ready', actor: 'user' });
-      automation.enqueue(task.id, { ...baseSettings(graph), pipeline: ['dev'] }, false);
-      const run = automation.claim('fixture-worker')!;
+      const task = await tasks.createTask({ title: 'Functional nodes' });
+      await tasks.attachPlan({ id: task.id, planContent: '## Plan', summary: 'Plan', actor: 'user' });
+      await tasks.setStatus({ id: task.id, status: 'ready', actor: 'user' });
+      await automation.enqueue(task.id, { ...baseSettings(graph), pipeline: ['dev'] }, false);
+      const run = (await automation.claim('fixture-worker'))!;
       assert.ok(run.leaseToken);
-      automation.beginStage(run.id, run.leaseToken);
+      await automation.beginStage(run.id, run.leaseToken);
       const sha = '1'.repeat(40);
       const receipts: WorkflowNodeReceipt[] = [];
       let completed;
@@ -423,11 +423,11 @@ it('SAT-91: queue uses actual HTTP and per-node check outcomes', async () => {
         if (index === expected.length && status === 200) {
           const forged = receipts.map(receipt => receipt.checkEvidence
             ? { ...receipt, checkEvidence: { ...receipt.checkEvidence, sha: '0'.repeat(40) } } : receipt);
-          assert.throws(() => automation.completeWorkerStage([run.id, run.leaseToken!, {
+          await assert.rejects(async () => await automation.completeWorkerStage([run.id, run.leaseToken!, {
             verdict: AgentVerdict.Pass, summary: 'Development finished',
           }, 'sat/fixture', sha], forged), /evidence does not match/);
         }
-        const result = automation.completeWorkerStage([run.id, run.leaseToken, {
+        const result = await automation.completeWorkerStage([run.id, run.leaseToken, {
           verdict: AgentVerdict.Pass, summary: 'Development finished',
         }, 'sat/fixture', sha], receipts);
         if (!('workflowNode' in result)) {
@@ -436,7 +436,7 @@ it('SAT-91: queue uses actual HTTP and per-node check outcomes', async () => {
         }
         const { node } = result.workflowNode;
         assert.equal(node.id, expected[index]);
-        assert.equal(automation.detail(run.id).run.workflowState?.activeNodeId, 'dev');
+        assert.equal((await automation.detail(run.id)).run.workflowState?.activeNodeId, 'dev');
         receipts.push(await executeWorkflowNode(executor, node, run, {
           cwd: process.cwd(), branch: 'sat/fixture', sha, vars: {}, signal: AbortSignal.timeout(5000),
         }));
@@ -446,7 +446,7 @@ it('SAT-91: queue uses actual HTTP and per-node check outcomes', async () => {
       assert.equal(receipts.at(-1)?.trigger, status === 503 ? WorkflowEdgeTrigger.Error : WorkflowEdgeTrigger.CheckFailed);
       if (status === 200) {
         assert.equal(receipts[1]?.trigger, WorkflowEdgeTrigger.Pass);
-        const evidence = automation.detail(run.id).run.workflowState?.trace
+        const evidence = (await automation.detail(run.id)).run.workflowState?.trace
           .filter(entry => entry.checkEvidence).map(entry => [
             entry.nodeId, entry.checkEvidence?.sha, entry.checkEvidence?.commands.map(command => command.exitCode),
           ]);
@@ -456,15 +456,15 @@ it('SAT-91: queue uses actual HTTP and per-node check outcomes', async () => {
     }
     assert.equal(requests, 2);
   } finally {
-    app.close();
+    await app.close();
     await new Promise<void>((resolve, reject) => {
       server.close(error => error ? reject(error) : resolve());
     });
   }
 });
 
-it('SAT-92: the queue finishes a multi-step branch before moving to the next branch', () => {
-  const { app, tasks, automation } = createHarness();
+it('SAT-92: the queue finishes a multi-step branch before moving to the next branch', async () => {
+  const { app, tasks, automation } = await createHarness();
   try {
     const agent = (id: string) => ({
       id, kind: WorkflowNodeKind.Agent, label: id, profileId: 'rev', role: AgentRole.Reviewer, accessMode: 'read-only' as const,
@@ -487,30 +487,30 @@ it('SAT-92: the queue finishes a multi-step branch before moving to the next bra
     const invalid = { ...graph, nodes: graph.nodes.map(node =>
       node.id === 'join' ? agent('join') : node) };
     assert.ok(WorkflowGraphValidator.validate(invalid, baseSettings(graph)).some(issue => issue.code === 'INVALID_JOIN_NODE'));
-    const task = tasks.createTask({ title: 'Fork queue fixture' });
-    tasks.setStatus({ id: task.id, status: 'ready', actor: 'user' });
-    automation.enqueue(task.id, { ...baseSettings(graph), pipeline: ['rev'] }, false);
-    const run = automation.claim('fork-worker')!;
+    const task = await tasks.createTask({ title: 'Fork queue fixture' });
+    await tasks.setStatus({ id: task.id, status: 'ready', actor: 'user' });
+    await automation.enqueue(task.id, { ...baseSettings(graph), pipeline: ['rev'] }, false);
+    const run = (await automation.claim('fork-worker'))!;
     assert.ok(run.leaseToken);
     let active = run;
     for (const nodeId of ['a', 'a-end', 'b']) {
       assert.equal(active.workflowState?.activeNodeId, nodeId);
-      automation.beginStage(run.id, run.leaseToken);
-      active = automation.completeStage(run.id, run.leaseToken, { verdict: AgentVerdict.Pass, summary: 'OK' },
-        'sat/fixture', '1'.repeat(40));
+      await automation.beginStage(run.id, run.leaseToken);
+      active = (await automation.completeStage(run.id, run.leaseToken, { verdict: AgentVerdict.Pass, summary: 'OK' },
+        'sat/fixture', '1'.repeat(40)));
     }
     assert.equal(active.status, RunStatus.Review);
     assert.equal(active.workflowState?.activeNodeId, 'review');
     assert.ok(active.workflowState?.trace.some(entry => entry.nodeId === 'join' && entry.status === WorkflowNodeStatus.Passed));
   } finally {
-    app.close();
+    await app.close();
   }
 });
 
 for (const role of [AgentRole.Reviewer, AgentRole.PlanReviewer]) {
   it(`SAT-96: manual approval after ${role} leaves the plan ready for implementation`, async () => {
     const { WORKFLOW_PRESETS } = await import('../../../shared/automation/workflow-migration.js');
-    const { app, tasks, automation } = createHarness();
+    const { app, tasks, automation } = await createHarness();
     try {
       const settings = baseSettings();
       settings.pipeline = ['analyst', 'dev', 'tester', 'rev'];
@@ -518,90 +518,90 @@ for (const role of [AgentRole.Reviewer, AgentRole.PlanReviewer]) {
         settings.agents.push({ ...settings.agents.find(agent => agent.role === AgentRole.Reviewer)!, id: 'plan-reviewer', role });
       }
       settings.workflowGraph = WORKFLOW_PRESETS.find(preset => preset.id === 'migration-api-plan')!.build(settings);
-      const task = tasks.createTask({ title: 'Plan an API migration' });
-      const queued = automation.enqueue(task.id, settings, false);
+      const task = await tasks.createTask({ title: 'Plan an API migration' });
+      const queued = await automation.enqueue(task.id, settings, false);
       assert.equal(queued.decompositionAllowed, false);
-      const run = automation.claim('plan-worker')!;
+      const run = (await automation.claim('plan-worker'))!;
       assert.ok(run.leaseToken);
       const sha = '2'.repeat(40);
-      automation.checkout(run.id, run.leaseToken, {
+      await automation.checkout(run.id, run.leaseToken, {
         repositoryRoot: '/fixture', worktreePath: '/fixture-worktree', baseSha: sha, dependencyMode: 'isolated',
       });
-      automation.beginStage(run.id, run.leaseToken);
+      await automation.beginStage(run.id, run.leaseToken);
       const plan = '# Migration plan\nCompatibility, rollout and rollback.';
-      const review = automation.completeStage(run.id, run.leaseToken, {
+      const review = await automation.completeStage(run.id, run.leaseToken, {
         verdict: AgentVerdict.Pass, summary: 'Migration plan', plan,
       }, 'sat/migration', sha);
       const reviewer = settings.workflowGraph.nodes.find(node => node.id === review.workflowState?.activeNodeId);
       assert.equal(reviewer?.kind === WorkflowNodeKind.Agent ? reviewer.role : null, role);
-      assert.equal(tasks.getTaskCard(task.id).plan?.content, role === AgentRole.PlanReviewer ? undefined : plan);
-      automation.beginStage(run.id, run.leaseToken);
-      const retry = automation.completeStage(run.id, run.leaseToken, {
+      assert.equal((await tasks.getTaskCard(task.id)).plan?.content, role === AgentRole.PlanReviewer ? undefined : plan);
+      await automation.beginStage(run.id, run.leaseToken);
+      const retry = await automation.completeStage(run.id, run.leaseToken, {
         verdict: AgentVerdict.ChangesRequested, summary: 'Add detailed rollback steps',
       }, 'sat/migration', sha);
       assert.equal(retry.workflowState?.activeNodeId, settings.workflowGraph.entryNodeId);
-      automation.beginStage(run.id, run.leaseToken);
+      await automation.beginStage(run.id, run.leaseToken);
       const revisedPlan = plan + '\nRollback steps.';
-      automation.completeStage(run.id, run.leaseToken, {
+      await automation.completeStage(run.id, run.leaseToken, {
         verdict: AgentVerdict.Pass, summary: 'Revised plan', plan: revisedPlan,
       }, 'sat/migration', sha);
-      automation.beginStage(run.id, run.leaseToken);
-      const waiting = automation.completeStage(run.id, run.leaseToken, {
+      await automation.beginStage(run.id, run.leaseToken);
+      const waiting = await automation.completeStage(run.id, run.leaseToken, {
         verdict: AgentVerdict.Pass, summary: 'Plan checked',
       }, 'sat/migration', sha);
       assert.equal(waiting.status, RunStatus.Waiting);
-      assert.equal(automation.queue().items.find(item => item.id === run.id)?.canResume, false);
-      assert.throws(() => automation.resume(run.id), /Согласуйте план/);
-      const accepted = automation.acceptManually(run.id);
+      assert.equal((await automation.queue()).items.find(item => item.id === run.id)?.canResume, false);
+      await assert.rejects(async () => await automation.resume(run.id), /Согласуйте план/);
+      const accepted = await automation.acceptManually(run.id);
       assert.equal(accepted.status, RunStatus.Review);
       assert.equal(accepted.workflowState?.activeNodeId, null);
-      assert.equal(tasks.getTaskCard(task.id).status, 'ready');
-      assert.equal(tasks.getTaskCard(task.id).plan?.content, revisedPlan);
+      assert.equal((await tasks.getTaskCard(task.id)).status, 'ready');
+      assert.equal((await tasks.getTaskCard(task.id)).plan?.content, revisedPlan);
     } finally {
-      app.close();
+      await app.close();
     }
   });
 }
 
 it('SAT-104: preflight and enqueue use the selected graph without replacing the project graph', async () => {
   const { WORKFLOW_PRESETS } = await import('../../../shared/automation/workflow-migration.js');
-  const { app, tasks, automation } = createHarness();
+  const { app, tasks, automation } = await createHarness();
   try {
-    const settings = automation.configure(baseSettings());
-    const task = tasks.createTask({ title: 'Pick a launch graph' });
+    const settings = await automation.configure(baseSettings());
+    const task = await tasks.createTask({ title: 'Pick a launch graph' });
     const workflowGraph = WORKFLOW_PRESETS.find(preset => preset.id === 'clarify-task')!.build(settings);
     const draft = { ...settings, workflowGraph };
     const report = await automation.launchPreflight(task.id, draft);
     assert.equal(report.firstNode, workflowGraph.nodes.find(node => node.id === 'clarify')?.label);
     assert.deepEqual(report.profiles.map(profile => profile.role).sort(), ['analyst', 'reviewer']);
     assert.deepEqual(report.problems, []);
-    assert.equal(automation.list(task.id).length, 0);
-    const run = automation.enqueue(task.id, draft, false);
+    assert.equal((await automation.list(task.id)).length, 0);
+    const run = await automation.enqueue(task.id, draft, false);
     assert.equal(run.settings.workflowGraph?.id, workflowGraph.id);
-    assert.equal(automation.settings().workflowGraph, undefined);
+    assert.equal((await automation.settings()).workflowGraph, undefined);
   } finally {
-    app.close();
+    await app.close();
   }
 });
 
 it('SAT-106: an unsuccessful baseline must be reproduced and verified on another commit', async () => {
   const { WORKFLOW_PRESETS } = await import('../../../shared/automation/workflow-migration.js');
   for (const scenario of ['not-reproduced', 'did-not-run', 'same-sha', 'still-failing', 'fixed']) {
-    const { app, tasks, automation } = createHarness();
+    const { app, tasks, automation } = await createHarness();
     try {
       const settings = baseSettings();
       const workflowGraph = WORKFLOW_PRESETS.find(preset => preset.id === 'regression-before-after')!.build(settings);
-      const task = tasks.createTask({ title: scenario });
-      automation.enqueue(task.id, { ...settings, workflowGraph, autoMergeTrusted: false }, false);
-      const run = automation.claim('fixture-worker')!;
+      const task = await tasks.createTask({ title: scenario });
+      await automation.enqueue(task.id, { ...settings, workflowGraph, autoMergeTrusted: false }, false);
+      const run = (await automation.claim('fixture-worker'))!;
       const token = run.leaseToken!;
       const baseline = '1'.repeat(40);
       const fixed = '2'.repeat(40);
       const branch = 'sat/fixture';
       const result = (verdict: AgentVerdict) => ({ verdict, summary: 'Fixture', plan: '# Reproduction plan' });
-      automation.beginStage(run.id, token);
+      await automation.beginStage(run.id, token);
       const exitCode = scenario === 'not-reproduced' ? 0 : scenario === 'did-not-run' ? null : 1;
-      const analyzed = automation.completeWorkerStage([run.id, token, result(AgentVerdict.Pass), branch, baseline], [{
+      const analyzed = await automation.completeWorkerStage([run.id, token, result(AgentVerdict.Pass), branch, baseline], [{
         nodeId: 'baseline',
         trigger: exitCode === 0 ? WorkflowEdgeTrigger.Pass : WorkflowEdgeTrigger.CheckFailed,
         summary: 'Baseline fixture',
@@ -614,9 +614,9 @@ it('SAT-106: an unsuccessful baseline must be reproduced and verified on another
         continue;
       }
       assert.equal(analyzed.workflowState?.activeNodeId, 'fix');
-      automation.beginStage(run.id, token);
+      await automation.beginStage(run.id, token);
       const sha = scenario === 'same-sha' ? baseline : fixed;
-      const completed = automation.completeWorkerStage([run.id, token, result(AgentVerdict.Pass), branch, sha], [{
+      const completed = await automation.completeWorkerStage([run.id, token, result(AgentVerdict.Pass), branch, sha], [{
         nodeId: 'verify',
         trigger: scenario === 'still-failing' ? WorkflowEdgeTrigger.CheckFailed : WorkflowEdgeTrigger.Pass,
         summary: 'Verification fixture',
@@ -626,12 +626,12 @@ it('SAT-106: an unsuccessful baseline must be reproduced and verified on another
       assert.equal(completed.status, scenario === 'fixed' ? RunStatus.Review : RunStatus.Failed);
       assert.deepEqual(completed.workflowState?.trace.filter(entry => entry.checkEvidence).map(entry => entry.checkEvidence?.sha),
         [baseline, sha]);
-    } finally { app.close(); }
+    } finally { await app.close(); }
   }
 });
 
 it('SAT-164: MCP tracker_automation_enqueue blocks invalid workflow graph without manual preflight and leaves task untouched', async () => {
-  const { app, tasks, automation } = createHarness();
+  const { app, tasks, automation } = await createHarness();
   try {
     const invalidSettings = baseSettings();
     invalidSettings.agents = [
@@ -639,10 +639,10 @@ it('SAT-164: MCP tracker_automation_enqueue blocks invalid workflow graph withou
       { id: 'dev', role: AgentRole.Developer, runner: RunnerId.Codex, connectionId: 'conn-1', model: 'gpt-5', instructions: '' },
     ];
     invalidSettings.pipeline = ['analyst', 'dev'];
-    automation.configure(invalidSettings);
+    await automation.configure(invalidSettings);
 
-    const task = tasks.createTask({ title: 'SAT-164 MCP preflight block', status: TaskStatus.Ready });
-    const before = tasks.getTaskCard(task.id);
+    const task = await tasks.createTask({ title: 'SAT-164 MCP preflight block', status: TaskStatus.Ready });
+    const before = await tasks.getTaskCard(task.id);
     const registry = new TrackerToolRegistry(app);
 
     const rejected = await registry.call('tracker_automation_enqueue', {
@@ -652,8 +652,8 @@ it('SAT-164: MCP tracker_automation_enqueue blocks invalid workflow graph withou
     assert.equal(rejected.isError, true);
     const errText = rejected.content.map(c => ('text' in c ? c.text : '')).join('\n');
     assert.ok(errText.length > 0, 'MCP error response must keep non-empty message');
-    assert.equal(automation.list(task.id).length, 0);
-    const afterReject = tasks.getTaskCard(task.id);
+    assert.equal((await automation.list(task.id)).length, 0);
+    const afterReject = await tasks.getTaskCard(task.id);
     assert.equal(afterReject.status, before.status);
     assert.equal(afterReject.comments.length, before.comments.length);
     assert.equal(afterReject.events.length, before.events.length);
@@ -663,7 +663,7 @@ it('SAT-164: MCP tracker_automation_enqueue blocks invalid workflow graph withou
       ...invalidSettings,
       agents: invalidSettings.agents.map(a => ({ ...a, model: 'gpt-5' })),
     };
-    automation.configure(validSettings);
+    await automation.configure(validSettings);
     const ok = await registry.call('tracker_automation_enqueue', {
       workspace: 'default',
       taskId: task.id,
@@ -671,8 +671,8 @@ it('SAT-164: MCP tracker_automation_enqueue blocks invalid workflow graph withou
     assert.equal(ok.isError, undefined);
     const payload = JSON.parse(ok.content.map(c => ('text' in c ? c.text : '')).join('\n')) as { id: string; taskId: string };
     assert.equal(payload.taskId, task.id);
-    assert.equal(automation.list(task.id).length, 1);
+    assert.equal((await automation.list(task.id)).length, 1);
   } finally {
-    app.close();
+    await app.close();
   }
 });

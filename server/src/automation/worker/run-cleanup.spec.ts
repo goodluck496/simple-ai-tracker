@@ -26,7 +26,7 @@ test('cleanup fences paths, unmerged/dirty state and removes junctions without f
     await fs.symlink(shared, path.join(location.directory, 'node_modules'), process.platform === 'win32' ? 'junction' : 'dir');
     const spec: CleanupSpec = { runId: 'cleanup-fixture', workspace: 'test', repository, directory: location.directory, baseBranch: 'master', sourceSha, children: [], merged: false, discard: false };
     const cleanup = new RunCleanup(executor);
-    const coordinator = new RuntimeCoordinator(path.join(location.common, 'sat-runtime', 'coordination.sqlite'));
+    const coordinator = new RuntimeCoordinator(path.join(location.common, 'sat-runtime', 'coordination.json'));
     const held = await coordinator.acquire('run:cleanup-fixture', signal);
     try { await assert.rejects(cleanup.execute({ ...spec, discard: true }, AbortSignal.timeout(1000)), /abort|timed out/i); }
     finally { held.release(); coordinator.close(); }

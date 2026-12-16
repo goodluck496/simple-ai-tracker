@@ -19,7 +19,7 @@ export class DependencyPool {
   private readonly root: string;
   public constructor(common: string, private readonly executor: ProcessExecutor) {
     this.root = path.join(common, 'sat-runtime', 'dependencies');
-    this.coordinator = new RuntimeCoordinator(path.join(common, 'sat-runtime', 'coordination.sqlite'));
+    this.coordinator = new RuntimeCoordinator(path.join(common, 'sat-runtime', 'coordination.json'));
     this.protection = new ImmutableDependencies(executor);
   }
   public close(): void { for (const lease of this.readers.values()) lease.release(); this.readers.clear(); this.coordinator.close(); }

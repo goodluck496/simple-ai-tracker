@@ -18,17 +18,17 @@ export interface ExportReport {
 export class ExportService {
   public constructor(private readonly app: AppContainer) {}
 
-  public exportToJson(outDir: string): ExportReport {
+  public async exportToJson(outDir: string): Promise<ExportReport> {
     const target = path.resolve(outDir);
     const tasksDir = path.join(target, 'tasks');
     fs.mkdirSync(tasksDir, { recursive: true });
 
-    const summaries = this.app.repos.taskQueries.listSummaries({});
+    const summaries = await this.app.repos.taskQueries.listSummaries({});
     const files: string[] = [];
 
     const taskIndex: unknown[] = [];
     for (const summary of summaries) {
-      const card = this.app.taskService.getTaskCard(summary.id);
+      const card = await this.app.taskService.getTaskCard(summary.id);
       taskIndex.push(summary);
       const filePath = path.join(tasksDir, `${card.id}.json`);
       fs.writeFileSync(filePath, `${JSON.stringify(card, null, 2)}\n`, 'utf8');
@@ -48,7 +48,7 @@ export class ExportService {
     );
     files.push('tasks.json');
 
-    const tags = this.app.repos.tags.listWithStats();
+    const tags = await this.app.repos.tags.listWithStats();
     fs.writeFileSync(path.join(target, 'tags.json'), `${JSON.stringify({ tags }, null, 2)}\n`, 'utf8');
     files.push('tags.json');
 
@@ -56,7 +56,7 @@ export class ExportService {
   }
 }
 
-function renderTaskMarkdown(card: ReturnType<AppContainer['taskService']['getTaskCard']>): string {
+function renderTaskMarkdown(card: Awaited<ReturnType<AppContainer['taskService']['getTaskCard']>>): string {
   const lines: string[] = [];
   lines.push(`# ${card.id} — ${card.title}`, '');
   lines.push(`- Тип: **${card.type}**`);

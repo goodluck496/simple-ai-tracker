@@ -30,7 +30,7 @@ test('Google gate denies anonymous and non-owner accounts before workspace acces
       assert.equal(new Headers(init?.headers).get('Authorization'), 'Bearer mock-token');
       return Response.json({ email, email_verified: verified, sub: 'google-user-id' });
     }) as typeof fetch });
-  const app = createContainer({ config: { dbPath: ':memory:' }, db: new NodeSqliteDatabase({ file: ':memory:' }), logger: new SilentLogger() });
+  const app = await createContainer({ config: { dbPath: ':memory:' }, db: new NodeSqliteDatabase({ file: ':memory:' }), logger: new SilentLogger() });
   const server = createApiServer(app, { auth });
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
@@ -76,7 +76,7 @@ test('Google gate denies anonymous and non-owner accounts before workspace acces
     const logout = await fetch(base + '/api/auth/logout', { method: 'POST', redirect: 'manual', headers: { Cookie: session, Origin: 'https://nekitekat.online' } });
     assert.equal(logout.status, 303);
     assert.ok(logout.headers.getSetCookie().every(x => x.includes('Max-Age=0')));
-  } finally { await new Promise<void>(resolve => server.close(() => resolve())); app.close(); }
+  } finally { await new Promise<void>(resolve => server.close(() => resolve())); await app.close(); }
 });
 test('missing or unsafe OAuth configuration fails closed', () => {
   for (const redirectUri of [undefined, 'http://example.com/api/auth/google/callback', 'https://example.com/invalid', 'https://example.com/api/auth/google/callback?x=y']) {
@@ -116,7 +116,7 @@ test('AUTH=false serves UI and permits API reads and mutations without OAuth or 
   assert.equal(auth.basePath, '/');
   assert.equal(new GoogleAuth({ enabled: false,
     redirectUri: 'https://example.com/tracker/api/auth/google/callback' }).basePath, '/tracker/');
-  const app = createContainer({ config: { dbPath: ':memory:', webDistDir: directory },
+  const app = await createContainer({ config: { dbPath: ':memory:', webDistDir: directory },
     db: new NodeSqliteDatabase({ file: ':memory:' }), logger: new SilentLogger() });
   const server = createApiServer(app, { auth });
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
@@ -146,7 +146,7 @@ test('AUTH=false serves UI and permits API reads and mutations without OAuth or 
     }
   } finally {
     await new Promise<void>(resolve => server.close(() => resolve()));
-    app.close();
+    await app.close();
     fs.rmSync(directory, { recursive: true, force: true });
   }
 });
@@ -155,7 +155,7 @@ test('readiness works without Google login and requires a built UI', async () =>
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'sat-readiness-'));
   const auth = new GoogleAuth({ enabled: true, clientId: 'test-client', clientSecret: 'test-secret',
     sessionSecret: secret, redirectUri: 'https://example.com/tracker/api/auth/google/callback' });
-  const app = createContainer({ config: { dbPath: ':memory:', webDistDir: directory }, logger: new SilentLogger() });
+  const app = await createContainer({ config: { dbPath: ':memory:', webDistDir: directory }, logger: new SilentLogger() });
   const server = createApiServer(app, { auth });
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
@@ -170,7 +170,7 @@ test('readiness works without Google login and requires a built UI', async () =>
     assert.equal((await fetch(base + '/api/health')).status, 401);
   } finally {
     await new Promise<void>(resolve => server.close(() => resolve()));
-    app.close();
+    await app.close();
     fs.rmSync(directory, { recursive: true, force: true });
   }
 });
@@ -183,7 +183,7 @@ test('direct requests work under the configured base path even without nginx', a
   const auth = new GoogleAuth({ enabled: false, clientId: '', clientSecret: '', sessionSecret: '',
     redirectUri: 'https://example.com/tracker/api/auth/google/callback' });
   assert.equal(auth.basePath, '/tracker/');
-  const app = createContainer({ config: { dbPath: ':memory:', webDistDir: directory },
+  const app = await createContainer({ config: { dbPath: ':memory:', webDistDir: directory },
     db: new NodeSqliteDatabase({ file: ':memory:' }), logger: new SilentLogger() });
   const server = createApiServer(app, { auth });
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
@@ -204,7 +204,7 @@ test('direct requests work under the configured base path even without nginx', a
     assert.match(lookalike.headers.get('content-type') ?? '', /text\/html/);
   } finally {
     await new Promise<void>(resolve => server.close(() => resolve()));
-    app.close();
+    await app.close();
     fs.rmSync(directory, { recursive: true, force: true });
   }
 });
@@ -223,7 +223,7 @@ test('Google auth preserves item links and tabs, rejects external destinations, 
       return Response.json({ email: owner, email_verified: true, sub: 'google-user-id' });
     }) as typeof fetch,
   });
-  const app = createContainer({ config: { dbPath: ':memory:' }, db: new NodeSqliteDatabase({ file: ':memory:' }), logger: new SilentLogger() });
+  const app = await createContainer({ config: { dbPath: ':memory:' }, db: new NodeSqliteDatabase({ file: ':memory:' }), logger: new SilentLogger() });
   const server = createApiServer(app, { auth });
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
@@ -286,6 +286,6 @@ test('Google auth preserves item links and tabs, rejects external destinations, 
     assert.equal(resInvalidTab.headers.get('location'), '/tracker/');
   } finally {
     await new Promise<void>(resolve => server.close(() => resolve()));
-    app.close();
+    await app.close();
   }
 });

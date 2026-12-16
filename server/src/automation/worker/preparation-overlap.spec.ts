@@ -14,7 +14,7 @@ import { PipelineWorker } from './pipeline-worker.js';
 for (const mode of ['success', 'failure', 'cancel'] as const) {
   test(`worker overlaps source analysis with setup and handles ${mode}`, { timeout: 90000 }, async () => {
     const root = await mkdtemp(path.join(os.tmpdir(), 'so-'));
-    const app = createContainer({ config: { dbPath: ':memory:' }, logger: new SilentLogger() });
+    const app = await createContainer({ config: { dbPath: ':memory:' }, logger: new SilentLogger() });
     let release!: () => void; let started!: () => void;
     const setupStarted = new Promise<void>(resolve => { started = resolve; });
     const setupRelease = new Promise<void>(resolve => { release = resolve; });
@@ -41,12 +41,12 @@ for (const mode of ['success', 'failure', 'cancel'] as const) {
           assert.match(job.prompt, /prepared concurrently/);
           const waiting = job.waitForPreparation!();
           // Wait for setup phase to be persisted without timing-based sleeps.
-          while (app.automationService.detail(runId).run.phase !== 'setup') await new Promise<void>(resolve => setImmediate(resolve));
-          phaseWhileWaiting = app.automationService.detail(runId).run.phase;
+          while ((await app.automationService.detail(runId)).run.phase !== 'setup') await new Promise<void>(resolve => setImmediate(resolve));
+          phaseWhileWaiting = (await app.automationService.detail(runId)).run.phase;
           if (mode === 'cancel') worker.stop();
           release(); await waiting;
           assert.equal(setupDone, true);
-          assert.equal(app.automationService.detail(runId).run.phase, 'agent');
+          assert.equal((await app.automationService.detail(runId)).run.phase, 'agent');
           return { text: JSON.stringify({ verdict: 'pass', summary: 'read during setup', commitMessage: '[#SAT-1] - Проверено чтение, чтобы сократить ожидание' }) };
         } };
       }
@@ -55,14 +55,14 @@ for (const mode of ['success', 'failure', 'cancel'] as const) {
       const git = (args: string[]) => executor.run({ command: 'git', args, cwd: root, signal: AbortSignal.timeout(10000) });
       await git(['init', '-b', 'main']); await git(['config', 'user.email', 'fixture@example.invalid']); await git(['config', 'user.name', 'Fixture']);
       await writeFile(path.join(root, 'source.txt'), 'source'); await git(['add', '.']); await git(['commit', '-m', 'fixture']);
-      app.automationService.configure({ ...structuredClone(DEFAULT_AUTOMATION_SETTINGS), repositoryPath: root,
+      await app.automationService.configure({ ...structuredClone(DEFAULT_AUTOMATION_SETTINGS), repositoryPath: root,
         connections: [{ id: 'api', label: 'Ollama', kind: 'ollama', baseUrl: 'http://fixture', supportsImages: false }],
         agents: [{ id: 'dev', role: 'developer', runner: 'model-api', connectionId: 'api', model: 'fixture', instructions: '' }],
         pipeline: ['dev'], setup: [{ command: 'fixture-setup', args: [] }], checks: [{ command: process.execPath, args: ['-e', "require('node:assert').equal(require('node:fs').readFileSync('source.txt','utf8'),'source')"] }],
       });
-      const task = app.taskService.createTask({ title: 'Overlap' });
-      app.taskService.attachPlan({ id: task.id, planContent: '# Read source', actor: 'agent' });
-      runId = app.automationService.enqueue(task.id).id;
+      const task = await app.taskService.createTask({ title: 'Overlap' });
+      await app.taskService.attachPlan({ id: task.id, planContent: '# Read source', actor: 'agent' });
+      runId = (await app.automationService.enqueue(task.id)).id;
       const registry = new TrackerToolRegistry(app);
       worker = new PipelineWorker({ async call<T>(name: string, args = {}): Promise<T> {
         const result = await registry.call(name, args);
@@ -71,11 +71,11 @@ for (const mode of ['success', 'failure', 'cancel'] as const) {
         return JSON.parse(text) as T;
       } }, 'overlap-worker', executor, new Runners());
       await worker.tick();
-      const result = app.automationService.detail(runId).run;
+      const result = (await app.automationService.detail(runId)).run;
       assert.equal(calls, 1); assert.equal(phaseWhileWaiting, 'setup');
       assert.equal(result.status, mode === 'success' ? 'review' : 'failed', result.summary);
       if (mode === 'failure') assert.match(result.summary, /fixture installation failed/);
       if (mode !== 'success') assert.equal(setupDone, false);
-    } finally { release(); app.close(); await rm(root, { recursive: true, force: true }); }
+    } finally { release(); await app.close(); await rm(root, { recursive: true, force: true }); }
   });
 }

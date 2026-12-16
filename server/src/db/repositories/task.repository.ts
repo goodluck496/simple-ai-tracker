@@ -109,7 +109,7 @@ export class TaskRepositoryPlan {
 /** Чтение агрегированных карточек (канбан, списки, поиск). */
 export class TaskQueryRepositoryPlan {
 
-  public *listSummaries(filters: TaskFilters): Plan<ReturnType<TaskQueryRepository['listSummaries']>> {
+  public *listSummaries(filters: TaskFilters): Plan<Awaited<ReturnType<TaskQueryRepository['listSummaries']>>> {
     const conditions: string[] = [];
     const params: Array<string | number> = [];
 
@@ -141,7 +141,7 @@ export class TaskQueryRepositoryPlan {
     return yield* this.attachTags(rows);
   }
 
-  public *listSummariesByIds(ids: readonly string[]): Plan<ReturnType<TaskQueryRepository['listSummaries']>> {
+  public *listSummariesByIds(ids: readonly string[]): Plan<Awaited<ReturnType<TaskQueryRepository['listSummaries']>>> {
     if (ids.length === 0) return [];
     const placeholders = ids.map(() => '?').join(', ');
     const rows = yield* statements.prepare(`${SUMMARY_SELECT} WHERE t.id IN (${placeholders})`).all<SummaryRow>([...ids]);
@@ -150,7 +150,7 @@ export class TaskQueryRepositoryPlan {
     return ids.map((id) => byId.get(id)).filter((summary): summary is NonNullable<typeof summary> => Boolean(summary));
   }
 
-  public *getSummary(id: string): Plan<ReturnType<TaskQueryRepository['getSummary']>> {
+  public *getSummary(id: string): Plan<Awaited<ReturnType<TaskQueryRepository['getSummary']>>> {
     const rows = yield* statements.prepare(`${SUMMARY_SELECT} WHERE t.id = ?`).all<SummaryRow>([id]);
     const [summary] = yield* this.attachTags(rows);
     return summary ?? null;
@@ -166,7 +166,7 @@ export class TaskQueryRepositoryPlan {
     return result;
   }
 
-  private *attachTags(rows: readonly SummaryRow[]): Plan<ReturnType<TaskQueryRepository['listSummaries']>> {
+  private *attachTags(rows: readonly SummaryRow[]): Plan<Awaited<ReturnType<TaskQueryRepository['listSummaries']>>> {
     if (rows.length === 0) return [];
     const ids = rows.map((row) => row.id);
     const placeholders = ids.map(() => '?').join(', ');

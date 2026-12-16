@@ -29,7 +29,7 @@ export class TaskRuntime {
     let nx = false;
     try { nx = (await fs.stat(path.join(cwd, 'nx.json'))).isFile(); }
     catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; }
-    const coordinator = new RuntimeCoordinator(path.join(os.tmpdir(), 'simple-ai-tracker-runtime', 'ports.sqlite'));
+    const coordinator = new RuntimeCoordinator(path.join(os.tmpdir(), 'simple-ai-tracker-runtime', 'ports.json'));
     try {
       for (let attempt = 0; attempt < 32; attempt++) {
         signal.throwIfAborted();

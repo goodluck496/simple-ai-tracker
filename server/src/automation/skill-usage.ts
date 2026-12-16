@@ -18,13 +18,10 @@ export interface SkillUsageMetric {
 }
 
 export class SkillUsageTracker {
-  public constructor(private readonly db: SqlDatabase) {
-    this.ensureSchema();
-    ensureAccessSchema(this.db);
-  }
+  public constructor(private readonly db: SqlDatabase) {}
 
-  private ensureSchema(): void {
-    this.db.exec(`
+  public async ensureSchema(): Promise<void> {
+    await this.db.exec(`
       CREATE TABLE IF NOT EXISTS skill_usage_events (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         skill_id TEXT NOT NULL,
@@ -37,13 +34,13 @@ export class SkillUsageTracker {
     `);
   }
 
-  public record(input: {
+  public async record(input: {
     skillIds: string[];
     runId: string;
     taskId: string;
     role: string;
     usedAt?: string;
-  }): number {
+  }): Promise<number> {
     const unique = [...new Set(input.skillIds.map(s => s.trim()).filter(Boolean))];
     if (!unique.length) return 0;
     const usedAt = input.usedAt ?? new Date().toISOString();
@@ -51,7 +48,7 @@ export class SkillUsageTracker {
       `INSERT INTO skill_usage_events (skill_id, run_id, task_id, role, used_at) VALUES (?, ?, ?, ?, ?)`,
     );
     for (const skillId of unique) {
-      stmt.run([skillId, input.runId, input.taskId, input.role, usedAt]);
+      await stmt.run([skillId, input.runId, input.taskId, input.role, usedAt]);
     }
     return unique.length;
   }

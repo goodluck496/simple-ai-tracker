@@ -1,5 +1,16 @@
-import { DatabaseSync } from 'node:sqlite';
-import { mkdirSync, readFileSync, realpathSync, lstatSync, existsSync } from 'node:fs';
+import {
+  closeSync,
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  realpathSync,
+  renameSync,
+  statSync,
+  unlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import path from 'node:path';
 import os from 'node:os';
@@ -9,28 +20,51 @@ import { setTimeout as delay } from 'node:timers/promises';
 export interface Owner { key: string; nonce: string; pid: number; host: string; capacity: number; children: string; }
 export interface RuntimeLease { release(): void; child(pid: number, running: boolean): void; }
 
-/** Host-local coordination, separate from tracker data. Transactions fence stale-owner recovery. */
+const LOCK_TIMEOUT_MS = 15_000;
+const STALE_LOCK_CHECK_MS = 500;
+const SLEEP_BUFFER = new Int32Array(new SharedArrayBuffer(4));
+
+function sleepSync(ms: number): void {
+  Atomics.wait(SLEEP_BUFFER, 0, 0, ms);
+}
+
+/** Host-local coordination, separate from tracker data. Atomic lockfile fences stale-owner recovery. */
 export class RuntimeCoordinator {
-  private readonly db: DatabaseSync;
+  private readonly file: string;
+  private readonly lockFile: string;
+
   public constructor(file: string) {
     mkdirSync(path.dirname(file), { recursive: true });
-    if (lstatSync(path.dirname(file)).isSymbolicLink() || (existsSync(file) && lstatSync(file).isSymbolicLink())) throw new Error('Runtime coordinator path is redirected.');
-    this.db = new DatabaseSync(path.join(realpathSync(path.dirname(file)), path.basename(file)));
-    this.db.exec('PRAGMA busy_timeout=15000; CREATE TABLE IF NOT EXISTS owners (key TEXT PRIMARY KEY, nonce TEXT NOT NULL, pid INTEGER NOT NULL, host TEXT NOT NULL, capacity INTEGER NOT NULL, children TEXT NOT NULL)');
+    if (lstatSync(path.dirname(file)).isSymbolicLink() || (existsSync(file) && lstatSync(file).isSymbolicLink())) {
+      throw new Error('Runtime coordinator path is redirected.');
+    }
+    this.file = path.join(realpathSync(path.dirname(file)), path.basename(file));
+    this.lockFile = `${this.file}.lock`;
+    if (existsSync(this.lockFile) && lstatSync(this.lockFile).isSymbolicLink()) {
+      throw new Error('Runtime coordinator path is redirected.');
+    }
   }
-  public close(): void { this.db.close(); }
+
+  public close(): void {
+    // No persistent file handle to close.
+  }
+
   public held(prefix: string): boolean {
-    return (this.db.prepare('SELECT key FROM owners').all() as unknown as { key: string }[]).some(row => row.key.startsWith(prefix));
+    return this.listOwners().some(row => row.key.startsWith(prefix));
   }
+
   public getOwner(key: string): Owner | undefined {
-    return this.db.prepare('SELECT * FROM owners WHERE key=?').get(key) as unknown as Owner | undefined;
+    return this.listOwners().find(row => row.key === key);
   }
+
   public listOwners(): Owner[] {
-    return this.db.prepare('SELECT * FROM owners').all() as unknown as Owner[];
+    return this.withLock(() => this.readOwners());
   }
+
   public static isAlive(pid: number): boolean {
     return RuntimeCoordinator.alive(pid);
   }
+
   public async acquire(key: string, signal: AbortSignal, capacity = 0): Promise<RuntimeLease> {
     for (;;) {
       signal.throwIfAborted();
@@ -39,36 +73,58 @@ export class RuntimeCoordinator {
       await delay(100, undefined, { signal });
     }
   }
+
   public tryAcquire(key: string, capacity = 0): RuntimeLease | undefined {
-    const snapshot = this.db.prepare('SELECT * FROM owners').all() as unknown as Owner[];
+    const snapshot = this.listOwners();
     const stale = snapshot.filter(row => row.host === os.hostname() && !RuntimeCoordinator.alive(row.pid)
       && !(JSON.parse(row.children) as number[]).some(RuntimeCoordinator.alive));
-    this.db.exec('BEGIN IMMEDIATE');
     const nonce = randomUUID();
-    try {
-      for (const row of stale) {
-        this.db.prepare('DELETE FROM owners WHERE key=? AND nonce=?').run(row.key, row.nonce);
-      }
-      const existing = this.db.prepare('SELECT * FROM owners').all() as unknown as Owner[];
+    const acquired = this.withLock(() => {
+      const current = this.readOwners();
+      const staleSet = new Set(stale.map(row => `${row.key}\0${row.nonce}`));
+      const existing = current.filter(row => !staleSet.has(`${row.key}\0${row.nonce}`));
       const slots = existing.filter(row => row.capacity > 0);
       const limit = Math.min(capacity, ...slots.map(row => row.capacity));
       if (existing.some(row => row.key === key) || (capacity > 0 && slots.length >= limit)) {
-        this.db.exec('COMMIT'); return undefined;
+        if (existing.length !== current.length) this.writeOwners(existing);
+        return false;
       }
-      this.db.prepare('INSERT INTO owners VALUES (?,?,?,?,?,?)').run(key, nonce, process.pid, os.hostname(), capacity, '[]');
-      this.db.exec('COMMIT');
-    } catch (error) { this.db.exec('ROLLBACK'); throw error; }
+      existing.push({ key, nonce, pid: process.pid, host: os.hostname(), capacity, children: '[]' });
+      this.writeOwners(existing);
+      return true;
+    });
+    if (!acquired) return undefined;
+
     const children = new Set<number>();
     return {
-      release: () => { this.db.prepare('DELETE FROM owners WHERE key=? AND nonce=?').run(key, nonce); },
+      release: () => {
+        this.withLock(() => {
+          const current = this.readOwners();
+          const next = current.filter(row => !(row.key === key && row.nonce === nonce));
+          if (next.length !== current.length) this.writeOwners(next);
+        });
+      },
       child: (pid, running) => {
         if (running) children.add(pid); else children.delete(pid);
-        this.db.prepare('UPDATE owners SET children=? WHERE key=? AND nonce=?').run(JSON.stringify([...children]), key, nonce);
+        const serialized = JSON.stringify([...children]);
+        this.withLock(() => {
+          const current = this.readOwners();
+          let changed = false;
+          const next = current.map(row => {
+            if (row.key === key && row.nonce === nonce) {
+              changed = true;
+              return { ...row, children: serialized };
+            }
+            return row;
+          });
+          if (changed) this.writeOwners(next);
+        });
       },
     };
   }
+
   public async forceRelease(key: string): Promise<boolean> {
-    const row = this.db.prepare('SELECT * FROM owners WHERE key=?').get(key) as unknown as Owner | undefined;
+    const row = this.getOwner(key);
     if (!row) return false;
     if (row.host === os.hostname() && row.pid !== process.pid) {
       const pids = [row.pid, ...(JSON.parse(row.children || '[]') as number[])];
@@ -77,7 +133,6 @@ export class RuntimeCoordinator {
         try {
           if (process.platform === 'win32') {
             try {
-              const { spawnSync } = await import('node:child_process');
               spawnSync('taskkill', ['/F', '/T', '/PID', String(pid)], { windowsHide: true });
             } catch {}
           }
@@ -87,11 +142,12 @@ export class RuntimeCoordinator {
         }
       }
       await delay(300);
-      this.db.prepare('DELETE FROM owners WHERE key=?').run(key);
+      this.deleteOwnerByKey(key);
       return true;
     }
     return false;
   }
+
   public async gracefulStop(key: string, timeoutMs = 2500): Promise<boolean> {
     const row = this.getOwner(key);
     if (!row) return false;
@@ -109,11 +165,109 @@ export class RuntimeCoordinator {
       if (RuntimeCoordinator.alive(row.pid)) {
         return this.forceRelease(key);
       }
-      this.db.prepare('DELETE FROM owners WHERE key=?').run(key);
+      this.deleteOwnerByKey(key);
       return true;
     }
     return false;
   }
+
+  private deleteOwnerByKey(key: string): void {
+    this.withLock(() => {
+      const current = this.readOwners();
+      const next = current.filter(row => row.key !== key);
+      if (next.length !== current.length) this.writeOwners(next);
+    });
+  }
+
+  private withLock<T>(fn: () => T): T {
+    const deadline = Date.now() + LOCK_TIMEOUT_MS;
+    let attempts = 0;
+    for (;;) {
+      try {
+        const fd = openSync(this.lockFile, 'wx');
+        try {
+          writeFileSync(fd, JSON.stringify({ pid: process.pid, host: os.hostname(), at: Date.now() }), 'utf8');
+        } finally {
+          closeSync(fd);
+        }
+        break;
+      } catch (error) {
+        const code = (error as NodeJS.ErrnoException).code;
+        if (code !== 'EEXIST' && code !== 'EPERM' && code !== 'EACCES') throw error;
+        if (this.tryRecoverStaleLock()) continue;
+        if (Date.now() >= deadline) {
+          throw new Error(`Timed out waiting for runtime coordination lock: ${this.lockFile}`);
+        }
+        attempts++;
+        sleepSync(Math.min(50, 5 + attempts * 2));
+      }
+    }
+    try {
+      return fn();
+    } finally {
+      try { unlinkSync(this.lockFile); } catch {}
+    }
+  }
+
+  private tryRecoverStaleLock(): boolean {
+    try {
+      const info = statSync(this.lockFile);
+      const ageMs = Date.now() - info.mtimeMs;
+      if (ageMs >= LOCK_TIMEOUT_MS) {
+        unlinkSync(this.lockFile);
+        return true;
+      }
+      if (ageMs >= STALE_LOCK_CHECK_MS) {
+        const raw = readFileSync(this.lockFile, 'utf8').trim();
+        if (raw) {
+          const parsed = JSON.parse(raw) as { pid?: number; host?: string };
+          if (parsed.host === os.hostname() && typeof parsed.pid === 'number' && !RuntimeCoordinator.alive(parsed.pid)) {
+            unlinkSync(this.lockFile);
+            return true;
+          }
+        }
+      }
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return true;
+    }
+    return false;
+  }
+
+  private readOwners(): Owner[] {
+    let raw: string;
+    try {
+      raw = readFileSync(this.file, 'utf8').trim();
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return [];
+      throw error;
+    }
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as unknown;
+    return Array.isArray(parsed) ? parsed as Owner[] : [];
+  }
+
+  private writeOwners(owners: Owner[]): void {
+    const tmp = `${this.file}.${process.pid}.${randomUUID()}.tmp`;
+    writeFileSync(tmp, JSON.stringify(owners), 'utf8');
+    let lastError: unknown;
+    for (let attempt = 0; attempt < 10; attempt++) {
+      try {
+        renameSync(tmp, this.file);
+        return;
+      } catch (error) {
+        const code = (error as NodeJS.ErrnoException).code;
+        if (code !== 'EPERM' && code !== 'EBUSY' && code !== 'EACCES') {
+          try { unlinkSync(tmp); } catch {}
+          throw error;
+        }
+        lastError = error;
+        sleepSync(10);
+      }
+    }
+    try { unlinkSync(tmp); } catch {}
+    throw lastError;
+  }
+
   private static alive(pid: number): boolean {
     if (pid === process.pid) return true;
     try {
