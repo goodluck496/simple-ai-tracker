@@ -38,6 +38,7 @@ export interface QueueItem {
   phase?: RunPhase; phaseStartedAt?: string; heartbeatAt?: string; progressAt?: string; lastMessage: string;
   createdAt: string; startedAt?: string; attemptStartedAt?: string; finishedAt?: string; updatedAt: string;
   summary: string; workerId: string | null; branch: string | null; timeoutMinutes: number;
+  draftSubtasks?: number;
   queuePosition?: number; openQuestions: number; canResume: boolean; canRestart: boolean; actionReason: string;
   restartedFromId?: string;
 }

@@ -10,6 +10,7 @@ import { registerAdminRoutes } from './routes/admin.routes.js';
 import { registerImageRoutes } from './routes/images.routes.js';
 import { registerWorkspaceRoutes } from './routes/workspace.routes.js';
 import { registerAutomationRoutes } from './routes/automation.routes.js';
+import { registerRoadmapRoutes } from './routes/roadmap.routes.js';
 
 export interface ApiServerOptions {
   readonly cors?: boolean;
@@ -29,6 +30,7 @@ export function createApiServer(app: AppContainer, options: ApiServerOptions = {
   registerImageRoutes(router, app);
   registerWorkspaceRoutes(router, app, app.workspaceManager);
   registerAutomationRoutes(router, app);
+  registerRoadmapRoutes(router, app);
 
   const staticServer = new StaticFileServer(app.config.webDistDir);
   const cors = options.auth?.enabled ? false : options.cors ?? true;

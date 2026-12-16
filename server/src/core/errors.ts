@@ -13,6 +13,7 @@ export type TrackerErrorCode =
   | 'WORKSPACE_EXISTS'
   | 'WORKSPACE_PROTECTED'
   | 'WORKSPACE_ACTIVE'
+  | 'ROADMAP_NOT_FOUND'
   | 'INTERNAL';
 
 const HTTP_STATUS_BY_CODE: Record<TrackerErrorCode, number> = {
@@ -29,6 +30,7 @@ const HTTP_STATUS_BY_CODE: Record<TrackerErrorCode, number> = {
   WORKSPACE_EXISTS: 409,
   WORKSPACE_PROTECTED: 403,
   WORKSPACE_ACTIVE: 409,
+  ROADMAP_NOT_FOUND: 404,
   INTERNAL: 500,
 };
 

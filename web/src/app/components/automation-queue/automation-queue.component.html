@@ -131,7 +131,7 @@
                 (keydown.space)="$event.preventDefault(); select(item.id)">
                 <div class="card-header">
                   <span class="card-task-id">{{ item.taskId }}</span>
-                  <span class="card-status-pill" [attr.data-status]="item.status">{{ item.manualAcceptance ? 'Принято пользователем' : statusTitles[item.status] }}</span>
+                  <span class="card-status-pill" [attr.data-status]="item.status">{{ item.manualAcceptance ? 'Принято пользователем' : statusLabel(item) }}</span>
                   @if (item.trustedExecution) { <span class="card-pos">Без лимитов</span> }
                   @if (item.queuePosition) { <span class="card-pos">#{{ item.queuePosition }}</span> }
 
@@ -143,7 +143,7 @@
                     <sat-run-activity [item]="item" [now]="now()" [connected]="dataFresh()" [compact]="true" />
                   </div>
                 }
-                <div class="card-snippet">{{ item.integration ? integrationTitles[item.integration.state] : progress(item.status === runStatus.Running ? item.lastMessage || health(item) : item.summary || item.lastMessage || health(item)) }}</div>
+                <div class="card-snippet">{{ item.draftSubtasks ? 'Проверьте порядок и подтвердите запуск. Подзадач — ' + item.draftSubtasks : item.integration ? integrationTitles[item.integration.state] : progress(item.status === runStatus.Running ? item.lastMessage || health(item) : item.summary || item.lastMessage || health(item)) }}</div>
                 <div class="card-footer">
                   <span class="card-time">{{ timestamp(item.finishedAt || item.updatedAt) }}</span>
                   @if (item.tokenUsage; as usage) { <span class="card-tokens">{{ tokenMeter.label(usage) }}</span> }
@@ -241,7 +241,7 @@
               </span>
               <span class="badge-run-status" [attr.data-status]="item.status">
                 <span class="pulse-dot" [class.active]="item.status === runStatus.Running || item.status === runStatus.Integrating"></span>
-                {{ item.manualAcceptance ? 'Принято пользователем' : statusTitles[item.status] }}
+                {{ item.manualAcceptance ? 'Принято пользователем' : statusLabel(item) }}
               </span>
               @if (item.status === runStatus.Failed || item.status === runStatus.Interrupted || item.status === runStatus.MergeBlocked || connectionFailure()) {
                 <button pButton type="button" severity="danger" [text]="true" size="small" class="failure-reason-pill"
@@ -266,6 +266,12 @@
           </div>
 
           <div class="run-header-actions">
+            @if (item.draftSubtasks) {
+              <button pButton type="button" size="small" icon="pi pi-sitemap" data-testid="review-subtasks"
+                (click)="openTask({ taskId: item.taskId, runId: item.id, draftRunId: item.id, tab: 'plan' })">
+                Проверить подзадачи ({{ item.draftSubtasks }})
+              </button>
+            }
             @if (item.status === runStatus.Queued) {
               <button pButton severity="secondary" size="small" class="dequeue-action" [disabled]="busy()" (click)="dequeue(item)">
                 Убрать из очереди
@@ -622,7 +628,7 @@
                     @for (stage of item.pipeline; track $index; let i = $index) {
                       <li [class.current]="i === item.stage">
                         <strong>{{ role(stage.role) }}</strong> · {{ stage.runner }} / {{ stage.model }}
-                        <span class="stage-status">{{ i < item.stage ? 'Пройден' : i === item.stage ? statusTitles[item.status] : 'Ожидает' }}</span>
+                        <span class="stage-status">{{ i < item.stage ? 'Пройден' : i === item.stage ? statusLabel(item) : 'Ожидает' }}</span>
                       </li>
                     }
                   </ol>
@@ -874,7 +880,7 @@
 
 @if (taskContext(); as origin) {
   @if (store.openTask(); as card) {
-    <sat-task-dialog [task]="card" [initialTab]="taskTab()"
+    <sat-task-dialog [task]="card" [initialTab]="taskTab()" [draftRunId]="origin.draftRunId"
       [canResumeRun]="card.id === origin.initialTaskId && canResumeFromCard(origin.runId)"
       [resumeRunBusy]="busy()" [resumeRunError]="error()"
       (closed)="onCloseTaskFromDialog()"

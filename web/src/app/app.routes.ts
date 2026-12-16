@@ -16,5 +16,9 @@ export const appRoutes: Routes = [
     path: 'automation/runs/:view',
     loadComponent: () => import('./components/automation-queue/automation-queue.component').then(module => module.AutomationQueueComponent),
   },
+  {
+    path: 'roadmap',
+    loadComponent: () => import('./components/roadmap-pyramid/roadmap-pyramid.component').then(module => module.RoadmapPyramidComponent),
+  },
   { path: '**', redirectTo: '' },
 ];

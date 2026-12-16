@@ -31,7 +31,6 @@ import {
   WorkflowNodeKind,
   WorkflowNodeStatus,
 } from '../../../../../shared/automation/workflow-graph';
-import { publicUrl } from '../../services/public-url';
 import { FoblexWorkflowCanvasComponent } from '../workflow-editor/foblex-workflow-canvas.component';
 import type {
   CanvasEdgeCreateEvent,
@@ -84,6 +83,9 @@ const ROW_Y_START = 36;
   ],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
+    @if (loadFailed()) {
+      <p-message severity="warn" role="alert" text="Не удалось загрузить подзадачи. Повторяем автоматически…" />
+    }
     @if (loading() && !dagState()) {
       <section class="task-dag-card dag-loading" role="status" aria-busy="true">
         <i class="pi pi-spin pi-spinner" aria-hidden="true"></i>
@@ -100,7 +102,7 @@ const ROW_Y_START = 36;
       >
         <header class="dag-header">
           <div class="dag-header-title">
-            <span class="dag-title">Граф подзадач ({{ state.nodes.length }})</span>
+            <span class="dag-title">Подзадачи ({{ state.nodes.length }})</span>
             <p-tag
               [value]="phaseTag().label"
               [severity]="phaseTag().severity"
@@ -136,8 +138,41 @@ const ROW_Y_START = 36;
 
         @if (state.phase === 'draft') {
           <div class="dag-draft-bar">
-            <span class="dag-draft-pill">Черновик</span>
-            <span>Проверьте порядок выполнения и зависимости <code>dependsOn</code>, затем подтвердите запуск.</span>
+            <span>Проверьте порядок выполнения. После подтверждения появятся отдельные карточки и начнётся работа.</span>
+          </div>
+        }
+
+        @if (isDraft()) {
+          <p-accordion [multiple]="true" class="dag-draft-accordion" data-testid="draft-subtasks">
+            @for (part of state.nodes; track part.key; let idx = $index) {
+              <p-accordion-panel [value]="part.key">
+                <p-accordion-header>
+                  <div class="dag-draft-acc-head">
+                    <span class="dag-draft-acc-title">{{ idx + 1 }}. {{ part.title }}</span>
+                    <span class="dag-meta">{{ dependencyText(part.dependsOn) }}</span>
+                  </div>
+                </p-accordion-header>
+                <p-accordion-content>
+                  @if (part.description) {
+                    <p class="dag-part-desc">{{ part.description }}</p>
+                  }
+                  <pre class="dag-part-plan">{{ part.plan }}</pre>
+                </p-accordion-content>
+              </p-accordion-panel>
+            }
+          </p-accordion>
+          <div class="dag-footer">
+            <p-button
+              label="Подтвердить и запустить"
+              icon="pi pi-play"
+              severity="success"
+              size="small"
+              [loading]="confirming()"
+              [disabled]="confirming() || submitting() || requirementsStale() || loadFailed()"
+              (onClick)="confirmDag()"
+              data-testid="dag-confirm-btn"
+            />
+            <span class="dag-meta">Изменить зависимости можно на схеме ниже.</span>
           </div>
         }
 
@@ -300,16 +335,6 @@ const ROW_Y_START = 36;
             <span class="dag-meta">
               Параллельных слотов: до {{ maxParallelRuns() }} · Слоёв: {{ layerCount() }}
             </span>
-            <p-button
-              label="Подтвердить и запустить"
-              icon="pi pi-play"
-              severity="success"
-              size="small"
-              [loading]="confirming()"
-              [disabled]="confirming() || submitting() || requirementsStale()"
-              (onClick)="confirmDag()"
-              data-testid="dag-confirm-btn"
-            />
           } @else {
             <span class="dag-meta" role="status" aria-live="polite" data-testid="dag-live-summary">
               В работе: {{ runningCount() }} · На ревью: {{ reviewCount() }} · Влито: {{ mergedCount() }} из {{ state.nodes.length }}
@@ -363,6 +388,36 @@ const ROW_Y_START = 36;
       font-weight: 700;
       color: var(--sat-text, #f8fafc);
     }
+    .dag-draft-accordion {
+      display: block;
+    }
+    .dag-draft-acc-head {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      min-width: 0;
+      text-align: left;
+      overflow-wrap: anywhere;
+    }
+    .dag-draft-acc-title {
+      font-weight: 600;
+      font-size: 0.86rem;
+      color: var(--sat-text, #f8fafc);
+    }
+    .dag-part-desc {
+      margin: 0 0 8px;
+      font-size: 0.82rem;
+      line-height: 1.45;
+      color: var(--sat-text, #e2e8f0);
+    }
+    .dag-part-plan {
+      margin: 0;
+      white-space: pre-wrap;
+      max-height: 14rem;
+      overflow: auto;
+      font-size: 0.78rem;
+      line-height: 1.45;
+    }
     .dag-draft-bar {
       display: flex;
       align-items: center;
@@ -384,15 +439,23 @@ const ROW_Y_START = 36;
       font-size: 0.72rem;
     }
     .dag-canvas-shell {
+      display: flex;
+      flex-direction: column;
       height: 380px;
       border-radius: 10px;
       overflow: hidden;
       border: 1px solid var(--sat-border, #1e293b);
     }
+    .dag-canvas-shell > sat-foblex-workflow-canvas {
+      display: block;
+      flex: 1 1 auto;
+      min-height: 0;
+      height: 100%;
+    }
     .dag-canvas-shell-fullscreen {
-      flex: 1 1 480px;
-      min-height: 480px;
-      height: auto;
+      flex: 1 1 560px;
+      min-height: 520px;
+      height: 62vh;
     }
     .dag-controls {
       display: flex;
@@ -495,6 +558,8 @@ const ROW_Y_START = 36;
 export class TaskDagComponent {
   private readonly http = inject(HttpClient);
 
+  public readonly draftRunId = input<string>();
+  public readonly loadFailed = signal(false);
   public readonly taskId = input.required<string>();
   public readonly taskOpened = output<string>();
   public readonly confirmed = output<void>();
@@ -517,9 +582,15 @@ export class TaskDagComponent {
   public readonly toNodeKey = signal<string | null>(null);
 
   private readonly userPositions = new Map<string, CanvasPoint>();
-  private lastLoadedTaskId: string | null = null;
+  private lastLoadedUrl: string | null = null;
 
   public readonly isDraft = computed(() => this.dagState()?.phase === 'draft');
+
+  public dependencyText(keys: readonly string[]): string {
+    const nodes = this.dagState()?.nodes ?? [];
+    if (!keys.length) return 'Можно начать сразу';
+    return 'После выполнения № ' + keys.map(key => nodes.findIndex(node => node.key === key) + 1).join(', ');
+  }
 
   public readonly layerCount = computed(() => {
     const dag = this.dagState();
@@ -687,8 +758,12 @@ export class TaskDagComponent {
     effect(onCleanup => {
       const id = this.taskId();
       if (!id) return;
-      if (this.lastLoadedTaskId !== id) {
-        this.lastLoadedTaskId = id;
+      const runId = this.draftRunId();
+      const url = runId ? `/api/automation/runs/${encodeURIComponent(runId)}/dag`
+        : `/api/automation/tasks/${encodeURIComponent(id)}/dag`;
+      if (this.lastLoadedUrl !== url) {
+        this.lastLoadedUrl = url;
+        this.loadFailed.set(false);
         this.userPositions.clear();
         this.selectedNodeKey.set(null);
         this.selectedEdgeId.set(null);
@@ -704,13 +779,15 @@ export class TaskDagComponent {
         .pipe(
           exhaustMap(() =>
             this.http
-              .get<TaskDagApiResponse>(publicUrl(`/api/automation/tasks/${encodeURIComponent(id)}/dag`))
+              .get<TaskDagApiResponse>(url)
               .pipe(catchError(() => of(null))),
           ),
         )
         .subscribe(res => {
           this.loading.set(false);
-          if (!res || !res.dag) {
+          this.loadFailed.set(!res);
+          if (!res) return;
+          if (!res.dag) {
             this.dagState.set(null);
             this.runId.set(null);
             this.draftDetected.emit(false);
@@ -812,7 +889,7 @@ export class TaskDagComponent {
     try {
       const res = await firstValueFrom(
         this.http.post<TaskDagApiResponse>(
-          publicUrl(`/api/automation/runs/${encodeURIComponent(id)}/dag/confirm`),
+          `/api/automation/runs/${encodeURIComponent(id)}/dag/confirm`,
           { expectedRevision: dag.revision },
         ),
       );
@@ -834,7 +911,7 @@ export class TaskDagComponent {
     try {
       const res = await firstValueFrom(
         this.http.patch<TaskDagApiResponse>(
-          publicUrl(`/api/automation/runs/${encodeURIComponent(id)}/dag`),
+          `/api/automation/runs/${encodeURIComponent(id)}/dag`,
           { expectedRevision: dag.revision, edges },
         ),
       );

@@ -10,7 +10,7 @@ export interface TaskSizeInput {
 }
 
 export interface TaskSizeSignals {
-  /** Distinct repository paths mentioned in the description or plan. */
+  /** Distinct paths in the card and the implementation scope of the plan. */
   paths: number;
   criteria: number;
   descriptionChars: number;
@@ -51,9 +51,10 @@ export class TaskSize {
   public static estimate(input: TaskSizeInput): TaskSizeEstimate {
     const description = typeof input.description === 'string' ? input.description : '';
     const title = typeof input.title === 'string' ? input.title : '';
-    const planSteps = TaskSize.planSteps(input.plan);
     const planText = TaskSize.planText(input.plan);
-    const paths = TaskSize.paths(`${title}\n${description}\n${planText}`);
+    const implementation = TaskSize.implementationText(planText);
+    const planSteps = TaskSize.planSteps(implementation);
+    const paths = TaskSize.paths(`${title}\n${description}\n${implementation}`);
     const criteria = input.criteriaCount ?? TaskSize.criteriaCount(`${description}\n${planText}`);
     const signals: TaskSizeSignals = { paths, criteria, descriptionChars: description.length, planSteps };
 
@@ -72,7 +73,24 @@ export class TaskSize {
     return { large, score, signals, reasons };
   }
 
-  /** Numbers only the numbered work-order steps, the same unit the milestone checklist uses. */
+  /** A numbered diagnosis or acceptance checklist is not a second implementation plan.
+   * Keep the complete text for unstructured plans and headings without numbered work. */
+  private static implementationText(text: string): string {
+    const work: string[] = [];
+    let depth = 0;
+    for (const line of text.split('\n')) {
+      const heading = /^(#{1,6})\s+(.+)$/.exec(line.trim());
+      if (heading && (!depth || heading[1].length <= depth)) {
+        const title = heading[2].replace(/^\d+[.)]\s+/, '').replace(/:$/, '').trim();
+        depth = /^(?:реализация|шаги реализации|план реализации|implementation(?: steps| plan)?)$/i.test(title)
+          ? heading[1].length : 0;
+      }
+      if (depth) work.push(line);
+    }
+    return work.some(line => /^\s*\d+[.)]\s+/.test(line)) ? work.join('\n') : text;
+  }
+
+  /** Count work-order steps without modifying the plan used by the milestone checklist. */
   private static planSteps(plan: unknown): number {
     try {
       return WorkOrder.from(plan)?.steps.filter(step => step.kind === 'step').length ?? 0;

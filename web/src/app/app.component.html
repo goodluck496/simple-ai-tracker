@@ -75,8 +75,9 @@
     <!-- Сайдбар приложения -->
     <sat-sidebar
       [(isExpanded)]="sidebarOpen"
-      [activePage]="boardVisible() ? 'board' : runsVisible() ? 'runs' : 'settings'"
+      [activePage]="boardVisible() ? 'board' : roadmapVisible() ? 'roadmap' : runsVisible() ? 'runs' : 'settings'"
       (openBoard)="openBoard()"
+      (openRoadmap)="openRoadmap()"
       (openQueue)="openQueue($event)"
       (openMetrics)="openMetrics()"
       (openAutomation)="openAutomation()"

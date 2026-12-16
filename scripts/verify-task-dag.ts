@@ -59,7 +59,7 @@ try {
   app.automationService.completeStage(run.id, token, {
     verdict: 'pass',
     summary: 'Draft DAG created',
-    plan: '# Master Plan\n1. Run A and B in parallel.\n2. Run C after both merge.',
+    plan: 'Длинный план. '.repeat(400) + '# Master Plan\n1. Run A and B in parallel.\n2. Run C after both merge.',
     decomposition: [
       { key: 'A', title: 'Backend Contract', description: 'Define API schema', plan: '1. Add schema.\n2. Run unit test.', dependsOn: [], touchedFiles: ['shared/api.ts'] },
       { key: 'B', title: 'UI Canvas Adapter', description: 'Prepare UI state', plan: '1. Add adapter.\n2. Verify build.', dependsOn: [], touchedFiles: ['web/adapter.ts'] },
@@ -83,6 +83,19 @@ try {
   const pageErrors: string[] = [];
   page.on('pageerror', err => pageErrors.push(err.message));
 
+  await page.goto(`${baseUrl}/automation/runs/history?run=${run.id}`);
+  const review = page.getByTestId('review-subtasks');
+  await review.waitFor();
+  assert.match(await review.innerText(), /Проверить подзадачи \(3\)/);
+  await review.click();
+  const list = page.getByTestId('draft-subtasks');
+  await list.waitFor();
+  assert.equal(await list.locator('summary').count(), 3);
+  await list.getByText('После выполнения № 1, 2').waitFor();
+  await list.locator('summary').first().click();
+  await list.getByText('Define API schema').waitFor();
+  assert.equal((await page.getByTestId('dag-confirm-btn').boundingBox())!.y < 950, true);
+  assert.equal(app.automationService.getRunDag(run.id).dag.phase, 'draft');
   await page.goto(baseUrl);
   await page.getByText(dagTask.title).first().click();
 

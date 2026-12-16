@@ -1,0 +1,582 @@
+<div class="pyramid-page" [class.is-compact]="compactMode()">
+  <header class="pyramid-header">
+    <div class="pyramid-header-main">
+      <div class="pyramid-title-row">
+        <span class="workspace-pill">
+          <i class="pi pi-briefcase"></i>
+          {{ ws.currentLabel() }}
+        </span>
+        <h2 class="pyramid-title">{{ roadmap()?.title || 'Архитектурная пирамида' }}</h2>
+      </div>
+      @if (roadmap()?.vision) {
+        <p class="pyramid-vision">{{ roadmap()?.vision }}</p>
+      }
+    </div>
+
+    <div class="pyramid-header-actions">
+      <p-button
+        [label]="compactMode() ? 'Подробный вид' : 'Компактная карта'"
+        [icon]="compactMode() ? 'pi pi-th-large' : 'pi pi-sliders-h'"
+        severity="secondary"
+        [outlined]="true"
+        size="small"
+        (onClick)="compactMode.set(!compactMode())"
+      ></p-button>
+      <p-button
+        label="Добавить слой"
+        icon="pi pi-plus"
+        size="small"
+        (onClick)="openCreateLayerDialog()"
+      ></p-button>
+      <p-button
+        label="Цель"
+        icon="pi pi-pencil"
+        severity="secondary"
+        [outlined]="true"
+        size="small"
+        (onClick)="openMetaDialog()"
+      ></p-button>
+      <p-button
+        label="Шаблон SAT"
+        icon="pi pi-sparkles"
+        severity="secondary"
+        [outlined]="true"
+        size="small"
+        pTooltip="Загрузить / обновить полную 12-слойную пирамиду"
+        (onClick)="loadSatTemplate()"
+      ></p-button>
+    </div>
+  </header>
+
+  @if (roadmap()?.stats; as stats) {
+    <section class="pyramid-stats-bar">
+      <button
+        type="button"
+        class="stat-pill"
+        [class.is-active]="statusFilter() === 'all'"
+        (click)="statusFilter.set('all')"
+      >
+        <span>Слоёв: <strong>{{ layersTopDown().length }}</strong> · Блоков: <strong>{{ stats.totalBlocks }}</strong> · Задач: <strong>{{ totalLinkedTasksCount() }}</strong></span>
+      </button>
+      <button
+        type="button"
+        class="stat-pill stat-pill--done"
+        [class.is-active]="statusFilter() === 'done'"
+        (click)="statusFilter.set(statusFilter() === 'done' ? 'all' : 'done')"
+      >
+        <i class="pi pi-check-circle"></i>
+        <span>Реализовано: <strong>{{ stats.doneBlocks }}</strong></span>
+      </button>
+      <button
+        type="button"
+        class="stat-pill stat-pill--progress"
+        [class.is-active]="statusFilter() === 'in_progress'"
+        (click)="statusFilter.set(statusFilter() === 'in_progress' ? 'all' : 'in_progress')"
+      >
+        <i class="pi pi-spin pi-spinner"></i>
+        <span>В работе: <strong>{{ stats.inProgressBlocks }}</strong></span>
+      </button>
+      <button
+        type="button"
+        class="stat-pill stat-pill--ready"
+        [class.is-active]="statusFilter() === 'ready'"
+        (click)="statusFilter.set(statusFilter() === 'ready' ? 'all' : 'ready')"
+      >
+        <i class="pi pi-unlock"></i>
+        <span>Доступно: <strong>{{ stats.readyBlocks }}</strong></span>
+      </button>
+      <button
+        type="button"
+        class="stat-pill stat-pill--locked"
+        [class.is-active]="statusFilter() === 'locked'"
+        (click)="statusFilter.set(statusFilter() === 'locked' ? 'all' : 'locked')"
+      >
+        <i class="pi pi-lock"></i>
+        <span>Заблокировано: <strong>{{ stats.lockedBlocks }}</strong></span>
+      </button>
+      <div class="stat-progress">
+        <span class="stat-progress-label">Готовность: {{ completionPercent() }}%</span>
+        <div class="stat-progress-track">
+          <div class="stat-progress-fill" [style.width.%]="completionPercent()"></div>
+        </div>
+      </div>
+    </section>
+
+    <section class="pyramid-filter-bar">
+      <div class="filter-search">
+        <i class="pi pi-search"></i>
+        <input
+          pInputText
+          type="text"
+          placeholder="Поиск по архитектуре, библиотекам, тегам или SAT-..."
+          [ngModel]="searchQuery()"
+          (ngModelChange)="searchQuery.set($event)"
+        />
+      </div>
+      <div class="filter-tags">
+        <button
+          type="button"
+          class="filter-tag-chip"
+          [class.is-active]="tagFilter() === null"
+          (click)="tagFilter.set(null)"
+        >
+          Все аспекты
+        </button>
+        @for (tag of availableTags(); track tag) {
+          <button
+            type="button"
+            class="filter-tag-chip"
+            [class.is-active]="tagFilter() === tag"
+            (click)="tagFilter.set(tagFilter() === tag ? null : tag)"
+          >
+            {{ tag }}
+          </button>
+        }
+        @if (hasActiveFilter()) {
+          <button type="button" class="filter-reset-btn" (click)="clearFilters()">
+            <i class="pi pi-times"></i> Сбросить
+          </button>
+        }
+      </div>
+    </section>
+  }
+
+  @if (api.error()) {
+    <div class="pyramid-error">
+      <i class="pi pi-exclamation-triangle"></i>
+      <span>{{ api.error() }}</span>
+    </div>
+  }
+
+  <div class="pyramid-workspace">
+    <main class="pyramid-canvas">
+      @if (api.loading() && !roadmap()) {
+        <div class="pyramid-empty">
+          <i class="pi pi-spin pi-spinner"></i>
+          <p>Загружаем пирамиду пространства...</p>
+        </div>
+      } @else if (layersTopDown().length === 0) {
+        <div class="pyramid-empty">
+          <i class="pi pi-sitemap pyramid-empty-icon"></i>
+          <h3>Пирамида пока пуста</h3>
+          <p>Добавьте слои от фундамента (стек, архитектура, UI) к целевой вершине или загрузите 12-слойный шаблон.</p>
+          <div class="pyramid-empty-actions">
+            <p-button label="Создать первый слой" icon="pi pi-plus" (onClick)="openCreateLayerDialog()"></p-button>
+            <p-button
+              label="Загрузить шаблон SAT (12 слоёв, Dev + 3D)"
+              icon="pi pi-sparkles"
+              severity="secondary"
+              [outlined]="true"
+              (onClick)="loadSatTemplate()"
+            ></p-button>
+          </div>
+        </div>
+      } @else {
+        <div class="pyramid-legend">
+          <span><i class="legend-dot legend-dot--dep"></i> На что опирается (основание)</span>
+          <span><i class="legend-dot legend-dot--unlock"></i> Что открывает сверху</span>
+        </div>
+
+        <div class="pyramid-stack">
+          @for (layer of layersTopDown(); track layer.id; let idx = $index) {
+            <section
+              class="pyramid-layer"
+              [class.pyramid-layer--apex]="idx === 0"
+              [class.pyramid-layer--foundation]="idx === layersTopDown().length - 1"
+              [style.--layer-color]="layer.color"
+              [style.--layer-width]="layerWidthPercent(idx, layersTopDown().length) + '%'"
+            >
+              <div class="layer-header">
+                <div class="layer-heading">
+                  <span class="layer-level-badge">L{{ layer.level }}</span>
+                  <h3 class="layer-title">{{ layer.title }}</h3>
+                  <span class="layer-progress">{{ layer.progress.done }}/{{ layer.progress.total }}</span>
+                </div>
+                <div class="layer-controls">
+                  <button
+                    type="button"
+                    class="icon-btn"
+                    pTooltip="Добавить блок в слой"
+                    (click)="openCreateBlockDialog(layer.id, $event)"
+                  >
+                    <i class="pi pi-plus"></i>
+                  </button>
+                  <button
+                    type="button"
+                    class="icon-btn"
+                    pTooltip="Редактировать слой"
+                    (click)="openEditLayerDialog(layer, $event)"
+                  >
+                    <i class="pi pi-pencil"></i>
+                  </button>
+                  <button
+                    type="button"
+                    class="icon-btn icon-btn--danger"
+                    pTooltip="Удалить слой"
+                    (click)="deleteLayer(layer, $event)"
+                  >
+                    <i class="pi pi-trash"></i>
+                  </button>
+                </div>
+              </div>
+              @if (layer.subtitle && !compactMode()) {
+                <p class="layer-subtitle">{{ layer.subtitle }}</p>
+              }
+
+              <div class="layer-blocks">
+                @for (block of layer.blocks; track block.id) {
+                  <article
+                    class="pyramid-block"
+                    [class.pyramid-block--done]="block.computedStatus === 'done'"
+                    [class.pyramid-block--progress]="block.computedStatus === 'in_progress'"
+                    [class.pyramid-block--ready]="block.computedStatus === 'ready'"
+                    [class.pyramid-block--locked]="block.computedStatus === 'locked'"
+                    [class.pyramid-block--selected]="selectedBlockId() === block.id"
+                    [class.pyramid-block--dep-highlight]="highlightedDepIds().has(block.id)"
+                    [class.pyramid-block--dependent-highlight]="highlightedDependentIds().has(block.id)"
+                    [class.pyramid-block--dimmed]="hasActiveFilter() && !matchingBlockIds().has(block.id)"
+                    (mouseenter)="hoveredBlockId.set(block.id)"
+                    (mouseleave)="hoveredBlockId.set(null)"
+                    (click)="selectBlock(block)"
+                  >
+                    <div class="block-top">
+                      <span class="block-status-icon" [pTooltip]="statusLabel(block.computedStatus)">
+                        @switch (block.computedStatus) {
+                          @case ('done') { <i class="pi pi-check-circle"></i> }
+                          @case ('in_progress') { <i class="pi pi-spinner pi-spin"></i> }
+                          @case ('ready') { <i class="pi pi-unlock"></i> }
+                          @case ('locked') { <i class="pi pi-lock"></i> }
+                        }
+                      </span>
+                      <h4 class="block-title">{{ block.title }}</h4>
+                    </div>
+
+                    @if (!compactMode() && block.tags.length > 0) {
+                      <div class="block-tags">
+                        @for (tag of block.tags; track tag) {
+                          <span class="block-tag">{{ tag }}</span>
+                        }
+                      </div>
+                    }
+
+                    @if (!compactMode() && block.linkedTasks.length > 0) {
+                      <div class="block-tasks">
+                        @for (task of block.linkedTasks.slice(0, 5); track task.id) {
+                          <span
+                            class="task-chip"
+                            [class.task-chip--done]="task.status === 'done'"
+                            [class.task-chip--missing]="!task.exists"
+                            [pTooltip]="task.exists ? task.title + ' (' + task.status + ')' : 'Задача не найдена в этом пространстве'"
+                            (click)="$event.stopPropagation(); task.exists && openTask(task.id)"
+                          >
+                            {{ task.id }}
+                          </span>
+                        }
+                        @if (block.linkedTasks.length > 5) {
+                          <span class="task-chip task-chip--more" pTooltip="Нажмите на блок, чтобы увидеть все задачи">
+                            +{{ block.linkedTasks.length - 5 }}
+                          </span>
+                        }
+                      </div>
+                    }
+
+                    @if (compactMode() && block.linkedTasks.length > 0) {
+                      <div class="block-compact-meta">
+                        <span>{{ block.progress.done }}/{{ block.linkedTasks.length }} задач</span>
+                      </div>
+                    }
+
+                    @if (block.computedStatus === 'locked') {
+                      <div class="block-lock-hint">
+                        <i class="pi pi-arrow-down"></i>
+                        <span>Ждёт основание: {{ block.blockedBy.length }}</span>
+                      </div>
+                    }
+                  </article>
+                }
+                @if (layer.blocks.length === 0) {
+                  <button type="button" class="empty-layer-add" (click)="openCreateBlockDialog(layer.id, $event)">
+                    <i class="pi pi-plus"></i> Добавить первый блок
+                  </button>
+                }
+              </div>
+            </section>
+          }
+        </div>
+      }
+    </main>
+
+    @if (selectedBlock(); as block) {
+      <aside class="pyramid-inspector">
+        <div class="inspector-header">
+          <div>
+            <p-tag [value]="statusLabel(block.computedStatus)" [severity]="statusSeverity(block.computedStatus)"></p-tag>
+            <h3 class="inspector-title">{{ block.title }}</h3>
+          </div>
+          <button type="button" class="icon-btn" (click)="selectedBlockId.set(null)" aria-label="Закрыть">
+            <i class="pi pi-times"></i>
+          </button>
+        </div>
+
+        @if (block.tags.length > 0) {
+          <div class="block-tags">
+            @for (tag of block.tags; track tag) {
+              <span class="block-tag">{{ tag }}</span>
+            }
+          </div>
+        }
+
+        @if (block.description) {
+          <p class="inspector-desc">{{ block.description }}</p>
+        }
+
+        @if (block.computedStatus === 'locked') {
+          <div class="inspector-lock-banner">
+            <div class="lock-banner-title">
+              <i class="pi pi-lock"></i>
+              <strong>Основание ещё не готово</strong>
+            </div>
+            <p>Нельзя запускать этот блок из пирамиды, пока не реализованы нижние зависимости:</p>
+            <ul class="blocker-list">
+              @for (dep of block.blockedBy; track dep.id) {
+                <li>
+                  <button type="button" class="blocker-link" (click)="selectBlockById(dep.id)">
+                    <i class="pi pi-arrow-down-left"></i>
+                    <span>{{ dep.title }}</span>
+                  </button>
+                </li>
+              }
+            </ul>
+          </div>
+        }
+
+        @if (actionError()) {
+          <div class="inspector-error">{{ actionError() }}</div>
+        }
+
+        <div class="inspector-actions">
+          <p-button
+            label="В работу"
+            icon="pi pi-play"
+            size="small"
+            [disabled]="block.computedStatus === 'locked' || block.computedStatus === 'in_progress' || saving()"
+            (onClick)="quickSetStatus(block, 'in_progress')"
+          ></p-button>
+          <p-button
+            label="Готово"
+            icon="pi pi-check"
+            severity="success"
+            size="small"
+            [disabled]="block.computedStatus === 'locked' || block.computedStatus === 'done' || saving()"
+            (onClick)="quickSetStatus(block, 'done')"
+          ></p-button>
+          @if (block.computedStatus === 'done' || block.computedStatus === 'in_progress') {
+            <p-button
+              label="В планы"
+              icon="pi pi-undo"
+              severity="secondary"
+              [outlined]="true"
+              size="small"
+              [disabled]="saving()"
+              (onClick)="quickSetStatus(block, 'planned')"
+            ></p-button>
+          }
+        </div>
+
+        @if (selectedDependents().length > 0) {
+          <div class="inspector-section">
+            <h4>Открывает сверху ({{ selectedDependents().length }})</h4>
+            <ul class="dependent-list">
+              @for (upper of selectedDependents(); track upper.id) {
+                <li>
+                  <button type="button" class="dependent-link" (click)="selectBlockById(upper.id)">
+                    <i class="pi pi-arrow-up-right"></i>
+                    <span>{{ upper.title }}</span>
+                  </button>
+                </li>
+              }
+            </ul>
+          </div>
+        }
+
+        <div class="inspector-section">
+          <h4>Привязанные задачи ({{ block.linkedTasks.length }})</h4>
+          @if (block.linkedTasks.length === 0) {
+            <p class="muted-text">Нет привязанных карточек. Добавьте номера задач (например, SAT-104) в редактировании блока.</p>
+          } @else {
+            <div class="inspector-task-list">
+              @for (task of block.linkedTasks; track task.id) {
+                <div class="inspector-task-row" [class.inspector-task-row--done]="task.status === 'done'">
+                  <div class="inspector-task-info">
+                    <div class="inspector-task-head">
+                      <span class="task-code">{{ task.id }}</span>
+                      @if (task.exists) {
+                        <span class="task-status-badge" [class.is-done]="task.status === 'done'">{{ task.status }}</span>
+                      }
+                    </div>
+                    <span class="task-name" [pTooltip]="task.title">{{ task.exists ? task.title : 'Не найдена в этом пространстве' }}</span>
+                  </div>
+                  @if (task.exists) {
+                    <p-button
+                      icon="pi pi-external-link"
+                      [text]="true"
+                      size="small"
+                      pTooltip="Открыть карточку"
+                      (onClick)="openTask(task.id)"
+                    ></p-button>
+                  }
+                </div>
+              }
+            </div>
+          }
+        </div>
+
+        <div class="inspector-footer">
+          <p-button
+            label="Редактировать"
+            icon="pi pi-pencil"
+            severity="secondary"
+            [outlined]="true"
+            size="small"
+            (onClick)="openEditBlockDialog(block)"
+          ></p-button>
+          <p-button
+            label="Удалить"
+            icon="pi pi-trash"
+            severity="danger"
+            [text]="true"
+            size="small"
+            (onClick)="deleteBlock(block)"
+          ></p-button>
+        </div>
+      </aside>
+    }
+  </div>
+</div>
+
+<!-- Диалог редактирования цели пирамиды -->
+<p-dialog [(visible)]="metaDialogVisible" header="Цель и видение пирамиды" [modal]="true" [style]="{ width: 'min(36rem, 94vw)' }" appendTo="body">
+  <div class="dialog-form">
+    <label class="field">
+      <span>Название пирамиды</span>
+      <input pInputText [ngModel]="metaTitle()" (ngModelChange)="metaTitle.set($event)" />
+    </label>
+    <label class="field">
+      <span>Целевое видение</span>
+      <textarea pTextarea rows="4" [ngModel]="metaVision()" (ngModelChange)="metaVision.set($event)"></textarea>
+    </label>
+  </div>
+  <ng-template #footer>
+    <p-button label="Отмена" severity="secondary" [text]="true" (onClick)="metaDialogVisible.set(false)"></p-button>
+    <p-button label="Сохранить" icon="pi pi-check" [loading]="saving()" (onClick)="saveMeta()"></p-button>
+  </ng-template>
+</p-dialog>
+
+<!-- Диалог создания/редактирования слоя -->
+<p-dialog
+  [(visible)]="layerDialogVisible"
+  [header]="editingLayerId() ? 'Редактировать слой' : 'Новый слой пирамиды'"
+  [modal]="true"
+  [style]="{ width: 'min(34rem, 94vw)' }"
+  appendTo="body"
+>
+  <div class="dialog-form">
+    <label class="field">
+      <span>Название слоя</span>
+      <input pInputText [ngModel]="layerTitle()" (ngModelChange)="layerTitle.set($event)" placeholder="Например: Архитектурные паттерны" />
+    </label>
+    <label class="field">
+      <span>Подзаголовок</span>
+      <input pInputText [ngModel]="layerSubtitle()" (ngModelChange)="layerSubtitle.set($event)" placeholder="Что даёт этот слой системе" />
+    </label>
+    <label class="field">
+      <span>Уровень (1 = фундамент, больше = выше к вершине)</span>
+      <input pInputText type="number" min="1" [ngModel]="layerLevel()" (ngModelChange)="layerLevel.set(+$event || 1)" />
+    </label>
+    <div class="field">
+      <span>Цвет акцента</span>
+      <div class="color-swatches">
+        @for (color of layerColors; track color) {
+          <button
+            type="button"
+            class="color-swatch"
+            [style.background]="color"
+            [class.is-active]="layerColor() === color"
+            (click)="layerColor.set(color)"
+          ></button>
+        }
+      </div>
+    </div>
+  </div>
+  <ng-template #footer>
+    <p-button label="Отмена" severity="secondary" [text]="true" (onClick)="layerDialogVisible.set(false)"></p-button>
+    <p-button label="Сохранить" icon="pi pi-check" [loading]="saving()" (onClick)="saveLayer()"></p-button>
+  </ng-template>
+</p-dialog>
+
+<!-- Диалог создания/редактирования блока -->
+<p-dialog
+  [(visible)]="blockEditDialogVisible"
+  [header]="editingBlockId() ? 'Редактировать блок' : 'Новый блок пирамиды'"
+  [modal]="true"
+  [style]="{ width: 'min(40rem, 96vw)' }"
+  appendTo="body"
+>
+  <div class="dialog-form">
+    <label class="field">
+      <span>Слой</span>
+      <p-select
+        [options]="layerSelectOptions()"
+        optionLabel="label"
+        optionValue="value"
+        [ngModel]="blockLayerId()"
+        (ngModelChange)="blockLayerId.set($event)"
+        appendTo="body"
+      ></p-select>
+    </label>
+    <label class="field">
+      <span>Название блока</span>
+      <input pInputText [ngModel]="blockTitle()" (ngModelChange)="blockTitle.set($event)" placeholder="Например: Preflight-проверка графа" />
+    </label>
+    <label class="field">
+      <span>Описание</span>
+      <textarea pTextarea rows="3" [ngModel]="blockDescription()" (ngModelChange)="blockDescription.set($event)"></textarea>
+    </label>
+    <label class="field">
+      <span>Теги / аспекты (через запятую, например: Архитектура, UI/UX, Паттерн, 3D)</span>
+      <input pInputText [ngModel]="blockTagsText()" (ngModelChange)="blockTagsText.set($event)" placeholder="Архитектура, Паттерн, UI/UX" />
+    </label>
+    <label class="field">
+      <span>Ручной статус (если нет привязанных задач)</span>
+      <p-select
+        [options]="manualStatusOptions"
+        optionLabel="label"
+        optionValue="value"
+        [ngModel]="blockManualStatus()"
+        (ngModelChange)="blockManualStatus.set($event)"
+        appendTo="body"
+      ></p-select>
+    </label>
+    <label class="field">
+      <span>Зависит от блоков основания</span>
+      <p-multiselect
+        [options]="dependencyOptions()"
+        optionLabel="label"
+        optionValue="value"
+        [ngModel]="blockDependsOn()"
+        (ngModelChange)="blockDependsOn.set($event)"
+        placeholder="Выберите блоки, без которых этот блок нельзя решать"
+        [filter]="true"
+        appendTo="body"
+      ></p-multiselect>
+    </label>
+    <label class="field">
+      <span>Привязанные задачи (номера через запятую, например: SAT-104, SAT-135)</span>
+      <input pInputText [ngModel]="blockTaskIdsText()" (ngModelChange)="blockTaskIdsText.set($event)" placeholder="SAT-104, SAT-98" />
+    </label>
+  </div>
+  <ng-template #footer>
+    <p-button label="Отмена" severity="secondary" [text]="true" (onClick)="blockEditDialogVisible.set(false)"></p-button>
+    <p-button label="Сохранить" icon="pi pi-check" [loading]="saving()" (onClick)="saveBlock()"></p-button>
+  </ng-template>
+</p-dialog>

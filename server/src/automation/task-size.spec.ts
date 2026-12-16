@@ -53,6 +53,35 @@ test('task size estimate is deterministic and driven by the card, not by a model
     'criteria are counted once each, not by occurrence');
 });
 
+test('SAT-153: context and acceptance lists do not force a small implementation into a DAG', () => {
+  const content = [
+    '## Исходное поведение', '1. Причина', '2. Симптом',
+    '## Границы и совместимость',
+    ...Array.from({ length: 10 }, (_, i) => '- web/consumer' + i + '.ts'),
+    '## Шаги реализации', '1. Исправить web/editor.ts', '2. Снять выделение',
+    '### Проверка поведения', '3. Проверить Esc', '4. Проверить клик',
+    '## Критерии приёмки', ...Array.from({ length: 5 }, (_, i) => (i + 1) + '. AC-' + (i + 1)),
+  ].join('\n');
+  const size = TaskSize.estimate({ description: 'web/canvas.ts', plan: { content } });
+  assert.equal(size.signals.planSteps, 4);
+  assert.equal(size.signals.paths, 2);
+  assert.equal(size.signals.criteria, 5);
+  assert.equal(size.large, false);
+  assert.equal(PipelinePolicy.decompositionMode({ settings: settings(), taskType: 'feature', size }).required, false);
+});
+
+test('multiple implementation sections retain large work and an empty heading cannot hide a free-form plan', () => {
+  const steps = Array.from({ length: 5 }, (_, i) => (i + 1) + '. Change code').join('\n');
+  for (const plan of [
+    '# Plan\n## Implementation steps\n' + steps + '\n## Notes\n## Реализация\n' + steps,
+    '## Реализация\n## Other\n' + steps + '\n' + steps,
+  ]) {
+    const size = TaskSize.estimate({ plan });
+    assert.equal(size.signals.planSteps, 10);
+    assert.equal(size.large, true);
+  }
+});
+
 test('a large task requires decomposition even without a router decision', () => {
   const base = settings();
   const routingFree = PipelinePolicy.decompositionMode({ settings: base, taskType: 'task' });

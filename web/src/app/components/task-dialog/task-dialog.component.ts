@@ -132,6 +132,7 @@ export class TaskDialogComponent {
   public readonly createType = input<TaskType>('task');
   public readonly createStatus = input<TaskStatus>('backlog');
   public readonly parentId = input<string | null>(null);
+  public readonly draftRunId = input<string>();
   public readonly initialTab = input<DialogTab | null>(null);
   public readonly canResumeRun = input(false);
   public readonly resumeRunBusy = input(false);
@@ -317,7 +318,7 @@ export class TaskDialogComponent {
 
   public readonly tabs = computed<readonly TabDefinition[]>(() => [
     { id: 'overview', label: 'Обзор', badge: null },
-    { id: 'plan', label: 'План', badge: (this.task()?.planHistory.length ?? 0) + (this.dagHasDraft() ? 1 : 0) || null },
+    { id: 'plan', label: this.dagHasDraft() ? 'План и подзадачи' : 'План', badge: this.task()?.planHistory.length || null },
     { id: 'questions', label: 'Вопросы', badge: this.openQuestions() || null },
     { id: 'discussion', label: 'Обсуждение', badge: this.task()?.comments.length ?? null },
     { id: 'relations', label: 'Связи', badge: this.task()?.links.length ?? null },

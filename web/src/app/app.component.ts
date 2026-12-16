@@ -67,7 +67,8 @@ export class AppComponent implements OnInit {
     filter((event): event is NavigationEnd => event instanceof NavigationEnd),
     map(event => event.urlAfterRedirects.split('?')[0]),
   ), { initialValue: this.router.url.split('?')[0] });
-  public readonly boardVisible = computed(() => !this.currentPath().startsWith('/automation/'));
+  public readonly roadmapVisible = computed(() => this.currentPath().startsWith('/roadmap'));
+  public readonly boardVisible = computed(() => !this.currentPath().startsWith('/automation/') && !this.roadmapVisible());
   public readonly runsVisible = computed(() => this.currentPath().startsWith('/automation/runs'));
 
   public readonly activeItemId = signal<string | null>(null);
@@ -76,6 +77,10 @@ export class AppComponent implements OnInit {
   public openBoard(): void {
     this.store.clearError();
     void this.taskLink.navigateToBoard();
+  }
+
+  public openRoadmap(): void {
+    void this.router.navigate(['/roadmap']);
   }
 
   public openAutomation(taskId: string | null = null): void {

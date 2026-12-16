@@ -404,7 +404,7 @@ export function processStageOutcome(deps: StageOutcomeDeps, input: StageOutcomeI
         draft.finalStage = deps.dagFinalStage(run.settings, run.stage);
         updated = {
           ...updated, dag: draft, status: RunStatus.Waiting, leaseToken: null, workerId: null, leaseUntil: null,
-          summary: `Черновик DAG из ${draft.nodes.length} подзадач готов и ждёт подтверждения в карточке задачи.`,
+          summary: `Подзадачи на согласовании (${draft.nodes.length}). Проверьте порядок и подтвердите запуск на вкладке «План».`,
         };
         deps.runs.event(id, 'dag_draft', JSON.stringify({ revision: draft.revision, nodes: draft.nodes.length, edges: draft.edges.length }), now);
       }

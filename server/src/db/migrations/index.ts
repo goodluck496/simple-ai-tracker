@@ -6,6 +6,8 @@ import { version as version005, name as name005, sql as sql005 } from './005-aut
 import { version as version006, name as name006, sql as sql006 } from './006-stage-audit.js';
 
 import * as agentContext from './007-agent-context.js';
+import * as roadmapPyramid from './008-roadmap-pyramid.js';
+import * as roadmapPyramidTags from './009-roadmap-pyramid-tags.js';
 
 export interface Migration {
   readonly version: number;
@@ -25,6 +27,8 @@ export const MIGRATIONS: readonly Migration[] = [
   { version: version005, name: name005, sql: sql005 },
   { version: version006, name: name006, sql: sql006 },
   agentContext,
+  roadmapPyramid,
+  roadmapPyramidTags,
 ];
 
 export const LATEST_SCHEMA_VERSION = MIGRATIONS.reduce((max, migration) => Math.max(max, migration.version), 0);

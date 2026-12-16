@@ -1,0 +1,482 @@
+import { CommonModule } from '@angular/common';
+import { ChangeDetectionStrategy, Component, computed, effect, inject, signal } from '@angular/core';
+import { FormsModule } from '@angular/forms';
+import { Router } from '@angular/router';
+import { ButtonModule } from 'primeng/button';
+import { DialogModule } from 'primeng/dialog';
+import { InputTextModule } from 'primeng/inputtext';
+import { TextareaModule } from 'primeng/textarea';
+import { TagModule } from 'primeng/tag';
+import { TooltipModule } from 'primeng/tooltip';
+import { SelectModule } from 'primeng/select';
+import { MultiSelectModule } from 'primeng/multiselect';
+import { PyramidApiService } from '../../services/pyramid.service';
+import { WorkspaceService } from '../../services/workspace.service';
+import { TrackerStore } from '../../services/tracker-store.service';
+import type {
+  PyramidBlock,
+  PyramidBlockComputedStatus,
+  PyramidBlockStatus,
+  PyramidLayer,
+} from '../../../../../shared/roadmap-pyramid';
+
+const LAYER_COLORS = [
+  '#0284c7',
+  '#0ea5e9',
+  '#2563eb',
+  '#4f46e5',
+  '#6366f1',
+  '#7c3aed',
+  '#9333ea',
+  '#c026d3',
+  '#db2777',
+  '#ea580c',
+  '#d97706',
+  '#10b981',
+];
+
+@Component({
+  selector: 'sat-roadmap-pyramid',
+  standalone: true,
+  imports: [
+    CommonModule,
+    FormsModule,
+    ButtonModule,
+    DialogModule,
+    InputTextModule,
+    TextareaModule,
+    TagModule,
+    TooltipModule,
+    SelectModule,
+    MultiSelectModule,
+  ],
+  changeDetection: ChangeDetectionStrategy.OnPush,
+  templateUrl: './roadmap-pyramid.component.html',
+  styleUrl: './roadmap-pyramid.component.scss',
+})
+export class RoadmapPyramidComponent {
+  public readonly api = inject(PyramidApiService);
+  public readonly ws = inject(WorkspaceService);
+  public readonly store = inject(TrackerStore);
+  private readonly router = inject(Router);
+
+  public readonly layerColors = LAYER_COLORS;
+  public readonly hoveredBlockId = signal<string | null>(null);
+  public readonly selectedBlockId = signal<string | null>(null);
+  public readonly actionError = signal<string | null>(null);
+  public readonly saving = signal(false);
+
+  // Filters & view controls
+  public readonly searchQuery = signal('');
+  public readonly statusFilter = signal<'all' | PyramidBlockComputedStatus>('all');
+  public readonly tagFilter = signal<string | null>(null);
+  public readonly compactMode = signal(false);
+
+  // Dialogs
+  public readonly metaDialogVisible = signal(false);
+  public readonly layerDialogVisible = signal(false);
+  public readonly blockEditDialogVisible = signal(false);
+
+  // Meta form
+  public readonly metaTitle = signal('');
+  public readonly metaVision = signal('');
+
+  // Layer form
+  public readonly editingLayerId = signal<string | null>(null);
+  public readonly layerTitle = signal('');
+  public readonly layerSubtitle = signal('');
+  public readonly layerColor = signal('#3b82f6');
+  public readonly layerLevel = signal<number>(1);
+
+  // Block form
+  public readonly editingBlockId = signal<string | null>(null);
+  public readonly blockLayerId = signal('');
+  public readonly blockTitle = signal('');
+  public readonly blockDescription = signal('');
+  public readonly blockManualStatus = signal<PyramidBlockStatus>('planned');
+  public readonly blockTagsText = signal('');
+  public readonly blockDependsOn = signal<string[]>([]);
+  public readonly blockTaskIdsText = signal('');
+
+  public readonly manualStatusOptions: Array<{ label: string; value: PyramidBlockStatus }> = [
+    { label: 'В планах', value: 'planned' },
+    { label: 'В работе', value: 'in_progress' },
+    { label: 'Реализовано', value: 'done' },
+  ];
+
+  public readonly roadmap = this.api.roadmap;
+
+  /** Слои от вершины (максимальный level) к фундаменту (level 1). */
+  public readonly layersTopDown = computed<readonly PyramidLayer[]>(() => {
+    const data = this.roadmap();
+    if (!data) return [];
+    return [...data.layers].sort((a, b) => b.level - a.level);
+  });
+
+  public readonly allBlocks = computed<readonly PyramidBlock[]>(() => {
+    const data = this.roadmap();
+    if (!data) return [];
+    return data.layers.flatMap((layer) => layer.blocks);
+  });
+
+  public readonly availableTags = computed<readonly string[]>(() => {
+    const counts = new Map<string, number>();
+    for (const block of this.allBlocks()) {
+      for (const tag of block.tags ?? []) {
+        counts.set(tag, (counts.get(tag) ?? 0) + 1);
+      }
+    }
+    return Array.from(counts.entries())
+      .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+      .map(([tag]) => tag);
+  });
+
+  public readonly totalLinkedTasksCount = computed<number>(() => {
+    const ids = new Set<string>();
+    for (const block of this.allBlocks()) {
+      for (const taskId of block.taskIds) ids.add(taskId);
+    }
+    return ids.size;
+  });
+
+  public readonly hasActiveFilter = computed(
+    () => this.searchQuery().trim().length > 0 || this.statusFilter() !== 'all' || this.tagFilter() !== null,
+  );
+
+  public readonly matchingBlockIds = computed<ReadonlySet<string>>(() => {
+    const query = this.searchQuery().trim().toLowerCase();
+    const status = this.statusFilter();
+    const tag = this.tagFilter();
+    const matched = new Set<string>();
+
+    for (const block of this.allBlocks()) {
+      if (status !== 'all' && block.computedStatus !== status) continue;
+      if (tag && !(block.tags ?? []).includes(tag)) continue;
+      if (query) {
+        const inTitle = block.title.toLowerCase().includes(query);
+        const inDesc = block.description.toLowerCase().includes(query);
+        const inTags = (block.tags ?? []).some((t) => t.toLowerCase().includes(query));
+        const inTasks = block.linkedTasks.some(
+          (t) => t.id.toLowerCase().includes(query) || t.title.toLowerCase().includes(query),
+        );
+        if (!inTitle && !inDesc && !inTags && !inTasks) continue;
+      }
+      matched.add(block.id);
+    }
+    return matched;
+  });
+
+  public readonly selectedBlock = computed<PyramidBlock | null>(() => {
+    const id = this.selectedBlockId();
+    if (!id) return null;
+    return this.allBlocks().find((b) => b.id === id) ?? null;
+  });
+
+  /** Блоки основания, на которые опирается подсвеченный блок. */
+  public readonly highlightedDepIds = computed<ReadonlySet<string>>(() => {
+    const focusId = this.hoveredBlockId() ?? this.selectedBlockId();
+    if (!focusId) return new Set();
+    const block = this.allBlocks().find((b) => b.id === focusId);
+    if (!block) return new Set();
+    return new Set(block.dependsOn);
+  });
+
+  /** Верхние блоки, которые разблокируются после завершения подсвеченного блока. */
+  public readonly highlightedDependentIds = computed<ReadonlySet<string>>(() => {
+    const focusId = this.hoveredBlockId() ?? this.selectedBlockId();
+    if (!focusId) return new Set();
+    const dependents = new Set<string>();
+    for (const block of this.allBlocks()) {
+      if (block.dependsOn.includes(focusId)) {
+        dependents.add(block.id);
+      }
+    }
+    return dependents;
+  });
+
+  public readonly selectedDependents = computed<readonly PyramidBlock[]>(() => {
+    const id = this.selectedBlockId();
+    if (!id) return [];
+    return this.allBlocks().filter((b) => b.dependsOn.includes(id));
+  });
+
+  public readonly completionPercent = computed<number>(() => {
+    const stats = this.roadmap()?.stats;
+    if (!stats || stats.totalBlocks === 0) return 0;
+    return Math.round((stats.doneBlocks / stats.totalBlocks) * 100);
+  });
+
+  public readonly layerSelectOptions = computed(() =>
+    (this.roadmap()?.layers ?? []).map((layer) => ({
+      label: `Уровень ${layer.level}: ${layer.title}`,
+      value: layer.id,
+    })),
+  );
+
+  public readonly dependencyOptions = computed(() => {
+    const currentId = this.editingBlockId();
+    const layers = this.roadmap()?.layers ?? [];
+    return layers.flatMap((layer) =>
+      layer.blocks
+        .filter((b) => b.id !== currentId)
+        .map((b) => ({
+          label: `[Ур.${layer.level}] ${b.title}`,
+          value: b.id,
+        })),
+    );
+  });
+
+  constructor() {
+    effect(() => {
+      this.ws.current();
+      this.selectedBlockId.set(null);
+      void this.api.load();
+    });
+  }
+
+  /** Выраженная трапеция пирамиды: вершина ~42%, фундамент 100%. */
+  public layerWidthPercent(indexFromTop: number, totalLayers: number): number {
+    if (totalLayers <= 1) return 100;
+    const ratio = indexFromTop / (totalLayers - 1);
+    return Math.round(42 + ratio * 58);
+  }
+
+  public clearFilters(): void {
+    this.searchQuery.set('');
+    this.statusFilter.set('all');
+    this.tagFilter.set(null);
+  }
+
+  public statusLabel(status: PyramidBlockComputedStatus): string {
+    switch (status) {
+      case 'done':
+        return 'Реализовано';
+      case 'in_progress':
+        return 'В работе';
+      case 'ready':
+        return 'Доступно';
+      case 'locked':
+        return 'Заблокировано';
+    }
+  }
+
+  public statusSeverity(status: PyramidBlockComputedStatus): 'success' | 'info' | 'warn' | 'secondary' {
+    switch (status) {
+      case 'done':
+        return 'success';
+      case 'in_progress':
+        return 'info';
+      case 'ready':
+        return 'warn';
+      case 'locked':
+        return 'secondary';
+    }
+  }
+
+  public selectBlock(block: PyramidBlock): void {
+    this.actionError.set(null);
+    this.selectedBlockId.set(block.id);
+  }
+
+  public selectBlockById(blockId: string): void {
+    this.actionError.set(null);
+    this.selectedBlockId.set(blockId);
+  }
+
+  public openTask(taskId: string): void {
+    void this.router.navigate(['/item', taskId]);
+  }
+
+  public async quickSetStatus(block: PyramidBlock, target: PyramidBlockStatus): Promise<void> {
+    if (block.computedStatus === 'locked' && (target === 'in_progress' || target === 'done')) {
+      this.actionError.set('Нельзя запустить или закрыть блок, пока не реализовано его основание.');
+      return;
+    }
+    this.saving.set(true);
+    this.actionError.set(null);
+    try {
+      await this.api.updateBlock(block.id, { manualStatus: target });
+    } catch (err) {
+      this.actionError.set(err instanceof Error ? err.message : 'Не удалось обновить статус блока.');
+    } finally {
+      this.saving.set(false);
+    }
+  }
+
+  public openMetaDialog(): void {
+    const data = this.roadmap();
+    this.metaTitle.set(data?.title ?? '');
+    this.metaVision.set(data?.vision ?? '');
+    this.metaDialogVisible.set(true);
+  }
+
+  public async saveMeta(): Promise<void> {
+    this.saving.set(true);
+    try {
+      await this.api.updateMeta({ title: this.metaTitle(), vision: this.metaVision() });
+      this.metaDialogVisible.set(false);
+    } finally {
+      this.saving.set(false);
+    }
+  }
+
+  public openCreateLayerDialog(): void {
+    const layers = this.roadmap()?.layers ?? [];
+    const nextLevel = layers.reduce((max, l) => Math.max(max, l.level), 0) + 1;
+    this.editingLayerId.set(null);
+    this.layerTitle.set('');
+    this.layerSubtitle.set('');
+    this.layerLevel.set(nextLevel);
+    this.layerColor.set(LAYER_COLORS[(nextLevel - 1) % LAYER_COLORS.length]);
+    this.layerDialogVisible.set(true);
+  }
+
+  public openEditLayerDialog(layer: PyramidLayer, event: Event): void {
+    event.stopPropagation();
+    this.editingLayerId.set(layer.id);
+    this.layerTitle.set(layer.title);
+    this.layerSubtitle.set(layer.subtitle);
+    this.layerLevel.set(layer.level);
+    this.layerColor.set(layer.color);
+    this.layerDialogVisible.set(true);
+  }
+
+  public async saveLayer(): Promise<void> {
+    const title = this.layerTitle().trim();
+    if (!title) return;
+    this.saving.set(true);
+    try {
+      const id = this.editingLayerId();
+      if (id) {
+        await this.api.updateLayer(id, {
+          title,
+          subtitle: this.layerSubtitle(),
+          color: this.layerColor(),
+          level: this.layerLevel(),
+        });
+      } else {
+        await this.api.createLayer({
+          title,
+          subtitle: this.layerSubtitle(),
+          color: this.layerColor(),
+          level: this.layerLevel(),
+        });
+      }
+      this.layerDialogVisible.set(false);
+    } finally {
+      this.saving.set(false);
+    }
+  }
+
+  public async deleteLayer(layer: PyramidLayer, event: Event): Promise<void> {
+    event.stopPropagation();
+    if (!confirm(`Удалить слой «${layer.title}» и все его блоки?`)) return;
+    this.saving.set(true);
+    try {
+      await this.api.deleteLayer(layer.id);
+      if (this.selectedBlock()?.layerId === layer.id) {
+        this.selectedBlockId.set(null);
+      }
+    } finally {
+      this.saving.set(false);
+    }
+  }
+
+  public openCreateBlockDialog(layerId: string, event?: Event): void {
+    event?.stopPropagation();
+    this.editingBlockId.set(null);
+    this.blockLayerId.set(layerId);
+    this.blockTitle.set('');
+    this.blockDescription.set('');
+    this.blockManualStatus.set('planned');
+    this.blockTagsText.set('');
+    this.blockDependsOn.set([]);
+    this.blockTaskIdsText.set('');
+    this.actionError.set(null);
+    this.blockEditDialogVisible.set(true);
+  }
+
+  public openEditBlockDialog(block: PyramidBlock): void {
+    this.editingBlockId.set(block.id);
+    this.blockLayerId.set(block.layerId);
+    this.blockTitle.set(block.title);
+    this.blockDescription.set(block.description);
+    this.blockManualStatus.set(block.manualStatus);
+    this.blockTagsText.set((block.tags ?? []).join(', '));
+    this.blockDependsOn.set([...block.dependsOn]);
+    this.blockTaskIdsText.set(block.taskIds.join(', '));
+    this.actionError.set(null);
+    this.blockEditDialogVisible.set(true);
+  }
+
+  public async saveBlock(): Promise<void> {
+    const title = this.blockTitle().trim();
+    if (!title || !this.blockLayerId()) return;
+    const taskIds = this.blockTaskIdsText()
+      .split(/[\s,;]+/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+    const tags = this.blockTagsText()
+      .split(/[,;]+/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+
+    this.saving.set(true);
+    this.actionError.set(null);
+    try {
+      const id = this.editingBlockId();
+      if (id) {
+        await this.api.updateBlock(id, {
+          layerId: this.blockLayerId(),
+          title,
+          description: this.blockDescription(),
+          manualStatus: this.blockManualStatus(),
+          tags,
+          dependsOn: this.blockDependsOn(),
+          taskIds,
+        });
+      } else {
+        await this.api.createBlock({
+          layerId: this.blockLayerId(),
+          title,
+          description: this.blockDescription(),
+          manualStatus: this.blockManualStatus(),
+          tags,
+          dependsOn: this.blockDependsOn(),
+          taskIds,
+        });
+      }
+      this.blockEditDialogVisible.set(false);
+    } catch (err) {
+      this.actionError.set(err instanceof Error ? err.message : 'Ошибка сохранения блока.');
+    } finally {
+      this.saving.set(false);
+    }
+  }
+
+  public async deleteBlock(block: PyramidBlock): Promise<void> {
+    if (!confirm(`Удалить блок «${block.title}»?`)) return;
+    this.saving.set(true);
+    try {
+      await this.api.deleteBlock(block.id);
+      if (this.selectedBlockId() === block.id) {
+        this.selectedBlockId.set(null);
+      }
+    } finally {
+      this.saving.set(false);
+    }
+  }
+
+  public async loadSatTemplate(): Promise<void> {
+    if ((this.roadmap()?.layers.length ?? 0) > 0) {
+      if (!confirm('Перезаписать текущую пирамиду полным 12-слойным шаблоном Simple AI Tracker (Dev + 3D)?')) return;
+    }
+    this.saving.set(true);
+    try {
+      await this.api.seed('sat');
+      this.selectedBlockId.set(null);
+    } finally {
+      this.saving.set(false);
+    }
+  }
+}

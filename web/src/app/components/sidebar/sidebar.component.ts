@@ -36,8 +36,9 @@ export class SidebarComponent {
   );
 
   public readonly isExpanded = model<boolean>(true);
-  public readonly activePage = input<'board' | 'runs' | 'settings'>('board');
+  public readonly activePage = input<'board' | 'roadmap' | 'runs' | 'settings'>('board');
   public readonly openBoard = output<void>();
+  public readonly openRoadmap = output<void>();
   public readonly showWorkspaceDialog = signal(false);
 
   public readonly openQueue = output<string | null>();

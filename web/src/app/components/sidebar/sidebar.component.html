@@ -42,6 +42,11 @@
           <i class="pi pi-th-large"></i>
           <span class="sidebar-text">Доска задач</span>
         </button>
+        <button pButton severity="secondary" [text]="true" class="sidebar-nav-btn" aria-label="Пирамида роадмапа"
+          [attr.aria-current]="activePage() === 'roadmap' ? 'page' : null" (click)="openRoadmap.emit()">
+          <i class="pi pi-sitemap"></i>
+          <span class="sidebar-text">Пирамида роадмапа</span>
+        </button>
         <button
           pButton
           severity="secondary"

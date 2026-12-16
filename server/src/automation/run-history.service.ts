@@ -183,6 +183,7 @@ export class RunHistoryService {
       progressAt: run.progressAt, lastMessage: run.lastMessage ?? '', createdAt: run.createdAt, startedAt: run.startedAt,
       attemptStartedAt: run.attemptStartedAt, finishedAt: run.finishedAt, updatedAt: run.updatedAt, summary: run.summary,
       workerId: run.workerId, branch: run.branch, checkout: run.checkout, integration: run.integration,
+      ...(run.status === RunStatus.Waiting && run.dag?.phase === 'draft' ? { draftSubtasks: run.dag.nodes.length } : {}),
       integrationSourceSha: run.integrationSourceSha, restartedFromId: run.restartedFromId, openQuestions: task.openQuestionsCount,
       timeoutMinutes: run.settings.timeoutMinutes, tokenUsage: TokenMeter.summary(run.usageAttempts, run.usageIncomplete),
       queuePosition: run.status === RunStatus.Queued ? queued.findIndex((r) => r.id === run.id) + 1 : undefined,

@@ -118,7 +118,7 @@ export class AutomationQueueComponent implements OnInit {
   public readonly confirmation = signal<'cleanup' | 'delete' | null>(null);
   public discard = false;
   private readonly selectedCache = signal<QueueItem | undefined>(undefined);
-  public readonly taskContext = signal<{ taskId: string; runId: string; initialTaskId: string } | null>(null);
+  public readonly taskContext = signal<{ taskId: string; runId: string; initialTaskId: string; draftRunId?: string } | null>(null);
   public readonly taskTab = signal<DialogTab | null>(null);
   private readonly taskLink = inject(TaskLinkService);
   private queueReturnUrl: string | null = null;
@@ -192,6 +192,10 @@ export class AutomationQueueComponent implements OnInit {
   public profileChanged(): void { this.refresh.next(); this.notice.set('Профиль этапа обновлён в этом запуске. Рабочая ветка сохранена.'); }
   public readonly search = this.runsHeader.search;
   public readonly statusTitles = RUN_STATUS_TITLES;
+
+  public statusLabel(item: QueueItem): string {
+    return item.draftSubtasks ? 'Согласовать подзадачи' : this.statusTitles[item.status];
+  }
   public readonly taskTitles = TASK_STATUS_TITLES;
   public readonly phaseTitles = RUN_PHASE_TITLES;
   public readonly integrationTitles = INTEGRATION_STATE_TITLES;
@@ -461,13 +465,13 @@ export class AutomationQueueComponent implements OnInit {
     this.navigate(this.view(), id, this.historyTask(), this.sourceEventId(), this.showDetails(), panel);
   }
   public configure(): void { void this.router.navigate(['/automation/settings/worker']); }
-  public async openTask(context: { taskId: string; runId: string; initialTaskId?: string; tab?: DialogTab }): Promise<void> {
+  public async openTask(context: { taskId: string; runId: string; initialTaskId?: string; draftRunId?: string; tab?: DialogTab }): Promise<void> {
     const isNewOrigin = !this.taskContext();
     if (isNewOrigin) {
       this.queueReturnUrl = this.router.url;
     }
     const initialTaskId = context.initialTaskId ?? context.taskId;
-    const taskContextValue = { taskId: context.taskId, runId: context.runId, initialTaskId };
+    const taskContextValue = { taskId: context.taskId, runId: context.runId, initialTaskId, draftRunId: context.draftRunId };
     this.taskContext.set(taskContextValue);
     await this.store.openCard(context.taskId);
     if (this.taskContext() !== taskContextValue || !this.store.openTask()) {
