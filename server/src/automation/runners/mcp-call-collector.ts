@@ -91,7 +91,7 @@ export class McpCallCollector {
       const state = (part.state && typeof part.state === 'object' ? part.state : {}) as Record<string, unknown>;
       const status = typeof state.status === 'string' ? state.status.toLowerCase() : 'completed';
       if (status === 'pending' || status === 'running') return;
-      const mcpMatch = /^mcp__([^_]+)__(.+)$/.exec(tool) ?? /^([a-zA-Z][\w-]*)\/([a-zA-Z][\w.-]*)$/.exec(tool);
+      const mcpMatch = /^mcp__([\w.-]+?)__(.+)$/.exec(tool) ?? /^([a-zA-Z][\w-]*)\/([a-zA-Z][\w.-]*)$/.exec(tool);
       if (mcpMatch) {
         this.add({
           serverName: mcpMatch[1],

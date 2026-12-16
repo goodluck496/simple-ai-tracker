@@ -145,12 +145,12 @@
       <div class="usage-grid">
         <p-panel header="Использование скилов">
           @let skills = skillMetrics();
-          <p class="hint">
-            Всего: {{ skills.length }} · Активных: {{ skills.length - unusedSkillCount() }} · Не использовались: {{ unusedSkillCount() }}
-          </p>
-          @if (!skills.length) {
+          @if (skillError()) {
+            <p role="alert">Не удалось получить библиотеку или статистику скиллов. Проверьте состояние общей базы.</p>
+          } @else if (!skills.length) {
             <p class="hint">Скилы в библиотеке не найдены.</p>
           } @else {
+            <p class="hint">За всё время · Доступно {{ skills.length }} · Применение подтвердили для {{ skills.length - unusedSkillCount() }}</p>
             <div class="bar-list">
               @for (item of skills; track item.skillId) {
                 <div class="bar-row">
@@ -158,12 +158,13 @@
                     <span class="bar-title">{{ item.name }}</span>
                     <span class="bar-stat">
                       @if (item.unused) {
-                        <span class="badge badge-muted">не используется</span>
+                        <span class="badge badge-muted">применение не подтверждено</span>
                       } @else {
                         {{ item.uses }}× ({{ item.uniqueRuns }} зап.)
                       }
                     </span>
                   </div>
+                  <div class="bar-sub">Выдано {{ item.offered }} · Чтений {{ item.reads }} · Применено по отчётам {{ item.uses }}</div>
                   @if (item.description) {
                     <div class="bar-sub">{{ item.description }}</div>
                   }
@@ -178,22 +179,22 @@
 
         <p-panel header="Вызовы MCP-инструментов">
           @let mcps = mcpMetrics();
-          <p class="hint">
-            Инструментов/серверов: {{ mcps.length }} · Всего вызовов: {{ totalMcpCalls() }}
-          </p>
-          @if (!mcps.length) {
+          @if (mcpError()) {
+            <p role="alert">Не удалось загрузить статистику MCP.</p>
+          } @else if (!mcps.length) {
             <p class="hint">Пока нет записанных вызовов MCP и настроенных MCP-серверов.</p>
           } @else {
+            <p class="hint">За всё время · Инструментов/серверов {{ mcps.length }} · Завершённых вызовов {{ totalMcpCalls() }}</p>
             <div class="bar-list">
               @for (item of mcps; track item.serverName + ':' + item.toolName) {
                 <div class="bar-row">
                   <div class="bar-head">
-                    <span class="bar-title">{{ item.serverName }} / <code>{{ item.toolName }}</code></span>
+                    <span class="bar-title">{{ item.serverName }} / <code>{{ item.toolName }}</code> @if (item.discovered) { <small>обнаружен в запуске</small> }</span>
                     <span class="bar-stat">
                       @if (item.unused) {
                         <span class="badge badge-muted">не используется</span>
                       } @else {
-                        {{ item.calls }}× · {{ item.avgDurationMs }}мс
+                        {{ item.calls }}× @if (item.avgDurationMs > 0) { · {{ item.avgDurationMs }} мс }
                         @if (item.errors > 0) {
                           <span class="badge badge-err">ошибок {{ item.errorRate }}%</span>
                         }

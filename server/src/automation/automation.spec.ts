@@ -24,6 +24,7 @@ test('plan review approves the current proposal before creating feature children
   try {
     const service = app.automationService;
     const settings = exampleSettings();
+    settings.skillBindings = [{ skillId: 'regression-tests', roles: ['analyst'] }];
     settings.agents.push({ ...settings.agents[0], id: 'plan-reviewer', role: 'plan-reviewer' });
     assert.throws(() => service.configure({ ...settings, pipeline: [...settings.pipeline, 'plan-reviewer'] }), /после последнего аналитика/);
     settings.pipeline.splice(1, 0, 'plan-reviewer');
@@ -37,7 +38,10 @@ test('plan review approves the current proposal before creating feature children
       { key: 'first', title: 'First', description: 'Implement the first part', plan: '1. Implement first.', dependsOn: [], touchedFiles: ['src/first.ts'] },
       { key: 'second', title: 'Second', description: 'Implement the second part', plan: '1. Implement second.', dependsOn: ['first'], touchedFiles: ['src/second.ts'] },
     ];
-    finish({ verdict: 'pass', summary: 'Draft', plan: '1. Deliver two parts.', decomposition });
+    finish({ verdict: 'pass', summary: 'Draft', plan: '1. Deliver two parts.', decomposition,
+      usedSkills: ['regression-tests', 'unknown'], mcpCalls: [{serverName: 'local', toolName: 'test', ok: true}] });
+    assert.deepEqual(service.skillMetrics().find(s => s.uses)?.roles, ['analyst']);
+    assert.deepEqual(service.mcpMetrics().find(m => m.calls)?.roles, ['analyst']);
     assert.equal(app.taskService.getTaskCard(task.id).subtasks.length, 0);
     app.taskService.attachPlan({ id: task.id, planContent: 'User supplied newer context.', statusMode: 'none', actor: 'user' });
     const stale = finish({ verdict: 'pass', summary: 'Reviewed the old draft' });

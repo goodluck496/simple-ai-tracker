@@ -1,3 +1,5 @@
+import { randomUUID } from 'node:crypto';
+import { DatabaseSync } from 'node:sqlite';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { TrackerConfig } from '../core/config.js';
@@ -53,7 +55,15 @@ export class BackupService {
     const name = `tracker-${this.timestamp()}.db`;
     const target = path.join(this.config.backupDir, name);
 
-    this.db.backupTo(target);
+    // VACUUM INTO can leave a partial file on failure. Publish only verified snapshots.
+    const temporary = target + '.' + randomUUID() + '.partial';
+    try {
+      this.db.backupTo(temporary);
+      this.verify(temporary);
+      fs.renameSync(temporary, target);
+    } finally {
+      fs.rmSync(temporary, { force: true });
+    }
 
     const stat = fs.statSync(target);
     this.logger?.info('Создан бэкап базы', { name, size: stat.size, reason });
@@ -63,6 +73,19 @@ export class BackupService {
       size: stat.size,
       createdAt: stat.mtime.toISOString(),
     };
+  }
+
+  private verify(file: string): void {
+    if (!fs.statSync(file).size) throw new Error('Пустой файл резервной копии.');
+    const snapshot = new DatabaseSync(file, { readOnly: true });
+    try {
+      if (snapshot.prepare('PRAGMA integrity_check(1)').get()?.integrity_check !== 'ok') {
+        throw new Error('Нарушена целостность резервной копии.');
+      }
+      snapshot.prepare('SELECT id FROM tasks LIMIT 1').get();
+    } finally {
+      snapshot.close();
+    }
   }
 
   /** Список бэкапов, новые сверху. */
@@ -76,6 +99,7 @@ export class BackupService {
         const stat = fs.statSync(absolute);
         return { name: file, path: absolute, size: stat.size, createdAt: stat.mtime.toISOString() };
       })
+      .filter(record => record.size > 0)
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   }
 
@@ -127,6 +151,7 @@ export class BackupService {
    */
   public restore(name: string, options: { readonly connection?: { close(): void } } = {}): RestoreResult {
     const source = this.require(name);
+    this.verify(source.path);
     const preRestore = this.create('pre-restore');
     options.connection?.close();
     this.swapDatabaseFile(source);

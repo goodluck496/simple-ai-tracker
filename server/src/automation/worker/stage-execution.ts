@@ -265,7 +265,7 @@ export async function executeGuardedAgentAttempt(input: GuardedAgentAttemptInput
         await pendingPreparation;
         pendingPreparation = undefined;
       }
-      return agentResult;
+      return { ...agentResult, offeredSkills: librarySkills?.map(skill => skill.id) ?? [] };
     };
 
     const result = await guardGit(worktree, `agent:${profile.role}`, async () => {
@@ -291,6 +291,10 @@ export async function executeGuardedAgentAttempt(input: GuardedAgentAttemptInput
         : '';
       throw new Error('Agent returned an invalid JSON verdict.' + detail);
     }
+    // Tool telemetry belongs to the runner, never to the model's JSON.
+    // Antigravity and Codex already stream terminal MCP events into the durable journal.
+    outcome.mcpCalls = ['antigravity', 'codex'].includes(profile.runner) ? undefined : result.mcpCalls;
+    outcome.usedSkills = result.offeredSkills.filter(id => Array.isArray(outcome.usedSkills) && outcome.usedSkills.includes(id));
     delete outcome.verifiedPlan;
     delete outcome.verifiedMap;
     if (captureMap && outcome.verdict === AgentVerdict.Pass && !outcome.questions?.length) {

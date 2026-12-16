@@ -10,7 +10,7 @@ import { MessageModule } from 'primeng/message';
 import { PanelModule } from 'primeng/panel';
 import { SkeletonModule } from 'primeng/skeleton';
 import { TableModule } from 'primeng/table';
-import { catchError, combineLatest, map, of, startWith, switchMap } from 'rxjs';
+import { catchError, combineLatest, map, of, startWith, switchMap, timer } from 'rxjs';
 import type { ImprovementMetrics, ImprovementOccurrence, ImprovementPeriod, ImprovementProposal } from '../../../../../shared/automation/improvement-metrics';
 import { WorkspaceService } from '../../services/workspace.service';
 
@@ -20,6 +20,8 @@ interface SkillUsageRow {
   skillId: string;
   name: string;
   description: string;
+  reads: number;
+  offered: number;
   uses: number;
   uniqueRuns: number;
   roles: string[];
@@ -28,6 +30,7 @@ interface SkillUsageRow {
 }
 
 interface McpUsageRow {
+  discovered: boolean;
   serverName: string;
   toolName: string;
   calls: number;
@@ -71,17 +74,19 @@ export class AutomationMetricsComponent {
     startWith({ loading: true, data: null, error: '' }),
   ))), { initialValue: { loading: true, data: null, error: '' } as MetricsState });
 
-  public readonly skillMetrics = toSignal(combineLatest([
-    toObservable(this.workspace.current), toObservable(this.refresh),
-  ]).pipe(switchMap(() => this.http.get<SkillUsageRow[]>('/api/automation/skills/metrics').pipe(
-    catchError(() => of([] as SkillUsageRow[])),
-  ))), { initialValue: [] as SkillUsageRow[] });
-
-  public readonly mcpMetrics = toSignal(combineLatest([
-    toObservable(this.workspace.current), toObservable(this.refresh),
-  ]).pipe(switchMap(() => this.http.get<McpUsageRow[]>('/api/automation/mcp/metrics').pipe(
-    catchError(() => of([] as McpUsageRow[])),
-  ))), { initialValue: [] as McpUsageRow[] });
+  private readonly usageRefresh = combineLatest([
+    toObservable(this.workspace.current), toObservable(this.refresh), timer(0, 15000),
+  ]);
+  private readonly skills = toSignal(this.usageRefresh.pipe(switchMap(() =>
+    this.http.get<SkillUsageRow[]>('/api/automation/skills/metrics').pipe(catchError(() => of(null))),
+  )));
+  private readonly mcps = toSignal(this.usageRefresh.pipe(switchMap(() =>
+    this.http.get<McpUsageRow[]>('/api/automation/mcp/metrics').pipe(catchError(() => of(null))),
+  )));
+  public readonly skillMetrics = () => this.skills() ?? [];
+  public readonly mcpMetrics = () => this.mcps() ?? [];
+  public readonly skillError = () => this.skills() === null;
+  public readonly mcpError = () => this.mcps() === null;
 
   public maxSkillUses(): number {
     return Math.max(1, ...this.skillMetrics().map(s => s.uses));

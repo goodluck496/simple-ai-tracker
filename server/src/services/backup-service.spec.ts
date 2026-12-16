@@ -86,6 +86,20 @@ describe('BackupService', () => {
     assert.equal(backupService.find(backup.name)?.size, backup.size);
   });
 
+  it('не публикует пустые и повреждённые снимки и сохраняет предыдущий бэкап', () => {
+    const { backupService, db } = fixture.app;
+    const good = backupService.create();
+    for (const content of ['', 'not SQLite']) {
+      db.backupTo = file => fs.writeFileSync(file, content);
+      assert.throws(() => backupService.create());
+      assert.deepEqual(fs.readdirSync(fixture.backupDir), [good.name]);
+    }
+    fs.writeFileSync(path.join(fixture.backupDir, 'empty.db'), '');
+    assert.equal(backupService.prune(1), 0);
+    assert.throws(() => backupService.restore('empty.db'), /Пустой/);
+    assert.equal(backupService.list()[0].name, good.name);
+  });
+
   it('ротация удаляет старые копии и уважает лимит', () => {
     const { backupService } = fixture.app;
     for (let index = 0; index < 5; index += 1) backupService.create(`test-${index}`);

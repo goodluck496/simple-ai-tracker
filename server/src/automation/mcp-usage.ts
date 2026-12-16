@@ -12,6 +12,7 @@ export interface McpUsageMetric {
   uniqueRuns: number;
   roles: AgentRole[];
   lastCalledAt: string | null;
+  discovered: boolean;
   unused: boolean;
 }
 
@@ -59,18 +60,24 @@ export class McpUsageTracker {
   }
 
   public metrics(configuredServers: ProjectMcp[] = []): McpUsageMetric[] {
+    // Native bridges prefix project servers. Normalize before grouping to preserve distinct-run counts.
+    const names = new Set(configuredServers.map(server => server.name));
+    const aliases = [...names].filter(name => !names.has('sat_' + name));
+    const server = aliases.length
+      ? 'CASE server_name ' + aliases.map(() => 'WHEN ? THEN ?').join(' ') + ' ELSE server_name END'
+      : 'server_name';
     const rows = this.db.prepare(`
-      SELECT server_name,
+      SELECT ${server} AS server_name,
              tool_name,
              COUNT(*) as calls,
              SUM(CASE WHEN ok = 0 THEN 1 ELSE 0 END) as errors,
-             AVG(duration_ms) as avg_duration_ms,
+             AVG(NULLIF(duration_ms, 0)) as avg_duration_ms,
              COUNT(DISTINCT run_id) as unique_runs,
              GROUP_CONCAT(DISTINCT role) as roles,
              MAX(called_at) as last_called_at
       FROM mcp_usage_events
-      GROUP BY server_name, tool_name
-    `).all() as {
+      GROUP BY 1, tool_name
+    `).all(aliases.flatMap(name => ['sat_' + name, name])) as {
       server_name: string;
       tool_name: string;
       calls: number;
@@ -98,6 +105,7 @@ export class McpUsageTracker {
         uniqueRuns: row.unique_runs ?? 0,
         roles: row.roles ? (row.roles.split(',').filter(Boolean) as AgentRole[]) : [],
         lastCalledAt: row.last_called_at,
+        discovered: !names.has(row.server_name),
         unused: false,
       });
     }
@@ -114,6 +122,7 @@ export class McpUsageTracker {
         uniqueRuns: 0,
         roles: [],
         lastCalledAt: null,
+        discovered: false,
         unused: true,
       });
     }

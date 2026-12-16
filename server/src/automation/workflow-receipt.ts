@@ -244,14 +244,12 @@ export class WorkflowReceiptHandler {
     const versions = role === 'developer' && run.codeMap
       ? (run.skillVersions ?? []).filter(ref => run.codeMap!.skills.some(skill => skill.id === ref.id))
       : run.skillVersions ?? [];
-    if (wfNode?.skillIds?.length) {
-      const allowed = new Set(wfNode.skillIds);
-      return versions.filter(ref => allowed.has(ref.id)).map(ref => this.deps.skillLibrary.read(ref));
-    }
-    const bindings = run.settings.skillBindings ?? [];
-    return versions
-      .filter(ref => bindings.some(b => b.skillId === ref.id && b.roles.includes(role)))
+    const allowed = wfNode?.skillIds?.length ? new Set(wfNode.skillIds) : undefined;
+    const skills = versions.filter(ref => allowed ? allowed.has(ref.id)
+      : run.settings.skillBindings?.some(b => b.skillId === ref.id && b.roles.includes(role)))
       .map(ref => this.deps.skillLibrary.read(ref));
+    if (skills.length) this.deps.runs.event(id, 'skills_offered', skills.map(skill => skill.id).join(','), this.deps.clock.now());
+    return skills;
   }
 
   public reviewEvidence(id: string, token: string): { name: string; base64: string }[] {

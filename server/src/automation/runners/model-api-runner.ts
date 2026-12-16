@@ -236,6 +236,13 @@ export class ModelApiRunner implements AgentRunner {
         const error = result && typeof result === 'object' ? (result as { error?: unknown }).error : undefined;
         const read = call.function.name === ModelTool.ReadFile && result && typeof result === 'object' && 'startLine' in result
           ? result as Record<string, unknown> : undefined;
+        if (call.function.name === ModelTool.Project && typeof args?.tool === 'string'
+            && job.projectMcp?.some(server => server.name === args.server && server.tools.includes(String(args.tool)))) {
+          onProgress(`Model API tool call_mcp_tool (${args.server}/${args.tool}): ${error ? 'ошибка' : 'завершён'}.\n`);
+        }
+        if (call.function.name === 'read_skill' && !error && args && !args.offset) {
+          onProgress(`Model API tool read_skill (${args.id}): завершён.\n`);
+        }
         const completedLabel = read ? CompactProgress.apiTool(call.function.name, read) : label;
         onProgress(`Инструмент ${completedLabel}: ${error ? 'ошибка' : 'завершён'}${read?.limited ? ' (диапазон ограничен 40 строками)' : ''}.\n`);
         if (error) onProgress(CompactProgress.diagnostics(`Error: ${String(error)}`) + '\n');

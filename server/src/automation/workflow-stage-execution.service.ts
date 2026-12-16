@@ -1,3 +1,5 @@
+import { McpUsageTracker } from './mcp-usage.js';
+import { SkillUsageTracker } from './skill-usage.js';
 import { createHash, randomUUID } from 'node:crypto';
 import {
   AgentRole,
@@ -271,6 +273,20 @@ export class WorkflowStageExecutionService {
         { run, outcome, branch, commitSha, now, checkFailed, checkIds, criterionImages, saboteur },
       );
       new AgentContexts(this.deps.runs).finish(run, processed.outcome, commitSha, now);
+      // Both DAG and workflow stages commit here. Pending workflow gates roll back this transaction.
+      const usage = { runId: id, taskId: processed.taskId, role: processed.profile.role };
+      if (Array.isArray(outcome.usedSkills) && outcome.usedSkills.length) {
+        const skillIds = (run.skillVersions ?? []).map(s => s.id).filter(skill => outcome.usedSkills!.includes(skill));
+        new SkillUsageTracker(this.deps.runs.db).record({ ...usage, skillIds, usedAt: now });
+      }
+      if (Array.isArray(outcome.mcpCalls) && outcome.mcpCalls.length) {
+        const tracker = new McpUsageTracker(this.deps.runs.db);
+        for (const call of outcome.mcpCalls.slice(0, 500)) {
+          if (typeof call?.serverName !== 'string' || typeof call.toolName !== 'string' || typeof call.ok !== 'boolean') continue;
+          tracker.record({ ...usage, serverName: call.serverName, toolName: call.toolName, ok: call.ok,
+            durationMs: Number.isFinite(call.durationMs) ? call.durationMs : undefined, calledAt: now });
+        }
+      }
       processed.updated.agentThreads = saveThread(run, processed.taskId, processed.outcome);
       const updated = processed.repeatPlan ? processed.updated : applyStageWorkflowTransition({
         runs: this.deps.runs,

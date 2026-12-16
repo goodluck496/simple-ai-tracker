@@ -108,7 +108,7 @@ test('a large plain task is split by the analyst and its subtasks run one at a t
   const app = createContainer({ config: { dbPath: ':memory:' }, logger: new SilentLogger() });
   try {
     const service = app.automationService;
-    service.configure(settings());
+    service.configure({ ...settings(), skillBindings: [{ skillId: 'regression-tests', roles: ['developer'] }] });
     const card = app.taskService.createTask({ title: 'Переделать слой автоматизации', description: largeDescription });
     const queued = service.enqueue(card.id);
     assert.equal(queued.decompositionAllowed, true, 'size-based decomposition is unlocked at enqueue');
@@ -131,6 +131,9 @@ test('a large plain task is split by the analyst and its subtasks run one at a t
 
     const first = service.claim('worker-1')!;
     assert.equal(first.dagParentRunId, drafted.id);
+    assert.deepEqual(first.skillVersions, drafted.skillVersions);
+    assert.deepEqual(service.stageSkills(first.id, first.leaseToken!).map(s => s.id), ['regression-tests']);
+    assert.equal(service.skillMetrics().find(s => s.skillId === 'regression-tests')?.offered, 1);
     assert.equal(first.decompositionAllowed, false, 'a child run never decomposes again');
     assert.equal(service.claim('worker-2'), null, 'a second subtask does not start while the first is running');
 

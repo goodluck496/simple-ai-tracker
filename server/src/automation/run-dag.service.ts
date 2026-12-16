@@ -218,6 +218,7 @@ export class RunDagService {
         leaseToken: randomUUID(),
         leaseUntil: new Date(new Date(now).getTime() + LEASE_MS).toISOString(),
         settings: childSettings,
+        skillVersions: parent.skillVersions,
         trustedExecution: parent.trustedExecution,
         decompositionAllowed: false,
         createdAt: now,

@@ -1,3 +1,4 @@
+import { indexUsageJournal } from './usage-journal.js';
 import { AgentContexts } from './agent-context.js';
 import {
   MergePolicy,
@@ -330,10 +331,12 @@ export class AutomationService {
     return this.stageExecution.completeWorkflowNode(id, token, branch, sha, value);
   }
   public skillMetrics(): SkillUsageMetric[] {
+    indexUsageJournal(this.runs.db);
     return new SkillUsageTracker(this.runs.db).metrics(this.skillLibrary.list());
   }
 
   public mcpMetrics(): McpUsageMetric[] {
+    indexUsageJournal(this.runs.db);
     return new McpUsageTracker(this.runs.db).metrics(this.config.settings().mcpServers ?? []);
   }
 
@@ -355,42 +358,7 @@ export class AutomationService {
     receipts: WorkflowNodeReceipt[],
     saboteur?: SaboteurRunState,
   ): AgentRun | { workflowNode: WorkflowNodeRequest } {
-    const [id, , outcome] = args;
-    const result = this.stageExecution.completeWorkerStage(args, receipts, saboteur);
-    const hasSkills = Array.isArray(outcome?.usedSkills) && outcome.usedSkills.length > 0;
-    const hasMcps = Array.isArray(outcome?.mcpCalls) && outcome.mcpCalls.length > 0;
-    if (hasSkills || hasMcps) {
-      const run = 'id' in result ? result : this.runs.get(id);
-      if (run) {
-        const profileId = run.settings.pipeline[run.stage];
-        const role = run.settings.agents.find(a => a.id === profileId)?.role ?? 'developer';
-        if (hasSkills) {
-          new SkillUsageTracker(this.runs.db).record({
-            skillIds: outcome.usedSkills!,
-            runId: id,
-            taskId: run.taskId,
-            role,
-            usedAt: this.clock.now(),
-          });
-        }
-        if (hasMcps) {
-          const mcpTracker = new McpUsageTracker(this.runs.db);
-          for (const call of outcome.mcpCalls!) {
-            mcpTracker.record({
-              serverName: call.serverName,
-              toolName: call.toolName,
-              runId: id,
-              taskId: run.taskId,
-              role,
-              ok: call.ok,
-              durationMs: call.durationMs,
-              calledAt: this.clock.now(),
-            });
-          }
-        }
-      }
-    }
-    return result;
+    return this.stageExecution.completeWorkerStage(args, receipts, saboteur);
   }
   public completeStage(
     id: string, token: string, outcome: AgentOutcome, branch: string, commitSha: string,

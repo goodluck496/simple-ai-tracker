@@ -122,9 +122,13 @@ export class AgentRunRepository {
     const insert = this.db.prepare('INSERT INTO agent_run_events(run_id, at, kind, text) VALUES(?,?,?,?)');
     if (kind !== 'progress') return insert.run([runId, at, kind, text.slice(0, AUTOMATION_LIMITS.eventTextLength)]).lastInsertRowId;
     let first = 0;
-    for (let offset = 0; offset < text.length; offset += AUTOMATION_LIMITS.eventTextLength) {
-      const id = insert.run([runId, at, kind, text.slice(offset, offset + AUTOMATION_LIMITS.eventTextLength)]).lastInsertRowId;
+    for (let offset = 0; offset < text.length;) {
+      const limit = offset + AUTOMATION_LIMITS.eventTextLength;
+      const newline = limit < text.length ? text.lastIndexOf('\n', limit - 1) : -1;
+      const end = newline >= offset ? newline + 1 : limit;
+      const id = insert.run([runId, at, kind, text.slice(offset, end)]).lastInsertRowId;
       if (!offset) first = id;
+      offset = end;
     }
     return first;
   }
