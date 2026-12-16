@@ -3,6 +3,7 @@ import { AgentRole, RunStatus, type AgentRun, type AutomationSettings } from '..
 import { Decomposition, type TaskDagNode, type TaskDagState } from '../../../shared/automation/decomposition.js';
 import { PipelinePolicy } from '../../../shared/automation/pipeline-policy.js';
 import { RunPhase } from '../../../shared/automation/queue.js';
+import { WorkflowEdgeTrigger, WorkflowNodeKind, WorkflowNodeStatus } from '../../../shared/automation/workflow-graph.js';
 import { TaskStatus } from '../../../shared/tasks/status.js';
 import { TrackerError } from '../core/errors.js';
 import type { Clock, TaskService } from '../services/task-service.js';
@@ -119,12 +120,49 @@ export class RunDagService {
     });
   }
 
-  public dagFinalStage(settings: AutomationSettings, analystStage: number): number {
+  public static resolveDagFinalTarget(settings: AutomationSettings, analystStage: number): { stage: number; activeNodeId?: string } {
+    const graph = settings.workflowGraph;
+    if (graph) {
+      const devNode = graph.nodes.find(n => n.kind === WorkflowNodeKind.Agent && n.role === AgentRole.Developer && n.accessMode !== 'read-only')
+        ?? graph.nodes.find(n => n.kind === WorkflowNodeKind.Agent && n.role === AgentRole.Developer);
+      if (devNode) {
+        const visited = new Set<string>([devNode.id]);
+        const queue: string[] = [devNode.id];
+        while (queue.length) {
+          const currentId = queue.shift()!;
+          for (const edge of graph.edges) {
+            if (edge.from !== currentId) continue;
+            if (edge.on && edge.on !== WorkflowEdgeTrigger.Pass) continue;
+            if (visited.has(edge.to)) continue;
+            visited.add(edge.to);
+            const next = graph.nodes.find(n => n.id === edge.to);
+            if (!next) continue;
+            if (next.kind === WorkflowNodeKind.Agent && next.id !== devNode.id) {
+              const stage = settings.pipeline.indexOf(next.profileId);
+              if (stage >= 0) return { stage, activeNodeId: next.id };
+            }
+            queue.push(next.id);
+          }
+        }
+      }
+      const fallbackNode = graph.nodes.find(n =>
+        n.kind === WorkflowNodeKind.Agent
+        && (n.role === AgentRole.Reviewer || n.role === AgentRole.Tester)
+        && settings.pipeline.includes(n.profileId),
+      );
+      if (fallbackNode && fallbackNode.kind === WorkflowNodeKind.Agent) {
+        return { stage: settings.pipeline.indexOf(fallbackNode.profileId), activeNodeId: fallbackNode.id };
+      }
+    }
     const roles = PipelinePolicy.roles(settings);
     const devIdx = roles.indexOf(AgentRole.Developer, analystStage + 1);
-    if (devIdx >= 0 && devIdx + 1 < settings.pipeline.length) return devIdx + 1;
+    if (devIdx >= 0 && devIdx + 1 < settings.pipeline.length) return { stage: devIdx + 1 };
     const next = PipelinePolicy.passStage(settings, analystStage);
-    return Math.min(next, settings.pipeline.length);
+    return { stage: Math.min(next, settings.pipeline.length) };
+  }
+
+  public dagFinalStage(settings: AutomationSettings, analystStage: number): number {
+    return RunDagService.resolveDagFinalTarget(settings, analystStage).stage;
   }
 
   public claimReadyDagNode(workerId: string, now: string): AgentRun | null {
@@ -249,10 +287,25 @@ export class RunDagService {
     };
     this.deps.runs.event(parent.id, 'dag_node_merged', JSON.stringify({ key: nodeKey, sourceSha, mergedSha, deliveryId }), now);
     if (allMerged && !parent.dag.finalResumedAt) {
-      const finalStage = parent.dag.finalStage ?? this.dagFinalStage(parent.settings, parent.stage);
+      const target = RunDagService.resolveDagFinalTarget(parent.settings, parent.stage);
+      const finalStage = target.activeNodeId ? target.stage : (parent.dag.finalStage ?? target.stage);
+      const nextWorkflowState = target.activeNodeId && updatedParent.workflowState
+        ? {
+          ...updatedParent.workflowState,
+          activeNodeId: target.activeNodeId,
+          activeEdgeId: null,
+          nodeStatus: WorkflowNodeStatus.Idle,
+          nodeProgressPercent: 0,
+          activeSubNodeId: undefined,
+          subNodeStatus: undefined,
+          subNodeProgressPercent: undefined,
+          subTrace: [],
+        }
+        : updatedParent.workflowState;
       updatedParent = {
         ...updatedParent,
         stage: finalStage,
+        workflowState: nextWorkflowState,
         status: RunStatus.Queued,
         leaseToken: null,
         workerId: null,
@@ -264,7 +317,7 @@ export class RunDagService {
           finalResumedAt: now,
         },
       };
-      this.deps.runs.event(parent.id, 'dag_completed', JSON.stringify({ nodes: nodes.length, finalStage, commitSha: mergedSha }), now);
+      this.deps.runs.event(parent.id, 'dag_completed', JSON.stringify({ nodes: nodes.length, finalStage, activeNodeId: target.activeNodeId, commitSha: mergedSha }), now);
     }
     this.deps.runs.save(updatedParent);
   }

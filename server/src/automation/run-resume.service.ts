@@ -12,11 +12,13 @@ import { RUN_BUDGET_FIELDS, RunBudget } from '../../../shared/automation/budget.
 import { Decomposition, type TaskDagNode } from '../../../shared/automation/decomposition.js';
 import { PipelinePolicy } from '../../../shared/automation/pipeline-policy.js';
 import { RunPhase } from '../../../shared/automation/queue.js';
+import { WorkflowNodeKind, WorkflowNodeStatus } from '../../../shared/automation/workflow-graph.js';
 import { TaskStatus } from '../../../shared/tasks/status.js';
 import { TrackerError } from '../core/errors.js';
 import type { Clock, TaskService } from '../services/task-service.js';
 import { doctorRepairStage, isAwaitingPlanApproval, publicRun, requireRun } from './automation-shared.js';
 import type { ProjectRequests } from './project-requests.js';
+import { RunDagService } from './run-dag.service.js';
 import type { AgentRunRepository } from './run-repository.js';
 import { AutomationSettingsValidator } from './settings.js';
 
@@ -208,6 +210,28 @@ export class RunResumeService {
         ...run, settings, stage, status: RunStatus.Queued, proposedFix: null, leaseToken: null,
         workerId: null, leaseUntil: null, updatedAt: this.deps.clock.now(), finishedAt: undefined,
       };
+      // Recover post-DAG parent runs whose workflowState.activeNodeId was left on an earlier node.
+      if (!reroute && updated.dag?.phase === 'completed' && updated.settings.workflowGraph && updated.workflowState) {
+        const activeNode = updated.settings.workflowGraph.nodes.find(n => n.id === updated.workflowState!.activeNodeId);
+        const expectedProfileId = updated.settings.pipeline[updated.stage];
+        if (!activeNode || activeNode.kind !== WorkflowNodeKind.Agent || activeNode.profileId !== expectedProfileId) {
+          const target = RunDagService.resolveDagFinalTarget(updated.settings, updated.stage);
+          if (target.activeNodeId) {
+            updated.stage = target.stage;
+            updated.workflowState = {
+              ...updated.workflowState,
+              activeNodeId: target.activeNodeId,
+              activeEdgeId: null,
+              nodeStatus: WorkflowNodeStatus.Idle,
+              nodeProgressPercent: 0,
+              activeSubNodeId: undefined,
+              subNodeStatus: undefined,
+              subNodeProgressPercent: undefined,
+              subTrace: [],
+            };
+          }
+        }
+      }
       if (updated.dagParentRunId && updated.dagNodeKey) {
         this.deps.syncDagNodeState(updated.dagParentRunId, updated.dagNodeKey, { status: 'backlog', error: undefined }, updated.updatedAt);
       }
