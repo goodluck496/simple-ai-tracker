@@ -9,10 +9,13 @@ import * as agentContext from './007-agent-context.js';
 import * as roadmapPyramid from './008-roadmap-pyramid.js';
 import * as roadmapPyramidTags from './009-roadmap-pyramid-tags.js';
 
+import * as runColumns from './010-run-columns.js';
+
 export interface Migration {
   readonly version: number;
   readonly name: string;
   readonly sql: string;
+  readonly postgres?: string;
 }
 
 /**
@@ -29,6 +32,7 @@ export const MIGRATIONS: readonly Migration[] = [
   agentContext,
   roadmapPyramid,
   roadmapPyramidTags,
+  runColumns,
 ];
 
 export const LATEST_SCHEMA_VERSION = MIGRATIONS.reduce((max, migration) => Math.max(max, migration.version), 0);

@@ -42,6 +42,7 @@ async function execute({sql,params}) {
       } catch(e){ await db.query('ROLLBACK'); throw e; } finally {db.release();}
     }
     if(!(await pool.query('SELECT 1 FROM sat_import_info WHERE workspace=$1',[name])).rowCount) throw Error('Workspace mismatch');
+    await pool.query('CREATE TABLE IF NOT EXISTS sat_schema_versions(version INTEGER PRIMARY KEY)');
     return {};
   }
   if(sql==='BEGIN'){

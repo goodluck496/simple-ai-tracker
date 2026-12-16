@@ -19,6 +19,7 @@ export interface SqlStatement {
 }
 
 export interface SqlDatabase {
+  readonly queries: import('./async-database.js').AsyncDatabase;
   waitForQueue?(): Promise<void>;
   /** Выполняет один или несколько SQL-стейтментов без параметров (DDL, PRAGMA). */
   exec(sql: string): void;

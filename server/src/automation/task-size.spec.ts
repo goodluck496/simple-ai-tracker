@@ -104,7 +104,7 @@ test('a large task requires decomposition even without a router decision', () =>
     'a route without analyst and reviewer cannot decompose');
 });
 
-test('a large plain task is split by the analyst and its subtasks run one at a time', () => {
+test('a large plain task is split by the analyst and its subtasks run one at a time', async () => {
   const app = createContainer({ config: { dbPath: ':memory:' }, logger: new SilentLogger() });
   try {
     const service = app.automationService;
@@ -133,7 +133,7 @@ test('a large plain task is split by the analyst and its subtasks run one at a t
     assert.equal(first.dagParentRunId, drafted.id);
     assert.deepEqual(first.skillVersions, drafted.skillVersions);
     assert.deepEqual(service.stageSkills(first.id, first.leaseToken!).map(s => s.id), ['regression-tests']);
-    assert.equal(service.skillMetrics().find(s => s.skillId === 'regression-tests')?.offered, 1);
+    assert.equal((await service.skillMetrics()).find(s => s.skillId === 'regression-tests')?.offered, 1);
     assert.equal(first.decompositionAllowed, false, 'a child run never decomposes again');
     assert.equal(service.claim('worker-2'), null, 'a second subtask does not start while the first is running');
 

@@ -28,7 +28,7 @@ await build({
   target: 'node22',
   sourcemap: true,
   alias,
-  external: ['@modelcontextprotocol/sdk', 'cross-spawn'],
+  external: ['@modelcontextprotocol/sdk', 'cross-spawn', 'pg', 'kysely'],
   loader: { '.md': 'text' },
   tsconfig: path.join(ROOT, 'tsconfig.server.json'),
   logLevel: 'info',

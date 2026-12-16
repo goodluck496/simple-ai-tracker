@@ -330,12 +330,12 @@ export class AutomationService {
   public completeWorkflowNode(id: string, token: string, branch: string, sha: string, value: unknown): AgentRun {
     return this.stageExecution.completeWorkflowNode(id, token, branch, sha, value);
   }
-  public skillMetrics(): SkillUsageMetric[] {
+  public skillMetrics(): Promise<SkillUsageMetric[]> {
     indexUsageJournal(this.runs.db);
     return new SkillUsageTracker(this.runs.db).metrics(this.skillLibrary.list());
   }
 
-  public mcpMetrics(): McpUsageMetric[] {
+  public mcpMetrics(): Promise<McpUsageMetric[]> {
     indexUsageJournal(this.runs.db);
     return new McpUsageTracker(this.runs.db).metrics(this.config.settings().mcpServers ?? []);
   }

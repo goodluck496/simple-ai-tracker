@@ -13,8 +13,10 @@ const MIN_TOKEN_LENGTH = 2;
  * Поиск поддерживает мультивыбор полей: `['title', 'description']` ищет по обоим,
  * `['all']` (или пустой набор) — по всем колонкам плюс по ID карточки.
  */
-export class SqliteSearchIndex implements SearchIndex {
-  public constructor(private readonly db: SqlDatabase) {}
+abstract class BaseSearchIndex implements SearchIndex {
+  public constructor(protected readonly db: SqlDatabase) {}
+
+  protected abstract match(expression: string, columns: readonly SearchableColumn[], all: boolean, limit: number): { task_id: string }[];
 
   public reindexTask(taskId: string): void {
     const task = this.db
@@ -69,18 +71,8 @@ export class SqliteSearchIndex implements SearchIndex {
     };
 
     const matchExpression = buildMatchExpression(trimmed, columns);
-    if (matchExpression && this.db.location === 'postgres') {
-      const words = [...new Set([...matchExpression.matchAll(/"([^"]+)"/g)].map(m => m[1]))];
-      const vector = includeAll ? 'document' : "to_tsvector('simple', " + columns.join(" || ' ' || ") + ")";
-      const rows = this.db.prepare(`SELECT task_id FROM task_search, to_tsquery('simple', ?) q
-        WHERE ${vector} @@ q ORDER BY ts_rank(${vector}, q) DESC, task_id LIMIT ?`)
-        .all<{task_id:string}>([words.map(w => w + ':*').join(' & '),safeLimit]);
-      for (const row of rows) push(row.task_id);
-    } else if (matchExpression) {
-      const rows = this.db
-        .prepare(`SELECT task_id FROM task_search WHERE task_search MATCH ? ORDER BY rank, task_id LIMIT ?`)
-        .all<{ task_id: string }>([matchExpression, safeLimit]);
-      for (const row of rows) push(row.task_id);
+    if (matchExpression) {
+      for (const row of this.match(matchExpression, columns, includeAll, safeLimit)) push(row.task_id);
     }
 
     // ID не участвует в FTS (колонка UNINDEXED) — ищем подстрокой.
@@ -181,4 +173,22 @@ export function buildMatchExpression(query: string, columns: readonly Searchable
   });
 
   return tokenExpressions.join(' AND ');
+}
+
+export class SqliteFts5SearchIndex extends BaseSearchIndex {
+  protected match(matchExpression: string, _columns: readonly SearchableColumn[], _all: boolean, safeLimit: number) {
+      return this.db
+        .prepare(`SELECT task_id FROM task_search WHERE task_search MATCH ? ORDER BY rank, task_id LIMIT ?`)
+        .all<{ task_id: string }>([matchExpression, safeLimit]);
+  }
+}
+
+export class PostgresFullTextSearchIndex extends BaseSearchIndex {
+  protected match(matchExpression: string, columns: readonly SearchableColumn[], includeAll: boolean, safeLimit: number) {
+      const words = [...new Set([...matchExpression.matchAll(/"([^"]+)"/g)].map(m => m[1]))];
+      const vector = includeAll ? 'document' : "to_tsvector('simple', " + columns.join(" || ' ' || ") + ")";
+      return this.db.prepare(`SELECT task_id FROM task_search, to_tsquery('simple', ?) q
+        WHERE ${vector} @@ q ORDER BY ts_rank(${vector}, q) DESC, task_id LIMIT ?`)
+        .all<{task_id:string}>([words.map(w => w + ':*').join(' & '),safeLimit]);
+  }
 }

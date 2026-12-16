@@ -5,11 +5,19 @@ import { randomUUID } from 'node:crypto';
 import { createContainer } from '../../server/src/bootstrap/container.js';
 import { DEFAULT_AUTOMATION_SETTINGS } from '../../shared/automation/contracts.js';
 
-assert.equal(process.env.PGDATABASE, 'sat_verify');
-assert.equal(process.env.SAT_DB_DRIVER, 'postgres');
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { mkdtempSync, rmSync } from 'node:fs';
+const pg = process.env.SAT_DB_DRIVER === 'postgres';
+assert.ok(pg || process.env.SAT_DB_DRIVER === 'sqlite');
+if (pg) {
+  assert.equal(process.env.PGDATABASE, 'sat_verify');
+  assert.ok(!process.env.DATABASE_URL);
+}
+delete process.env.SAT_DB_PATH;
 const [root,worker] = process.argv.slice(2);
 process.env.SAT_WORKSPACE = worker ? process.env.SAT_WORKSPACE : 'default';
-const appRoot = root || '/tmp/contract-' + randomUUID();
+const appRoot = root || mkdtempSync(join(tmpdir(),'sat-claim-'));
 const app = createContainer({config:{appRoot}});
 try {
   if (worker) {
@@ -30,14 +38,17 @@ try {
       connections:[{id:'native',label:'Native',kind:'native',supportsImages:false}],
       agents:roles.map(role=>({id:role,role,runner:'codex',connectionId:'native',model:'selected-model',instructions:''})),
       pipeline:roles,checks:[{command:'npm',args:['test']}]});
-    await app.db.waitForQueue!();
-    const wake=app.db.waitForQueue!();
+    if (pg) await app.db.waitForQueue!();
+    const wake=app.db.waitForQueue?.();
     const ids = [1,2].map(i=>service.enqueue(app.taskService.createTask({title:'test '+i}).id).id);
-    await Promise.race([wake,new Promise((_,reject)=>setTimeout(()=>reject(Error('No notification')),2000).unref())]);
+    if (wake) await Promise.race([wake,new Promise((_,reject)=>setTimeout(()=>reject(Error('No notification')),2000).unref())]);
     const claims=await Promise.all(['a','b','c'].map(async lane=>
-      (await promisify(execFile)(process.execPath,[process.argv[1],appRoot,lane],
+      (await promisify(execFile)(process.execPath,[...process.execArgv,process.argv[1],appRoot,lane],
         {env:{...process.env,SAT_WORKSPACE:name}})).stdout.trim()));
     assert.deepEqual(claims.sort(),[...ids,'empty'].sort());
     console.log('Concurrent claims, notifications, heartbeat and progress OK');
   }
-} finally { app.close(); }
+ } finally {
+  app.close();
+  if (!root) rmSync(appRoot, { recursive:true, force:true });
+}

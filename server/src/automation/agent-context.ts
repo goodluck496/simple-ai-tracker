@@ -80,7 +80,7 @@ export class AgentContexts {
     const reports = rows.map(row => JSON.parse(row.report) as ImplementationReport);
     if (reports.length && !reports.some(r => r.writer)) {
       const last = this.runs.db.prepare(`SELECT report FROM agent_contexts WHERE task_id=? AND repository=?
-        AND json_extract(report,'$.writer')=1 ORDER BY rowid DESC LIMIT 1`).get<{report:string}>(params);
+        AND CAST(report ->> 'writer' AS TEXT) IN ('1','true') ORDER BY rowid DESC LIMIT 1`).get<{report:string}>(params);
       if (last) reports.push(JSON.parse(last.report));
     }
     const memory = buildMemory(reports, rows[0]?.total ?? 0);

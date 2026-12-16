@@ -1,3 +1,4 @@
+import { sqliteQueries, type AsyncDatabase } from './async-database.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync, type StatementSync } from 'node:sqlite';
@@ -12,6 +13,11 @@ export class NodeSqliteDatabase implements SqlDatabase, SqlDatabaseFactory {
   private readonly statements = new Map<string, StatementSync>();
   private transactionDepth = 0;
   private closed = false;
+  private queryDb?: AsyncDatabase;
+  get queries(): AsyncDatabase {
+    if (this.closed) throw Error('Database closed');
+    return this.queryDb ??= sqliteQueries(this.db);
+  }
 
   public constructor(options: SqlDatabaseOptions) {
     if (options.file !== ':memory:') {
@@ -129,6 +135,7 @@ export class NodeSqliteDatabase implements SqlDatabase, SqlDatabaseFactory {
 
   public close(): void {
     if (this.closed) return;
+    void this.queryDb?.destroy();
     this.statements.clear();
     this.db.close();
     this.closed = true;

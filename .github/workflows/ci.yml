@@ -52,3 +52,38 @@ jobs:
 
       - name: Build web
         run: npm run build:web
+
+  contracts:
+    name: Repository contracts and concurrent claims (${{ matrix.driver }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        driver: [sqlite, postgres]
+    services:
+      postgres:
+        image: postgres:15
+        env:
+          POSTGRES_DB: sat_verify
+          POSTGRES_PASSWORD: contract
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U postgres -d sat_verify"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      SAT_DB_DRIVER: ${{ matrix.driver }}
+      PGHOST: localhost
+      PGUSER: postgres
+      PGPASSWORD: contract
+      PGDATABASE: sat_verify
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.19.0'
+          cache: npm
+      - run: npm ci
+      - name: Bootstrap empty service database
+        if: matrix.driver == 'postgres'
+        run: node --import tsx --input-type=module -e "import {PostgresDatabase} from './server/src/db/postgres-database.ts'; new PostgresDatabase('default',true).close()"
+      - run: npm run test:contracts

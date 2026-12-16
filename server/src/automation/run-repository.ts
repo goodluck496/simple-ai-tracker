@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { RunStatus, ACTIVE_RUN_STATUSES, AUTOMATION_LIMITS, type AgentRun, type RunEvent } from '../../../shared/automation/contracts.js';
 import type { SqlDatabase } from '../db/sql-database.js';
 import { QUEUE_LIMITS } from '../../../shared/automation/queue.js';
@@ -15,8 +16,8 @@ export class AgentRunRepository {
     return row ? JSON.parse(row.payload) as AgentRun : undefined;
   }
   public cohort(period: ImprovementPeriod): AgentRun[] {
-    return this.db.prepare(`SELECT payload FROM agent_runs WHERE json_extract(payload, '$.startedAt') >= ?
-      AND json_extract(payload, '$.startedAt') < ?`).all<{ payload: string }>([period.from, period.to])
+    return this.db.prepare(`SELECT payload FROM agent_runs WHERE started_at >= ?
+      AND started_at < ?`).all<{ payload: string }>([period.from, period.to])
       .map(row => JSON.parse(row.payload) as AgentRun);
   }
   public taskHistory(taskId: string): AgentRun[] {
@@ -25,8 +26,8 @@ export class AgentRunRepository {
   }
   public acceptedByUser(taskId: string): { id: number; at: string } | undefined {
     const transition = this.db.prepare(`SELECT id, actor, created_at AS at FROM task_events WHERE task_id = ?
-      AND type IN ('status_changed', 'moved') AND json_extract(payload, '$.to') = 'done'
-      AND json_extract(payload, '$.from') <> 'done' ORDER BY id DESC LIMIT 1`)
+      AND type IN ('status_changed', 'moved') AND status_to = 'done'
+      AND status_from <> 'done' ORDER BY id DESC LIMIT 1`)
       .get<{ id: number; actor: string; at: string }>([taskId]);
     return transition?.actor === 'user' ? { id: transition.id, at: transition.at } : undefined;
   }
@@ -92,17 +93,17 @@ export class AgentRunRepository {
     return row ? JSON.parse(row.payload) as AgentRun : undefined;
   }
   public dagParentsActive(): AgentRun[] {
-    return this.db.prepare(`SELECT payload FROM agent_runs WHERE status = ? AND json_extract(payload, '$.dag.phase') IN ('confirmed', 'running') ORDER BY updated_at ASC, id ASC`)
+    return this.db.prepare(`SELECT payload FROM agent_runs WHERE status = ? AND dag_phase IN ('confirmed', 'running') ORDER BY updated_at ASC, id ASC`)
       .all<{ payload: string }>([RunStatus.Waiting])
       .map(({ payload }) => JSON.parse(payload) as AgentRun);
   }
   public dagChildren(parentRunId: string): AgentRun[] {
-    return this.db.prepare(`SELECT payload FROM agent_runs WHERE json_extract(payload, '$.dagParentRunId') = ? ORDER BY updated_at ASC, id ASC`)
+    return this.db.prepare(`SELECT payload FROM agent_runs WHERE dag_parent_run_id = ? ORDER BY updated_at ASC, id ASC`)
       .all<{ payload: string }>([parentRunId])
       .map(({ payload }) => JSON.parse(payload) as AgentRun);
   }
   public latestTaskDagRun(taskId: string): AgentRun | undefined {
-    const row = this.db.prepare(`SELECT payload FROM agent_runs WHERE task_id = ? AND json_extract(payload, '$.dag.version') = 2 ORDER BY updated_at DESC, id DESC LIMIT 1`)
+    const row = this.db.prepare(`SELECT payload FROM agent_runs WHERE task_id = ? AND dag_version = 2 ORDER BY updated_at DESC, id DESC LIMIT 1`)
       .get<{ payload: string }>([taskId]);
     return row ? JSON.parse(row.payload) as AgentRun : undefined;
   }
@@ -115,8 +116,11 @@ export class AgentRunRepository {
     return this.db.prepare(`SELECT DISTINCT task_id FROM agent_runs WHERE status IN (${placeholders})`).all<{ task_id: string }>([...ACTIVE_RUN_STATUSES]).map((row) => row.task_id);
   }
   public save(run: AgentRun): void {
-    this.db.prepare('INSERT INTO agent_runs(id, task_id, status, payload, updated_at) VALUES(?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET status=excluded.status, payload=excluded.payload, updated_at=excluded.updated_at')
-      .run([run.id, run.taskId, run.status, JSON.stringify(run), run.updatedAt]);
+    const hash = run.leaseToken ? createHash('sha256').update(run.leaseToken).digest('hex') : null;
+    this.db.prepare(`INSERT INTO agent_runs(id, task_id, status, payload, updated_at, lease_token_hash)
+      VALUES(?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET status=excluded.status, payload=excluded.payload,
+      updated_at=excluded.updated_at, lease_token_hash=excluded.lease_token_hash`)
+      .run([run.id, run.taskId, run.status, JSON.stringify(run), run.updatedAt, hash]);
   }
   public event(runId: string, kind: string, text: string, at: string): number {
     const insert = this.db.prepare('INSERT INTO agent_run_events(run_id, at, kind, text) VALUES(?,?,?,?)');

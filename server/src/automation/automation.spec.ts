@@ -19,7 +19,7 @@ export function exampleSettings(): AutomationSettings {
     pipeline: ['analyst', 'developer', 'tester', 'reviewer'], checks: [{ command: 'npm', args: ['test'] }] };
 }
 
-test('plan review approves the current proposal before creating feature children', () => {
+test('plan review approves the current proposal before creating feature children', async () => {
   const app = createContainer({ config: { dbPath: ':memory:' }, logger: new SilentLogger() });
   try {
     const service = app.automationService;
@@ -40,8 +40,8 @@ test('plan review approves the current proposal before creating feature children
     ];
     finish({ verdict: 'pass', summary: 'Draft', plan: '1. Deliver two parts.', decomposition,
       usedSkills: ['regression-tests', 'unknown'], mcpCalls: [{serverName: 'local', toolName: 'test', ok: true}] });
-    assert.deepEqual(service.skillMetrics().find(s => s.uses)?.roles, ['analyst']);
-    assert.deepEqual(service.mcpMetrics().find(m => m.calls)?.roles, ['analyst']);
+    assert.deepEqual((await service.skillMetrics()).find(s => s.uses)?.roles, ['analyst']);
+    assert.deepEqual((await service.mcpMetrics()).find(m => m.calls)?.roles, ['analyst']);
     assert.equal(app.taskService.getTaskCard(task.id).subtasks.length, 0);
     app.taskService.attachPlan({ id: task.id, planContent: 'User supplied newer context.', statusMode: 'none', actor: 'user' });
     const stale = finish({ verdict: 'pass', summary: 'Reviewed the old draft' });

@@ -26,7 +26,7 @@ function normalize(value, type) {
 }
 
 function checkSource(db, name) {
-  if (db.prepare('PRAGMA user_version').get().user_version !== 9) throw new Error(name + ': expected SQLite v9');
+  if (![9,10].includes(db.prepare('PRAGMA user_version').get().user_version)) throw new Error(name + ': expected SQLite v9 or v10');
   if (db.prepare('PRAGMA integrity_check(1)').get().integrity_check !== 'ok' || db.prepare('PRAGMA foreign_key_check').get()) {
     throw new Error(name + ': SQLite integrity check failed');
   }
@@ -43,7 +43,8 @@ async function transfer(client, db, table, exists, fresh) {
   const fields = columns.filter(c => !derived.includes(c.column_name));
   const keys = fields.map(c => c.column_name);
   const names = keys.map(quote).join(',');
-  const source = exists ? db.prepare('PRAGMA table_info(' + quote(table) + ')').all() : [];
+  const source = exists ? db.prepare('PRAGMA table_info(' + quote(table) + ')').all()
+    .filter(c => table !== 'agent_runs' || c.name !== 'lease_token_hash') : [];
   if (!keys.length || (exists && !isDeepStrictEqual(source.map(c => c.name).sort(), [...keys].sort()))) {
     throw new Error('Column mismatch: ' + table);
   }

@@ -34,6 +34,7 @@
     "import:json": "npm run build:server && node dist/server/cli.mjs import:json",
     "export:json": "npm run build:server && node dist/server/cli.mjs export:json",
     "db:stats": "node scripts/db-command.mjs db:stats",
+    "test:contracts": "node --import tsx scripts/postgres/contract.ts && node --import tsx scripts/postgres/claim.ts",
     "test": "tsx --test --test-reporter=./scripts/compact-test-reporter.mjs \"server/src/**/*.spec.ts\"",
     "typecheck": "tsc -p tsconfig.server.json --noEmit",
     "patch": "node scripts/manage-patch.mjs",
@@ -54,6 +55,7 @@
     "esbuild": "^0.28.0",
     "highlight.js": "^11.12.0",
     "jsonc-parser": "3.3.1",
+    "kysely": "^0.28.20",
     "pg": "8.23.1"
   },
   "devDependencies": {
@@ -71,6 +73,7 @@
     "@primeng/themes": "^19.1.4",
     "@types/cross-spawn": "^6.0.6",
     "@types/node": "^22.0.0",
+    "@types/pg": "^8.23.1",
     "playwright": "^1.64.1",
     "primeicons": "^8.0.2",
     "primeng": "^19.1.4",

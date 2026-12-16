@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import type { Logger } from '../core/logger.js';
 import type { SqlDatabase } from './sql-database.js';
 import { LATEST_SCHEMA_VERSION, MIGRATIONS, type Migration } from './migrations/index.js';
@@ -27,7 +28,18 @@ export class MigrationRunner {
       const changed = this.db.transaction(() => {
         // Another API/MCP process may have migrated while this process waited for the write lock.
         if (this.db.getSchemaVersion() >= migration.version) return false;
-        this.db.exec(migration.sql);
+        if (this.db.location === 'postgres') {
+          if (!migration.postgres) throw Error('Missing PostgreSQL migration ' + migration.version);
+          this.db.exec(migration.postgres);
+        } else {
+          this.db.exec(migration.sql);
+          if (migration.name === 'run-columns') {
+            const update = this.db.prepare('UPDATE agent_runs SET lease_token_hash=? WHERE id=?');
+            for (const row of this.db.prepare("SELECT id, payload ->> '$.leaseToken' AS token FROM agent_runs").all<{id:string;token:string|null}>()) {
+              if (row.token) update.run([createHash('sha256').update(row.token).digest('hex'),row.id]);
+            }
+          }
+        }
         this.db.setSchemaVersion(migration.version);
         return true;
       });

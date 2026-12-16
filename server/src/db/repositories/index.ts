@@ -8,10 +8,10 @@ import { SqliteImageRepository } from './image.repository.js';
 import { SqliteTagRepository } from './tag.repository.js';
 import { SqliteLinkRepository } from './link.repository.js';
 import { SqliteEventRepository } from './event.repository.js';
-import { SqliteSearchIndex } from './search.index.js';
+import { SqliteFts5SearchIndex, PostgresFullTextSearchIndex } from './search.index.js';
 import { SqliteMetaRepository } from './meta.repository.js';
 
-/** Собирает все SQLite-репозитории над одним соединением. */
+/** Собирает репозитории над одним соединением. */
 export function createRepositories(db: SqlDatabase): Repositories {
   return {
     tasks: new SqliteTaskRepository(db),
@@ -23,7 +23,7 @@ export function createRepositories(db: SqlDatabase): Repositories {
     links: new SqliteLinkRepository(db),
     events: new SqliteEventRepository(db),
     tags: new SqliteTagRepository(db),
-    search: new SqliteSearchIndex(db),
+    search: db.location === 'postgres' ? new PostgresFullTextSearchIndex(db) : new SqliteFts5SearchIndex(db),
     meta: new SqliteMetaRepository(db),
   };
 }

@@ -1,3 +1,4 @@
+import { postgresQueries, type AsyncDatabase } from './async-database.js';
 import { MessageChannel, Worker, receiveMessageOnPort } from 'node:worker_threads';
 import { resolve } from 'node:path';
 import { execFileSync } from 'node:child_process';
@@ -13,12 +14,6 @@ function postgresSql(source: string): string {
     .replace("ORDER BY id ASC\n         )", "ORDER BY id ASC\n         ) AS ordered_comments")
     .replace(/\b(is_current|ok) = ([01])/g, (_, key, value) => key + ' = ' + (value === '1' ? 'true' : 'false'))
     .replace('VALUES ($1, $2, $3, $4, 1, $5, $6, $7, $8)', 'VALUES ($1, $2, $3, $4, true, $5, $6, $7, $8)')
-    .replaceAll("json_extract(payload, '$.startedAt')", 'started_at')
-    .replace("json_extract(payload, '$.dag.phase')", 'dag_phase')
-    .replace("json_extract(payload, '$.dagParentRunId')", 'dag_parent_run_id')
-    .replace("json_extract(payload, '$.dag.version')", 'dag_version')
-    .replace("json_extract(report,'$.writer')=1", "report->>'writer'='true'")
-    .replace(/json_extract\(payload, '\$\.(to|from)'\)/g, "payload->>'$1'")
     .replace(/\bLIKE\b/g,'ILIKE');
   if (/^INSERT OR IGNORE/i.test(sql)) sql = sql.replace('INSERT OR IGNORE','INSERT') + ' ON CONFLICT DO NOTHING';
   if (/^INSERT INTO (task_comments|task_questions|task_attachments|task_images|tags|task_links|task_events|agent_run_events)\b/i.test(sql)) sql += ' RETURNING id';
@@ -40,8 +35,13 @@ export class PostgresDatabase implements SqlDatabase {
     });
   }
   private closed = false;
+  private queryDb?: AsyncDatabase;
+  get queries(): AsyncDatabase {
+    if (this.closed) throw Error('Database closed');
+    return this.queryDb ??= postgresQueries(this.name);
+  }
 
-  constructor(name: string, create = false) {
+  constructor(private readonly name: string, create = false) {
     const port = this.channel.port2;
     this.worker = new Worker(resolve('scripts/postgres/worker.mjs'), {
       workerData: { name, create, port }, transferList: [port], execArgv: [],
@@ -81,12 +81,16 @@ export class PostgresDatabase implements SqlDatabase {
     catch(e){ if(!this.closed) this.call('ROLLBACK'); throw e; }
     finally {this.depth--;}
   }
-  getSchemaVersion(){return 9;}
-  setSchemaVersion():never { throw Error('Use PostgreSQL migrations'); }
+  getSchemaVersion(){
+    return this.prepare('SELECT COALESCE(MAX(version),9) AS version FROM sat_schema_versions').get<{version:number}>()!.version;
+  }
+  setSchemaVersion(version:number) {
+    this.prepare('INSERT INTO sat_schema_versions(version) VALUES (?)').run([version]);
+  }
   backupTo(file:string) {
     const env={...process.env};
     if(env.PGPASSWORD_FILE) env.PGPASSWORD=readFileSync(env.PGPASSWORD_FILE,'utf8').trim();
     execFileSync('pg_dump',['-Fc','--no-owner','-f',file,...(env.DATABASE_URL ? ['-d',env.DATABASE_URL] : [])],{env});
   }
-  close(){ this.closed=true;this.channel.port1.close();void this.worker.terminate(); }
+  close(){ this.closed=true;void this.queryDb?.destroy();this.channel.port1.close();void this.worker.terminate(); }
 }
