@@ -77,7 +77,17 @@ export class PipelineWorker {
 
   public async tick(): Promise<boolean> {
     if (this.stopping) return false;
-    const claimed = await this.channel.call<AgentRun | null>(AutomationTool.Claim, { workerId: this.workerId });
+    let claimed: AgentRun | null;
+    try {
+      claimed = await this.channel.call<AgentRun | null>(AutomationTool.Claim, { workerId: this.workerId });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      if (/database is locked|SQLITE_BUSY|timed out|ECONNRESET|ETIMEDOUT|EAI_AGAIN|fetch failed|HTTP 5\d\d/i.test(message)) {
+        process.stderr.write(`Worker ${this.workerId} transient claim error (will retry): ${message}\n`);
+        return false;
+      }
+      throw error;
+    }
     if (!claimed) return false;
     if (this.stopping) {
       await this.channel.call(AutomationTool.Fail, { id: claimed.id, leaseToken: claimed.leaseToken, text: 'Worker остановлен до начала выполнения; файлы не удалялись.' });
@@ -165,8 +175,8 @@ export class PipelineWorker {
         }
       })().catch((error: unknown) => {
         const message = error instanceof Error ? error.message : String(error);
-        if (/timed out after \d+ ms$/.test(message)) {
-          progress('Heartbeat не ответил вовремя; повтор на следующем такте.\n');
+        if (/timed out after \d+ ms$|database is locked|SQLITE_BUSY/i.test(message)) {
+          progress('Heartbeat временно не прошёл (таймаут/блокировка БД); повтор на следующем такте.\n');
           return;
         }
         if (!finished) {
