@@ -79,7 +79,7 @@ export class PipelineWorker {
     if (this.stopping) return false;
     let claimed: AgentRun | null;
     try {
-      claimed = await this.channel.call<AgentRun | null>(AutomationTool.Claim, { workerId: this.workerId });
+      claimed = await this.channel.call<AgentRun | null>(AutomationTool.Claim, { workerId: this.workerId, phase: 'wait' });
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       if (/database is locked|SQLITE_BUSY|timed out|ECONNRESET|ETIMEDOUT|EAI_AGAIN|fetch failed|HTTP 5\d\d/i.test(message)) {

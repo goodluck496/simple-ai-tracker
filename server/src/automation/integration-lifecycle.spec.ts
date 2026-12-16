@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { createContainer } from '../bootstrap/container.js';
 import { SilentLogger } from '../core/logger.js';
-import { DEFAULT_AUTOMATION_SETTINGS } from '../../../shared/automation/contracts.js';
+import { AUTOMATION_TIMING, DEFAULT_AUTOMATION_SETTINGS } from '../../../shared/automation/contracts.js';
 import { RunPhase } from '../../../shared/automation/queue.js';
 
 function fixture() {
@@ -197,7 +197,7 @@ test('waiting for repository capacity pauses the active budget and expired integ
     assert.equal(f.service.detail(f.run.id).run.budgetElapsedMs, 0);
     f.service.progress(f.run.id, f.token, 'ready', RunPhase.Preparing); f.finish();
     f.service.beginStage(f.run.id, f.token, true);
-    f.advance(91000); assert.equal(f.service.detail(f.run.id).run.status, 'merge_blocked');
+    f.advance(AUTOMATION_TIMING.leaseMs + 1); assert.equal(f.service.detail(f.run.id).run.status, 'merge_blocked');
     f.service.resume(f.run.id); const recovery = f.service.claim('recovery')!;
     assert.equal(recovery.stage, 3); f.service.heartbeat(recovery.id, recovery.leaseToken!, true);
     assert.throws(() => f.service.beginStage(recovery.id, recovery.leaseToken!, true), /budget/);

@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { loadConfig, type TrackerConfig } from './config.js';
 import type { Logger } from './logger.js';
+import { PostgresDatabase } from '../db/postgres-database.js';
 import { NodeSqliteDatabase } from '../db/node-sqlite-database.js';
 import { MigrationRunner } from '../db/migration-runner.js';
 import { createRepositories } from '../db/repositories/index.js';
@@ -70,6 +71,10 @@ export class WorkspaceManager {
     // Ensure data directory exists
     if (config.dbPath !== ':memory:') fs.mkdirSync(this.dataDir, { recursive: true });
 
+    if (config.dbPath !== ':memory:' && !this.postgres && fs.existsSync(path.join(this.dataDir, '.postgres'))
+        && path.resolve(config.dbPath) === path.resolve(this.dataDir,'tracker.db')) {
+      throw new Error('This data directory has moved to PostgreSQL. Start the Docker stack or use another SAT_HOME.');
+    }
     this.registry = this.loadRegistry();
     this.registry.current = config.dbPath === ':memory:' ? 'default' : process.env.SAT_WORKSPACE ?? 'default';
     if (!this.registry.workspaces.some((workspace) => workspace.name === this.registry.current)) {
@@ -230,6 +235,10 @@ export class WorkspaceManager {
     return trimmed;
   }
 
+  private get postgres() {
+    return process.env.SAT_DB_DRIVER === 'postgres' && this.baseConfig.dbPath !== ':memory:';
+  }
+
   private dbPathFor(workspaceName: string): string {
     // "default" → data/tracker.db (legacy compatibility)
     if (workspaceName === 'default') {
@@ -247,7 +256,7 @@ export class WorkspaceManager {
 
   /** Open the workspace DB (creates file + runs migrations if needed). */
   private openWorkspaceDb(ws: WorkspaceInfo, prefix: string): void {
-    const db = new NodeSqliteDatabase({ file: ws.dbPath });
+    const db = this.postgres ? new PostgresDatabase(ws.name, true) : new NodeSqliteDatabase({ file: ws.dbPath });
     try {
       new MigrationRunner(db, this.logger).run();
       createRepositories(db).meta.set('id_prefix', prefix);
@@ -267,7 +276,7 @@ export class WorkspaceManager {
     };
 
     const db = workspaceName === 'default' && this.options.db
-      ? this.options.db : new NodeSqliteDatabase({ file: config.dbPath });
+      ? this.options.db : this.postgres ? new PostgresDatabase(workspaceName) : new NodeSqliteDatabase({ file: config.dbPath });
     if (!this.options.skipMigrations) new MigrationRunner(db, this.logger).run();
 
     const repos = createRepositories(db);

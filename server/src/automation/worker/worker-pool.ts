@@ -9,10 +9,11 @@ export class WorkerPool {
   public async run(once = false): Promise<void> {
     const active = this.lanes.map(async lane => {
       while (!this.controller.signal.aborted) {
+        const started = Date.now();
         const worked = await lane.tick();
         if (once) return;
         if (!worked && !this.controller.signal.aborted) {
-          try { await delay(AUTOMATION_TIMING.pollMs, undefined, { signal: this.controller.signal }); }
+          try { await delay(Math.max(50, AUTOMATION_TIMING.pollMs - (Date.now() - started)), undefined, { signal: this.controller.signal }); }
           catch (error) { if (!this.controller.signal.aborted) throw error; }
         }
       }

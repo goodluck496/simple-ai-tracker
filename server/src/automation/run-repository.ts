@@ -88,7 +88,7 @@ export class AgentRunRepository {
     return this.db.prepare('SELECT payload FROM agent_runs WHERE status IN (?,?)').all<{ payload: string }>([RunStatus.Running, RunStatus.Integrating]).map(({ payload }) => JSON.parse(payload) as AgentRun);
   }
   public nextQueued(): AgentRun | undefined {
-    const row = this.db.prepare('SELECT payload FROM agent_runs WHERE status = ? ORDER BY updated_at ASC, id ASC LIMIT 1').get<{ payload: string }>([RunStatus.Queued]);
+    const row = this.db.prepare('SELECT payload FROM agent_runs WHERE status = ? ORDER BY updated_at ASC, id ASC LIMIT 1' + (this.db.location === 'postgres' ? ' FOR UPDATE SKIP LOCKED' : '')).get<{ payload: string }>([RunStatus.Queued]);
     return row ? JSON.parse(row.payload) as AgentRun : undefined;
   }
   public dagParentsActive(): AgentRun[] {

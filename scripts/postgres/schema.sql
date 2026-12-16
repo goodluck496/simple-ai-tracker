@@ -144,6 +144,7 @@ ALTER TABLE agent_runs
   ADD COLUMN base_sha TEXT GENERATED ALWAYS AS (payload#>>'{checkout,baseSha}') STORED,
   ADD COLUMN commit_sha TEXT GENERATED ALWAYS AS (payload->>'commitSha') STORED,
   ADD COLUMN accepted_sha TEXT GENERATED ALWAYS AS (payload->>'acceptedSha') STORED,
+  ADD COLUMN dag_version INTEGER GENERATED ALWAYS AS ((payload#>>'{dag,version}')::integer) STORED,
   ADD COLUMN dag_phase TEXT GENERATED ALWAYS AS (payload#>>'{dag,phase}') STORED,
   ADD COLUMN dag_parent_run_id TEXT GENERATED ALWAYS AS (payload->>'dagParentRunId') STORED;
 CREATE INDEX idx_agent_runs_started ON agent_runs(started_at);
@@ -198,6 +199,7 @@ CREATE TABLE automation_stage_audits (
 CREATE INDEX idx_stage_audits_at ON automation_stage_audits(at);
 CREATE INDEX idx_stage_audits_run ON automation_stage_audits(run_id);
 CREATE TABLE agent_contexts (
+  rowid BIGINT GENERATED ALWAYS AS IDENTITY,
   attempt_id TEXT PRIMARY KEY,
   run_id TEXT NOT NULL REFERENCES agent_runs(id) ON DELETE CASCADE,
   task_id TEXT NOT NULL,
@@ -275,3 +277,11 @@ CREATE TABLE task_search (
   ) STORED
 );
 CREATE INDEX task_search_document ON task_search USING GIN(document);
+
+CREATE FUNCTION notify_queued() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  PERFORM pg_notify(TG_TABLE_SCHEMA, '');
+  RETURN NEW;
+END $$;
+CREATE TRIGGER enqueue_notify AFTER INSERT OR UPDATE OF status ON agent_runs
+FOR EACH ROW WHEN (NEW.status = 'queued') EXECUTE FUNCTION notify_queued();

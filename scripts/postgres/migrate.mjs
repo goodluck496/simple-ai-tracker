@@ -39,8 +39,8 @@ function checkSource(db, name) {
 async function transfer(client, db, table, exists, fresh) {
   const { rows: columns } = await client.query(
     "SELECT column_name, data_type, is_identity FROM information_schema.columns WHERE table_schema=current_schema() AND table_name=$1 AND is_generated='NEVER' ORDER BY ordinal_position", [table]);
-  const derived = ['started_at','lease_until','lease_token_hash'];
-  const fields = columns.filter(c => table !== 'agent_runs' || !derived.includes(c.column_name));
+  const derived = ['started_at','lease_until','lease_token_hash','rowid'];
+  const fields = columns.filter(c => !derived.includes(c.column_name));
   const keys = fields.map(c => c.column_name);
   const names = keys.map(quote).join(',');
   const source = exists ? db.prepare('PRAGMA table_info(' + quote(table) + ')').all() : [];
@@ -48,7 +48,7 @@ async function transfer(client, db, table, exists, fresh) {
     throw new Error('Column mismatch: ' + table);
   }
   const sql = 'SELECT ' + names + ' FROM ' + quote(table);
-  const data = exists ? db.prepare(sql).all() : [];
+  const data = exists ? db.prepare(sql + (table === 'agent_contexts' ? ' ORDER BY rowid' : '')).all() : [];
   const expected = data.map(row => fields.map(c => normalize(row[c.column_name], c.data_type)));
   if (fresh) {
     for (let start = 0; start < data.length; start += 200) {

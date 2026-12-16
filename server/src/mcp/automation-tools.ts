@@ -57,7 +57,14 @@ export function dispatchAutomationTool(app: AppContainer, name: string, args: Ar
     case AutomationTool.Enqueue: return service.enqueueWithPreflight(requireString(args, 'taskId'), args['settings'], false).then(json);
     case AutomationTool.EnqueueBatch: return service.enqueueBatchWithPreflight(args['taskIds'], args['settings'], args['requestId']).then(runs => json({ runs }));
     case AutomationTool.ExtendBudget: return json(service.extendBudget(id(), args['settings']));
-    case AutomationTool.Claim: return json(service.claim(requireString(args, 'workerId')));
+    case AutomationTool.Claim: {
+      const worker = requireString(args, 'workerId');
+      const claimed = service.claim(worker);
+      if (!claimed && args.phase === 'wait' && app.db.waitForQueue) {
+        return app.db.waitForQueue().then(() => json(service.claim(worker)));
+      }
+      return json(claimed);
+    }
     case AutomationTool.Heartbeat: return json(service.heartbeat(id(), token(), args['phase'] === 'recovery', args['phase'] === 'publish'));
     case AutomationTool.Progress: service.progress(id(), token(), requireString(args, 'text'), asString(args, 'phase') as RunPhase | undefined); return json({ ok: true });
     case AutomationTool.BeginStage: return json(service.beginWorkerStage(id(), token(), args['phase'] === 'resolver', args['result'] as import('../../../shared/automation/agent-context.js').AgentContextInput | undefined));

@@ -19,6 +19,7 @@ export interface SqlStatement {
 }
 
 export interface SqlDatabase {
+  waitForQueue?(): Promise<void>;
   /** Выполняет один или несколько SQL-стейтментов без параметров (DDL, PRAGMA). */
   exec(sql: string): void;
   /** Готовит запрос (реализации кэшируют подготовленные стейтменты). */

@@ -1,4 +1,5 @@
 import './env.js';
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { createContainer } from './container.js';
@@ -60,13 +61,14 @@ async function main(): Promise<void> {
   const args = parseArgs(process.argv.slice(2));
   const logger = new StderrLogger('cli', 'debug');
   const app = createContainer({ logger });
+  const databasePath = app.db.location === 'postgres' ? 'postgres/' + process.env.PGDATABASE : app.config.dbPath;
 
   try {
     switch (args.command) {
       case 'db:migrate': {
         const result = new MigrationRunner(app.db, logger).run();
         console.log(
-          JSON.stringify({ schemaFrom: result.from, schemaTo: result.to, applied: result.applied, db: app.config.dbPath }, null, 2),
+          JSON.stringify({ schemaFrom: result.from, schemaTo: result.to, applied: result.applied, db: databasePath }, null, 2),
         );
         return;
       }
@@ -74,7 +76,7 @@ async function main(): Promise<void> {
         console.log(
           JSON.stringify(
             {
-              db: app.config.dbPath,
+              db: databasePath,
               schemaVersion: app.db.getSchemaVersion(),
               stats: app.taskService.getStats(),
               meta: app.repos.meta.all(),
@@ -86,8 +88,9 @@ async function main(): Promise<void> {
         return;
       }
       case 'doctor': {
-        const dbExists = fs.existsSync(app.config.dbPath);
-        const dbSize = dbExists ? fs.statSync(app.config.dbPath).size : 0;
+        const pg = app.db.location === 'postgres';
+        const dbExists = pg || fs.existsSync(app.config.dbPath);
+        const dbSize = pg ? app.db.prepare('SELECT pg_database_size(current_database()) AS bytes').get<{bytes:number}>()?.bytes : dbExists ? fs.statSync(app.config.dbPath).size : 0;
         const webIndex = path.join(app.config.webDistDir, 'index.html');
         const mcpEntry = path.join(app.config.appRoot, 'dist', 'server', 'mcp.mjs');
         const backups = app.backupService.list();
@@ -97,7 +100,7 @@ async function main(): Promise<void> {
               node: process.version,
               appRoot: app.config.appRoot,
               database: {
-                path: app.config.dbPath,
+                path: databasePath,
                 created: dbExists,
                 sizeBytes: dbSize,
                 schemaVersion: app.db.getSchemaVersion(),
@@ -140,7 +143,7 @@ async function main(): Promise<void> {
         }
         console.log(
           JSON.stringify(
-            { backup, removedByRotation: removed, keep: app.config.backupKeep, exportedFiles, db: app.config.dbPath },
+            { backup, removedByRotation: removed, keep: app.config.backupKeep, exportedFiles, db: databasePath },
             null,
             2,
           ),
@@ -167,6 +170,18 @@ async function main(): Promise<void> {
       case 'db:restore': {
         const file = typeof args.flags['file'] === 'string' ? args.flags['file'] : undefined;
         if (!file) throw new Error('Укажи имя бэкапа: --file tracker-2026-10-19_15-04-12.db');
+        if (app.db.location === 'postgres') {
+          const target = process.env.SAT_RESTORE_DATABASE;
+          if (!target || !/^sat_restore_[0-9]+$/.test(target) || target === process.env.PGDATABASE) {
+            throw Error('Set SAT_RESTORE_DATABASE to a separate empty sat_restore_<number> database');
+          }
+          const env = {...process.env, PGPASSWORD: process.env.PGPASSWORD_FILE
+            ? fs.readFileSync(process.env.PGPASSWORD_FILE,'utf8').trim() : process.env.PGPASSWORD};
+          const backup = app.backupService.require(file);
+          execFileSync('pg_restore',['--single-transaction','--exit-on-error','--no-owner','--no-privileges','-d',target,backup.path],{env});
+          console.log('Restored to',target);
+          return;
+        }
         const result = app.backupService.restore(file, { connection: app.db });
         console.log(
           JSON.stringify(

@@ -49,13 +49,23 @@ function commandExists(command) {
   return false;
 }
 
-function auditDbFile(filePath) {
+async function auditDbFile(filePath, pgClient) {
   const workspace = path.basename(filePath, path.extname(filePath));
   const issues = [];
   let settings = null;
   let recentFailed = 0;
   let totalRuns = 0;
 
+  if (pgClient) {
+    const {schemaFor} = await import('./postgres/migrate.mjs');
+    const schema = schemaFor(workspace);
+    const row = (await pgClient.query("SELECT value FROM "+schema+".tracker_meta WHERE key='automation_settings_v1'")).rows[0];
+    if (row) settings = JSON.parse(row.value);
+    for (const run of (await pgClient.query('SELECT status, count(*) AS c FROM '+schema+'.agent_runs GROUP BY status')).rows) {
+      totalRuns += Number(run.c);
+      if (['failed','interrupted'].includes(run.status)) recentFailed += Number(run.c);
+    }
+  } else {
   let db;
   try {
     db = new DatabaseSync(filePath, { readOnly: true });
@@ -80,6 +90,7 @@ function auditDbFile(filePath) {
     }
   } finally {
     db.close();
+  }
   }
 
   if (!settings) {
@@ -159,7 +170,19 @@ const dbFiles = fs.readdirSync(dataDir)
   .map(f => path.join(dataDir, f))
   .sort();
 
-const reports = dbFiles.map(auditDbFile);
+const reports = [];
+if (process.env.SAT_DB_DRIVER === 'postgres') {
+  const {connectOptions} = await import('./postgres/migrate.mjs');
+  const {default:pg} = await import('pg');
+  const client = new pg.Client(connectOptions);
+  await client.connect();
+  try {
+    const registry = JSON.parse(fs.readFileSync(path.join(dataDir,'workspaces.json'),'utf8'));
+    for (const ws of registry.workspaces) reports.push(await auditDbFile(ws.name+'.db', client));
+  } finally { await client.end(); }
+} else {
+  for (const file of dbFiles) reports.push(await auditDbFile(file));
+}
 const hasErrors = reports.some(r => !r.ok);
 
 if (jsonMode) {

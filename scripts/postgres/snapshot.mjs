@@ -4,6 +4,7 @@ import { mkdirSync, readFileSync, writeFileSync, renameSync } from 'node:fs';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 
+if (process.env.SAT_DB_DRIVER === 'postgres') throw Error('Use db:backup after PostgreSQL cutover');
 const data = '/app/data';
 const names = JSON.parse(readFileSync(join(data,'workspaces.json'), 'utf8')).workspaces.map(w => w.name);
 if (!names.includes('default') || names.some(n => !/^[a-z0-9][a-z0-9_-]{0,49}$/.test(n) || n === 'tracker')

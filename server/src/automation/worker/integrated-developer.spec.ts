@@ -32,6 +32,10 @@ test('planless developer saves its own plan, resumes same session and hands conc
         if (job.profile.role === 'developer') {
           assert.equal(job.sessionId, 'developer-session', 'Its own plan does not reset the conversation');
           await fs.writeFile(path.join(job.cwd, 'a.txt'), 'SOURCE_BODY_SHOULD_NOT_TRAVEL'.repeat(400));
+          assert.equal(await fs.readFile(path.join(job.cwd, 'a.txt'), 'utf8'), 'SOURCE_BODY_SHOULD_NOT_TRAVEL'.repeat(400));
+          await job.onCheckpoint?.({summary:'Verified change', completedSteps:['S1','S2']}, [
+            {stepId:'S1', evidence:'Updated a.txt'}, {stepId:'S2', evidence:'Verified a.txt contents'},
+          ]);
         } else {
           assert.equal(job.sessionId, undefined);
           assert.doesNotMatch(job.prompt, /SOURCE_BODY_SHOULD_NOT_TRAVEL|diff --git/);
@@ -50,7 +54,7 @@ test('planless developer saves its own plan, resumes same session and hands conc
     } }, 'integrated-fixture', fixture.executor, new Runners());
     await worker().tick(); assert.equal(app.automationService.detail(run.id).run.status, 'failed');
     app.automationService.resume(run.id); await worker().tick();
-    assert.equal(app.automationService.detail(run.id).run.status, 'review');
+    assert.equal(app.automationService.detail(run.id).run.status, 'review', app.automationService.detail(run.id).run.summary);
     assert.deepEqual(roles, ['developer', 'developer', 'tester']);
   } finally { app.close(); await fixture.dispose(); }
 });

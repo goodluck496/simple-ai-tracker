@@ -1,0 +1,15 @@
+services:
+  simple-ai-tracker:
+    networks: [default, sat-db]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    secrets: [pg_app_password]
+    environment:
+      SAT_DB_DRIVER: postgres
+      PGHOST: postgres
+      PGDATABASE: ${SAT_PG_DATABASE:-sat_live}
+      PGUSER: sat_app
+      PGPASSWORD_FILE: /run/secrets/pg_app_password
+  postgres:
+    profiles: !reset []

@@ -1,3 +1,4 @@
+import { TaskEnvironment } from '../runners/task-environment.js';
 import { createHash, randomUUID } from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -342,11 +343,10 @@ export async function runSaboteurTypecheck(
   const attemptId = randomUUID();
   const reportPath = path.join(runtimeDir, `typecheck-${attemptId}.json`);
   const expanded = expandSaboteurCommand(command, files);
-  const env = {
-    ...process.env,
+  const env = TaskEnvironment.forCommand(expanded.command, undefined, { extras: {
     SAT_SABOTEUR_REPORT_PATH: reportPath,
     SAT_SABOTEUR_ATTEMPT_ID: attemptId,
-  };
+  } });
 
   let exitCode = 0;
   let outputText = '';
@@ -431,11 +431,10 @@ export async function runSaboteurTests(
   const attemptId = randomUUID();
   const reportPath = path.join(runtimeDir, `testrun-${attemptId}.json`);
   const expanded = expandSaboteurCommand(command, files);
-  const env = {
-    ...process.env,
+  const env = TaskEnvironment.forCommand(expanded.command, undefined, { extras: {
     SAT_SABOTEUR_REPORT_PATH: reportPath,
     SAT_SABOTEUR_ATTEMPT_ID: attemptId,
-  };
+  } });
 
   let exitCode = 0;
   let outputText = '';

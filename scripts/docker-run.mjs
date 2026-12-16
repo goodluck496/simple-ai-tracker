@@ -16,23 +16,29 @@ try {
 try {
   const stop = spawnSync(process.execPath, ['scripts/worker-service.mjs', 'stop'], { cwd: root, stdio: 'inherit', windowsHide: true });
   if (stop.status !== 0) throw new Error('Не удалось остановить прежних воркеров.', { cause: stop.error });
-  const inspect = spawnSync('docker', ['inspect', '-f', '{{.State.Status}}', 'simple-ai-tracker'], { cwd: root, encoding: 'utf8', windowsHide: true });
-  const state = inspect.status === 0 ? inspect.stdout.trim() : undefined;
-  const audit = state === 'running'
-    ? ['docker', ['exec', '-i', 'simple-ai-tracker', 'node', '--input-type=module', '-', '--dir', '/app/data', '--skip-host-executables'],
-      fs.readFileSync(path.join(root, 'scripts', 'audit-workspaces.mjs'))]
-    : !state || ['exited', 'created', 'dead'].includes(state)
-      ? [process.execPath, ['scripts/audit-workspaces.mjs']]
-      : undefined;
-  for (const [command, args, input] of [
-    ...(audit ? [audit] : []),
-    ['docker', ['compose', 'up', '-d', '--build', '--wait', '--wait-timeout', '90']],
+  const fresh = !fs.existsSync(path.join(root,'data','workspaces.json')) && !fs.existsSync(path.join(root,'data','tracker.db'));
+  const postgres = fresh || fs.existsSync(path.join(root,'data','.postgres'));
+  const compose = postgres ? ['compose'] : ['compose','-f','docker-compose.yml'];
+  const provision = fresh ? [
+    [process.execPath,['scripts/postgres/prepare.mjs']],
+    ['docker',['compose','up','-d','--wait','postgres']],
+    ['docker',['compose','run','--build','--rm','-T','pg-import','node','scripts/postgres/provision.mjs','sat_live','--init']],
+  ] : [];
+  for (const [command, args] of [
+    ...provision,
+    ['docker', [...compose, 'up', '-d', '--build', '--wait', '--wait-timeout', '90']],
+    ['docker',['exec','simple-ai-tracker','node','scripts/audit-workspaces.mjs','--skip-host-executables']],
     [process.execPath, ['scripts/check-docker-app.mjs']],
     [process.execPath, ['scripts/worker-service.mjs', 'start', '--docker']],
   ]) {
-    const result = spawnSync(command, args, { cwd: root, input,
-      stdio: input ? ['pipe', 'inherit', 'inherit'] : 'inherit', windowsHide: true });
-    if (result.status === 0) continue;
+    const result = spawnSync(command, args, { cwd: root, stdio:'inherit', windowsHide: true });
+    if (result.status === 0) {
+      if (fresh && args.includes('--init')) {
+        fs.mkdirSync(path.join(root,'data'),{recursive:true});
+        fs.writeFileSync(path.join(root,'data','.postgres'),'sat_live');
+      }
+      continue;
+    }
     console.error(result.error?.message ?? `Не удалось выполнить ${args.join(' ')}.`);
     process.exitCode = result.status ?? 1;
     break;

@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { TrackerConfig } from '../core/config.js';
@@ -42,18 +43,18 @@ export class BackupService {
   ) {}
 
   public get directory(): string {
-    return this.config.backupDir;
+    return this.db.location === 'postgres' ? path.join(this.config.backupDir, 'postgres') : this.config.backupDir;
   }
 
   public ensureDirectory(): void {
-    fs.mkdirSync(this.config.backupDir, { recursive: true });
+    fs.mkdirSync(this.directory, { recursive: true });
   }
 
   /** Создаёт новый бэкап и возвращает его описание. */
   public create(reason = 'manual'): BackupRecord {
     this.ensureDirectory();
     const name = `tracker-${this.timestamp()}.db`;
-    const target = path.join(this.config.backupDir, name);
+    const target = path.join(this.directory, name);
 
     // VACUUM INTO can leave a partial file on failure. Publish only verified snapshots.
     const temporary = target + '.' + randomUUID() + '.partial';
@@ -77,6 +78,10 @@ export class BackupService {
 
   private verify(file: string): void {
     if (!fs.statSync(file).size) throw new Error('Пустой файл резервной копии.');
+    if (this.db.location === 'postgres') {
+      execFileSync('pg_restore',['--list',file],{stdio:'ignore'});
+      return;
+    }
     const snapshot = new DatabaseSync(file, { readOnly: true });
     try {
       if (snapshot.prepare('PRAGMA integrity_check(1)').get()?.integrity_check !== 'ok') {
@@ -90,12 +95,12 @@ export class BackupService {
 
   /** Список бэкапов, новые сверху. */
   public list(): BackupRecord[] {
-    if (!fs.existsSync(this.config.backupDir)) return [];
+    if (!fs.existsSync(this.directory)) return [];
     return fs
-      .readdirSync(this.config.backupDir)
+      .readdirSync(this.directory)
       .filter((file) => BACKUP_FILE_PATTERN.test(file))
       .map((file) => {
-        const absolute = path.join(this.config.backupDir, file);
+        const absolute = path.join(this.directory, file);
         const stat = fs.statSync(absolute);
         return { name: file, path: absolute, size: stat.size, createdAt: stat.mtime.toISOString() };
       })
@@ -105,7 +110,7 @@ export class BackupService {
 
   public find(name: string): BackupRecord | null {
     if (!BACKUP_FILE_PATTERN.test(name)) return null;
-    const absolute = path.join(this.config.backupDir, name);
+    const absolute = path.join(this.directory, name);
     if (!fs.existsSync(absolute)) return null;
     const stat = fs.statSync(absolute);
     return { name, path: absolute, size: stat.size, createdAt: stat.mtime.toISOString() };
@@ -150,6 +155,7 @@ export class BackupService {
    * состояния (`pre-restore`), чтобы откат был обратим.
    */
   public restore(name: string, options: { readonly connection?: { close(): void } } = {}): RestoreResult {
+    if (this.db.location === 'postgres') throw new Error('Restore PostgreSQL into an empty database using db:pg:restore');
     const source = this.require(name);
     this.verify(source.path);
     const preRestore = this.create('pre-restore');
@@ -162,6 +168,7 @@ export class BackupService {
 
   /** Подменяет файл базы копией бэкапа (только при закрытом соединении). */
   public swapDatabaseFile(source: BackupRecord): void {
+    if (this.db.location === 'postgres') throw new Error('Cannot swap a PostgreSQL database file');
     for (const suffix of ['-wal', '-shm']) {
       const sidecar = `${this.config.dbPath}${suffix}`;
       if (fs.existsSync(sidecar)) fs.rmSync(sidecar, { force: true });

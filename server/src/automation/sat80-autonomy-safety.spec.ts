@@ -4,7 +4,7 @@ import { createContainer } from '../bootstrap/container.js';
 import { SilentLogger } from '../core/logger.js';
 import { AutonomyGuard } from './autonomy-guard.js';
 import {
-  AGENT_ROLES,
+  AUTOMATION_TIMING, AGENT_ROLES,
   DEFAULT_AUTOMATION_SETTINGS,
   MergePolicy,
   ProviderKind,
@@ -308,7 +308,7 @@ describe('SAT-80: Autonomy safety (Circuit Breaker, daily caps, watchdog)', () =
       app.taskService.attachPlan({ id: tShort.id, planContent: '# Plan', actor: 'agent' });
       const shortRun = app.automationService.enqueue(tShort.id, undefined, false);
       app.automationService.claim('w-short');
-      currentMs += 2 * 60_000; // > 90s lease, < 10m watchdog
+      currentMs += AUTOMATION_TIMING.leaseMs + 1; // expired lease, below watchdog threshold
       app.automationService.queue(false);
       assert.equal(app.automationService.detail(shortRun.id).run.status, RunStatus.Interrupted);
 

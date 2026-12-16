@@ -69,7 +69,14 @@ export class SqliteSearchIndex implements SearchIndex {
     };
 
     const matchExpression = buildMatchExpression(trimmed, columns);
-    if (matchExpression) {
+    if (matchExpression && this.db.location === 'postgres') {
+      const words = [...new Set([...matchExpression.matchAll(/"([^"]+)"/g)].map(m => m[1]))];
+      const vector = includeAll ? 'document' : "to_tsvector('simple', " + columns.join(" || ' ' || ") + ")";
+      const rows = this.db.prepare(`SELECT task_id FROM task_search, to_tsquery('simple', ?) q
+        WHERE ${vector} @@ q ORDER BY ts_rank(${vector}, q) DESC, task_id LIMIT ?`)
+        .all<{task_id:string}>([words.map(w => w + ':*').join(' & '),safeLimit]);
+      for (const row of rows) push(row.task_id);
+    } else if (matchExpression) {
       const rows = this.db
         .prepare(`SELECT task_id FROM task_search WHERE task_search MATCH ? ORDER BY rank, task_id LIMIT ?`)
         .all<{ task_id: string }>([matchExpression, safeLimit]);

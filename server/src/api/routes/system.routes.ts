@@ -18,7 +18,7 @@ export function registerSystemRoutes(router: Router, app: AppContainer): void {
       status: 'ok',
       app: MCP_SERVER_NAME,
       version: MCP_SERVER_VERSION,
-      db: app.config.dbPath,
+      db: app.db.location === 'postgres' ? 'postgres' : app.config.dbPath,
       tasks: app.taskService.getStats().total,
     });
   });

@@ -1,0 +1,43 @@
+import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+import { randomUUID } from 'node:crypto';
+import { createContainer } from '../../server/src/bootstrap/container.js';
+import { DEFAULT_AUTOMATION_SETTINGS } from '../../shared/automation/contracts.js';
+
+assert.equal(process.env.PGDATABASE, 'sat_verify');
+assert.equal(process.env.SAT_DB_DRIVER, 'postgres');
+const [root,worker] = process.argv.slice(2);
+process.env.SAT_WORKSPACE = worker ? process.env.SAT_WORKSPACE : 'default';
+const appRoot = root || '/tmp/contract-' + randomUUID();
+const app = createContainer({config:{appRoot}});
+try {
+  if (worker) {
+    const service = app.automationService;
+    const run = service.claim(worker);
+    if (run) {
+      service.heartbeat(run.id,run.leaseToken!);
+      service.progress(run.id,run.leaseToken!,worker);
+    }
+    console.log(run?.id ?? 'empty');
+  } else {
+    const name='test-'+randomUUID();
+    app.workspaceManager.create(name,name,'PG');
+    app.workspaceManager.activate(name);
+    const service = app.automationService;
+    const roles=['analyst','developer','tester','reviewer'];
+    service.configure({...structuredClone(DEFAULT_AUTOMATION_SETTINGS),repositoryPath:'/project',
+      connections:[{id:'native',label:'Native',kind:'native',supportsImages:false}],
+      agents:roles.map(role=>({id:role,role,runner:'codex',connectionId:'native',model:'selected-model',instructions:''})),
+      pipeline:roles,checks:[{command:'npm',args:['test']}]});
+    await app.db.waitForQueue!();
+    const wake=app.db.waitForQueue!();
+    const ids = [1,2].map(i=>service.enqueue(app.taskService.createTask({title:'test '+i}).id).id);
+    await Promise.race([wake,new Promise((_,reject)=>setTimeout(()=>reject(Error('No notification')),2000).unref())]);
+    const claims=await Promise.all(['a','b','c'].map(async lane=>
+      (await promisify(execFile)(process.execPath,[process.argv[1],appRoot,lane],
+        {env:{...process.env,SAT_WORKSPACE:name}})).stdout.trim()));
+    assert.deepEqual(claims.sort(),[...ids,'empty'].sort());
+    console.log('Concurrent claims, notifications, heartbeat and progress OK');
+  }
+} finally { app.close(); }

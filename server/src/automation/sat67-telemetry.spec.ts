@@ -106,7 +106,7 @@ test('SAT-67: StageAudit records persist in SQLite and aggregate into Improvemen
       findings: [{ signal: 'repeatedReads', observed: 4, suggestion: 'Кэшировать чтение файла' }],
     });
 
-    const metrics = app.automationService.metrics();
+    const metrics = app.automationService.metrics({ from: now, to: new Date(Date.parse(now) + 1000).toISOString() });
     assert.equal(metrics.stageAudit?.totalAudits, 1);
     assert.equal(metrics.stageAudit?.repeatedReads, 4);
     assert.equal(metrics.stageAudit?.repeatedChecks, 1);

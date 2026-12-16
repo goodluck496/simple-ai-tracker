@@ -1,3 +1,4 @@
+import { TaskEnvironment } from '../runners/task-environment.js';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { mkdtemp, writeFile, readFile, rm } from 'node:fs/promises';
@@ -32,7 +33,7 @@ test('PowerShell command uses only workspace/container and runs Node from its in
     const script = path.join(root, 'launch.ps1'); const capture = path.join(root, 'capture.json');
     await writeFile(script, '\uFEFF' + source, 'utf8');
     await new ProcessExecutor().run({ command: 'powershell.exe', args: ['-NoProfile', '-File', script], cwd: root,
-      env: { ...process.env, LOCALAPPDATA: root, SAT_CAPTURE: capture }, signal: AbortSignal.timeout(15000) });
+      env: TaskEnvironment.extend(TaskEnvironment.forCli(), { LOCALAPPDATA: root, SAT_CAPTURE: capture }), signal: AbortSignal.timeout(15000) });
     const calls = JSON.parse(await readFile(capture, 'utf8')) as { name: string; argv: string[]; cwd?: string }[];
     assert.equal(calls[1].argv[1], 'tracker-dev:/app/dist/server/worker-host.cjs');
     assert.deepEqual(calls[2].argv.slice(1), ['--workspace', 'project-two', '--container', 'tracker-dev']);
