@@ -20,7 +20,7 @@ export function registerAutomationRoutes(router: Router, app: AppContainer): voi
   })));
   router.post('/api/automation/improvements/research/review', ({ body, res }) =>
     sendJson(res, 200, app.automationService.reviewMarketResearch(bodyField(body, 'proposal'))));
-  router.post('/api/automation/improvements/apply', ({ body, res }) => sendJson(res, 201, app.automationService.applyImprovementProposal({
+  router.post('/api/automation/improvements/apply', async ({ body, res }) => sendJson(res, 201, await app.automationService.applyImprovementProposalWithPreflight({
     kind: requireBodyField<string>(body, 'kind'),
     causeKey: bodyField<string>(body, 'causeKey'),
     title: requireBodyField<string>(body, 'title'),
@@ -28,7 +28,7 @@ export function registerAutomationRoutes(router: Router, app: AppContainer): voi
     targetId: bodyField<string>(body, 'targetId'),
     enqueueMeta: bodyField(body, 'enqueueMeta') === true,
   })));
-  router.post('/api/automation/improvements/evaluate', ({ res }) => sendJson(res, 200, app.automationService.evaluateSelfImprovement()));
+  router.post('/api/automation/improvements/evaluate', async ({ res }) => sendJson(res, 200, await app.automationService.evaluateSelfImprovementWithPreflight()));
   router.post('/api/automation/runs/:id/accept-manually', ({ params, res }) =>
     sendJson(res, 200, { run: app.automationService.acceptManually(params.id) }));
   router.get('/api/automation/tasks/:id/dag', ({ params, res }) =>
@@ -61,7 +61,7 @@ export function registerAutomationRoutes(router: Router, app: AppContainer): voi
   router.get('/api/automation/runs/archive', ({ res }) => sendJson(res, 200, { runs: app.automationService.archive() }));
   router.post('/api/automation/runs/:id/hide', ({ params, res }) => { app.automationService.hide(params.id); sendJson(res, 200, { ok: true }); });
   router.post('/api/automation/runs/:id/restore', ({ params, res }) => { app.automationService.restore(params.id); sendJson(res, 200, { ok: true }); });
-  router.post('/api/automation/runs/:id/restart', ({ params, res }) => sendJson(res, 201, { run: app.automationService.restart(params.id) }));
+  router.post('/api/automation/runs/:id/restart', async ({ params, res }) => sendJson(res, 201, { run: await app.automationService.restartWithPreflight(params.id) }));
   router.get('/api/automation/project-passport', ({ res }) => sendJson(res, 200, { passport: app.automationService.projects.passport() ?? null }));
   router.post('/api/automation/project-requests', ({ body, res }) => {
     const input = body as ProjectInput;

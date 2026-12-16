@@ -8,7 +8,9 @@ import {
   DEFAULT_AUTOMATION_SETTINGS,
   MergePolicy,
   RunStatus,
+  RunnerId,
 } from '../../../shared/automation/contracts.js';
+import { ProjectAction } from '../../../shared/automation/project.js';
 import { TaskStatus } from '../../../shared/tasks/status.js';
 
 function baseSettings() {
@@ -101,6 +103,88 @@ test('SAT-71: autoMergeTrusted transitions trustedExecution task without manual 
     app.automationService.beginStage(r3.id, o3.leaseToken!);
     app.automationService.completeStage(r3.id, o3.leaseToken!, { verdict: AgentVerdict.Pass, summary: 'Review ok' }, `sat/${r3.id}`, 'c'.repeat(40));
     assert.equal(app.automationService.detail(r3.id).run.status, RunStatus.Review);
+  } finally {
+    app.close();
+  }
+});
+
+test('SAT-164: handleTaskChanged blocks autoEnqueue on invalid graph with offline and online worker', async () => {
+  const app = createContainer({ config: { dbPath: ':memory:' }, logger: new SilentLogger() });
+  try {
+    // 1. Offline worker + static preflight error (Codex native + deepseek-chat)
+    const invalidStatic = {
+      ...baseSettings(),
+      agents: AGENT_ROLES.map(role => ({
+        id: role,
+        role,
+        runner: RunnerId.Codex,
+        connectionId: 'n',
+        model: 'deepseek-chat',
+        instructions: '',
+      })),
+      autoEnqueue: { enabled: true, onReady: true, onUnblocked: true, triggerTag: 'auto' },
+    };
+    app.automationService.configure(invalidStatic);
+
+    const tOffline = app.taskService.createTask({ title: 'Offline invalid auto' });
+    app.taskService.attachPlan({ id: tOffline.id, planContent: '# Plan', actor: 'agent', statusMode: 'none' });
+    app.taskService.setStatus({ id: tOffline.id, status: TaskStatus.Ready, actor: 'agent' });
+    assert.equal(app.automationService.list(tOffline.id).length, 0);
+    assert.equal(app.taskService.getTaskCard(tOffline.id).status, TaskStatus.Ready);
+
+    app.taskService.updateTask({ id: tOffline.id, addTags: ['auto'], actor: 'user' });
+    assert.equal(app.automationService.list(tOffline.id).length, 0);
+
+    // 2. Online worker + dynamic preflight failure (MODEL_NOT_FOUND in catalog)
+    const missingModelSettings = {
+      ...baseSettings(),
+      agents: AGENT_ROLES.map(role => ({
+        id: role,
+        role,
+        runner: RunnerId.Codex,
+        connectionId: 'n',
+        model: 'missing-model',
+        instructions: '',
+      })),
+      autoEnqueue: { enabled: true, onReady: true, onUnblocked: false },
+    };
+    app.automationService.configure(missingModelSettings);
+    app.automationService.projects.poll('w-sat164-auto', 'win32');
+
+    const timer = setInterval(() => {
+      const req = app.automationService.projects.poll('w-sat164-auto', 'win32');
+      if (!req || !req.token) return;
+      if (req.action === ProjectAction.Models) {
+        app.automationService.projects.complete(req.id, req.token, {
+          path: req.path,
+          models: [{ id: 'gpt-5', label: 'GPT-5' }],
+        });
+      }
+    }, 10);
+
+    try {
+      const tOnlineBad = app.taskService.createTask({ title: 'Online invalid auto' });
+      app.taskService.attachPlan({ id: tOnlineBad.id, planContent: '# Plan', actor: 'agent', statusMode: 'none' });
+      app.taskService.setStatus({ id: tOnlineBad.id, status: TaskStatus.Ready, actor: 'agent' });
+
+      await new Promise(resolve => setTimeout(resolve, 150));
+      assert.equal(app.automationService.list(tOnlineBad.id).length, 0);
+      assert.equal(app.taskService.getTaskCard(tOnlineBad.id).status, TaskStatus.Ready);
+
+      // Switching to a model present in the catalog allows background autoEnqueue
+      app.automationService.configure({
+        ...missingModelSettings,
+        agents: missingModelSettings.agents.map(a => ({ ...a, model: 'gpt-5' })),
+      });
+      const tOnlineGood = app.taskService.createTask({ title: 'Online valid auto' });
+      app.taskService.attachPlan({ id: tOnlineGood.id, planContent: '# Plan', actor: 'agent', statusMode: 'none' });
+      app.taskService.setStatus({ id: tOnlineGood.id, status: TaskStatus.Ready, actor: 'agent' });
+
+      await new Promise(resolve => setTimeout(resolve, 150));
+      assert.equal(app.automationService.list(tOnlineGood.id).length, 1);
+    } finally {
+      clearInterval(timer);
+    }
   } finally {
     app.close();
   }

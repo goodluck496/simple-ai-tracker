@@ -1,11 +1,13 @@
 import { AgentContexts } from './agent-context.js';
-import type {
-  AgentOutcome,
-  AgentRun,
-  AutomationSettings,
-  AutonomySafetyStatus,
-  ProposedFix,
-  SaboteurRunState,
+import {
+  MergePolicy,
+  RESUMABLE_RUN_STATUSES,
+  type AgentOutcome,
+  type AgentRun,
+  type AutomationSettings,
+  type AutonomySafetyStatus,
+  type ProposedFix,
+  type SaboteurRunState,
 } from '../../../shared/automation/contracts.js';
 import type { ImprovementPeriod, StageAuditRecord } from '../../../shared/automation/improvement-metrics.js';
 import type { ProjectResult, TaskReviewState } from '../../../shared/automation/project.js';
@@ -25,6 +27,7 @@ import { AutonomyWatchdogService } from './autonomy-watchdog.service.js';
 import type { ProjectTeamSettings } from './base-team.js';
 import { DoctorRepairService } from './doctor-repair.service.js';
 import { ImprovementService } from './improvement-service.js';
+import { computeLaunchSnapshotId } from './launch-preflight.js';
 import type { PreflightReport } from './preflight.js';
 import { ProjectRequests } from './project-requests.js';
 import { RunCleanupService } from './run-cleanup.service.js';
@@ -33,6 +36,7 @@ import { RunHistoryService } from './run-history.service.js';
 import { RunQueueLeaseService } from './run-queue-lease.service.js';
 import type { AgentRunRepository } from './run-repository.js';
 import { RunResumeService } from './run-resume.service.js';
+import { AutomationSettingsValidator } from './settings.js';
 import type { SkillLibrary } from './skill-library.js';
 import { TaskReviewAcceptanceService } from './task-review-acceptance.service.js';
 import { WorkflowReceiptHandler } from './workflow-receipt.js';
@@ -50,6 +54,7 @@ export class AutomationService {
   private readonly receipts: WorkflowReceiptHandler;
   private readonly stageExecution: WorkflowStageExecutionService;
   private readonly reviewAcceptance: TaskReviewAcceptanceService;
+  private readonly pendingBackgroundEnqueues = new Set<string>();
 
   public get projects(): ProjectRequests {
     return new ProjectRequests(this.repos.meta, this.runs.db);
@@ -69,7 +74,7 @@ export class AutomationService {
     const projects = () => this.projects;
 
     this.config = new AutomationConfigurationService({
-      runs, repos, tasks, clock, skillLibrary, projectTeam, projects,
+      runs, repos, tasks, clock, workspace, skillLibrary, projectTeam, projects,
     });
     this.dag = new RunDagService({ runs, tasks, clock, projects });
     this.history = new RunHistoryService({
@@ -80,10 +85,10 @@ export class AutomationService {
       runs, tasks, clock, projectTeam,
       settings: () => this.config.settings(),
       activeTaskIds: () => this.history.activeTaskIds(),
-      enqueue: (taskId, draft, persist) => this.queueLease.enqueue(taskId, draft, persist),
+      enqueue: (taskId, draft, persist) => this.enqueueBackgroundWithPreflight(taskId, draft, persist),
     });
     this.queueLease = new RunQueueLeaseService({
-      runs, repos, tasks, clock, skillLibrary, projectTeam, projects,
+      runs, repos, tasks, clock, workspace, skillLibrary, projectTeam, projects,
       settings: () => this.config.settings(),
       taskTeam: (id) => this.config.taskTeam(id),
       activeTaskIds: () => this.history.activeTaskIds(),
@@ -100,7 +105,8 @@ export class AutomationService {
       runs, repos, tasks, clock, workspace, improvements, projects,
       settings: () => this.config.settings(),
       activeTaskIds: () => this.history.activeTaskIds(),
-      enqueue: (taskId, draft, persist) => this.queueLease.enqueue(taskId, draft, persist),
+      enqueue: (taskId, draft, persist) => this.enqueueBackgroundWithPreflight(taskId, draft, persist),
+      enqueueWithPreflight: (taskId, draft, persist, options) => this.enqueueWithPreflight(taskId, draft, persist, options),
       resume: (id, profileId, model, repair) => this.resumeService.resume(id, profileId, model, repair),
     });
     this.receipts = new WorkflowReceiptHandler({
@@ -137,7 +143,7 @@ export class AutomationService {
   public taskTeam(id: string, input?: unknown) { return this.config.taskTeam(id, input); }
   public requestProjectScript(path: unknown, script: unknown) { return this.config.requestProjectScript(path, script); }
   public preflight(runId?: string): Promise<PreflightReport> { return this.config.preflight(runId); }
-  public launchPreflight(taskId: string, draft: unknown) { return this.config.launchPreflight(taskId, draft); }
+  public launchPreflight(taskId: string, draft?: unknown, options?: { probeTimeoutMs?: number; pollIntervalMs?: number; skipWorkerProbes?: boolean }) { return this.config.launchPreflight(taskId, draft, options); }
 
   public autonomySafetyStatus(): AutonomySafetyStatus { return this.watchdog.autonomySafetyStatus(); }
   public resetCircuitBreaker(): AutonomySafetyStatus { return this.watchdog.resetCircuitBreaker(); }
@@ -147,8 +153,20 @@ export class AutomationService {
   public applyImprovementProposal(input: { kind: string; causeKey?: string; title: string; rationale: string; targetId?: string; enqueueMeta?: boolean }): { taskId: string; run?: AgentRun } {
     return this.doctorRepair.applyImprovementProposal(input);
   }
+  public applyImprovementProposalWithPreflight(
+    input: { kind: string; causeKey?: string; title: string; rationale: string; targetId?: string; enqueueMeta?: boolean },
+    options?: { probeTimeoutMs?: number; pollIntervalMs?: number },
+  ): Promise<{ taskId: string; run?: AgentRun }> {
+    return this.doctorRepair.applyImprovementProposalWithPreflight(input, options);
+  }
   public evaluateSelfImprovement(sourceTaskId?: string): { triggered: { taskId: string; runId?: string }[] } {
     return this.doctorRepair.evaluateSelfImprovement(sourceTaskId);
+  }
+  public evaluateSelfImprovementWithPreflight(
+    sourceTaskId?: string,
+    options?: { probeTimeoutMs?: number; pollIntervalMs?: number },
+  ): Promise<{ triggered: { taskId: string; runId?: string }[] }> {
+    return this.doctorRepair.evaluateSelfImprovementWithPreflight(sourceTaskId, options);
   }
   public diagnoseFix(id: string): Promise<ProposedFix> { return this.doctorRepair.diagnoseFix(id); }
   public applyFix(id: string): Promise<AgentRun> { return this.doctorRepair.applyFix(id); }
@@ -175,8 +193,36 @@ export class AutomationService {
   public activeTaskIds(): string[] { return this.history.activeTaskIds(); }
   public queue(includeHistory?: boolean, taskId?: string): QueueSnapshot { return this.history.queue(includeHistory, taskId); }
 
-  public enqueue(taskId: string, draft?: unknown, persistSettings = true): AgentRun { return this.queueLease.enqueue(taskId, draft, persistSettings); }
+  public enqueue(taskId: string, draft?: unknown, persistSettings = true, expectedSnapshotId?: string): AgentRun { return this.queueLease.enqueue(taskId, draft, persistSettings, expectedSnapshotId); }
   public enqueueBatch(taskIds: unknown, draft?: unknown, requestId?: unknown): AgentRun[] { return this.queueLease.enqueueBatch(taskIds, draft, requestId); }
+
+  private enqueueBackgroundWithPreflight(taskId: string, draft?: unknown, persistSettings = false): AgentRun | undefined {
+    if (this.pendingBackgroundEnqueues.has(taskId)) return undefined;
+    const hostStatus = this.projects.status();
+    if (!hostStatus.online) {
+      const task = this.tasks.getTaskCard(taskId);
+      const settings = new AutomationSettingsValidator().validate(
+        draft === undefined ? this.config.taskTeam(taskId).settings : draft,
+      );
+      const snapshotId = computeLaunchSnapshotId({
+        workspaceId: this.workspace,
+        task,
+        settings,
+        workerId: hostStatus.workerId,
+        workerOnline: false,
+      });
+      return this.queueLease.enqueue(taskId, draft, persistSettings, snapshotId);
+    }
+    this.pendingBackgroundEnqueues.add(taskId);
+    void this.enqueueWithPreflight(taskId, draft, persistSettings)
+      .catch(() => {
+        // Swallow background preflight/enqueue errors to avoid recursive meta-runs or unhandled rejections.
+      })
+      .finally(() => {
+        this.pendingBackgroundEnqueues.delete(taskId);
+      });
+    return undefined;
+  }
 
   public async enqueueWithPreflight(
     taskId: string,
@@ -186,7 +232,11 @@ export class AutomationService {
   ): Promise<AgentRun> {
     const report = await this.config.launchPreflight(taskId, draft, options);
     if (!report.ok) {
-      throw new TrackerError('VALIDATION_FAILED', report.problems.join(' ') || 'Предпроверка графа завершилась с ошибкой.');
+      throw new TrackerError(
+        'VALIDATION_FAILED',
+        report.problems.join(' ') || 'Предпроверка графа завершилась с ошибкой.',
+        { report },
+      );
     }
     return this.queueLease.enqueue(taskId, draft, persistSettings, report.snapshotId);
   }
@@ -214,6 +264,7 @@ export class AutomationService {
         throw new TrackerError(
           'VALIDATION_FAILED',
           `${id}: ${report.problems.join(' ') || 'Предпроверка графа завершилась с ошибкой.'} Ни одна задача из группы не добавлена в очередь.`,
+          { taskId: id, report },
         );
       }
       snapshotIds[id] = report.snapshotId;
@@ -221,6 +272,34 @@ export class AutomationService {
     return this.queueLease.enqueueBatch(taskIds, draft, requestId, snapshotIds);
   }
   public restart(id: string): AgentRun { return this.queueLease.restart(id); }
+  public async restartWithPreflight(
+    id: string,
+    options?: { probeTimeoutMs?: number; pollIntervalMs?: number },
+  ): Promise<AgentRun> {
+    this.queueLease.expireLeases();
+    const previous = requireRun(this.runs, this.projects, id);
+    if (!RESUMABLE_RUN_STATUSES.includes(previous.status)) {
+      throw new TrackerError('CONFLICT', 'Остановите текущий запуск перед повторным запуском.');
+    }
+    if (this.tasks.getTaskCard(previous.taskId).openQuestionsCount) {
+      throw new TrackerError('CONFLICT', 'Сначала ответьте на вопросы в карточке задачи.');
+    }
+    const integrationRestart = previous.stage >= previous.settings.pipeline.length
+      && previous.settings.mergePolicy === MergePolicy.Local;
+    const teamSettings = this.config.taskTeam(previous.taskId).settings;
+    const report = await this.config.launchPreflight(previous.taskId, teamSettings, {
+      ...options,
+      skipWorkerProbes: integrationRestart,
+    });
+    if (!report.ok) {
+      throw new TrackerError(
+        'VALIDATION_FAILED',
+        report.problems.join(' ') || 'Предпроверка графа завершилась с ошибкой.',
+        { report },
+      );
+    }
+    return this.queueLease.restart(id, report.snapshotId);
+  }
   public claim(workerId: string): AgentRun | null { return this.queueLease.claim(workerId); }
   public heartbeat(id: string, token: string, recovery = false, publication = false): AgentRun { return this.queueLease.heartbeat(id, token, recovery, publication); }
   public progress(id: string, token: string, text: string, phase?: RunPhase): void { this.queueLease.progress(id, token, text, phase); }

@@ -19,6 +19,7 @@ export interface AutomationConfigurationDeps {
   readonly repos: Repositories;
   readonly tasks: TaskService;
   readonly clock: Clock;
+  readonly workspace: string;
   readonly skillLibrary: SkillLibrary;
   readonly projectTeam: ProjectTeamSettings;
   readonly projects: () => ProjectRequests;
@@ -134,6 +135,7 @@ export class AutomationConfigurationService {
       settings,
       now: this.deps.clock.now(),
       projects: this.deps.projects(),
+      workspaceId: this.deps.workspace,
       probeTimeoutMs: options?.probeTimeoutMs,
       pollIntervalMs: options?.pollIntervalMs,
       skipWorkerProbes: options?.skipWorkerProbes,

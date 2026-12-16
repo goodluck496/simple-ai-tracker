@@ -26,7 +26,13 @@ export interface DoctorRepairDeps {
   readonly projects: () => ProjectRequests;
   readonly settings: () => AutomationSettings;
   readonly activeTaskIds: () => string[];
-  readonly enqueue: (taskId: string, draft?: unknown, persistSettings?: boolean) => AgentRun;
+  readonly enqueue: (taskId: string, draft?: unknown, persistSettings?: boolean) => AgentRun | undefined;
+  readonly enqueueWithPreflight?: (
+    taskId: string,
+    draft?: unknown,
+    persistSettings?: boolean,
+    options?: { probeTimeoutMs?: number; pollIntervalMs?: number },
+  ) => Promise<AgentRun>;
   readonly resume: (id: string, replacementProfileId?: unknown, replacementModel?: unknown, repair?: boolean) => AgentRun;
 }
 
@@ -92,15 +98,10 @@ export class DoctorRepairService {
     return publicRun(updated);
   }
 
-  public applyImprovementProposal(input: {
-    kind: string;
-    causeKey?: string;
-    title: string;
-    rationale: string;
-    targetId?: string;
-    enqueueMeta?: boolean;
-  }): { taskId: string; run?: AgentRun } {
-    const settings = this.deps.settings();
+  private resolveOrCreateImprovementTask(
+    settings: AutomationSettings,
+    input: { kind: string; causeKey?: string; title: string; rationale: string; targetId?: string },
+  ): string {
     const featureId = settings.improvementFeatureId?.trim() || (this.deps.workspace === 'simple-ai-tracker' ? 'SAT-55' : undefined);
     let taskId = input.targetId?.trim() || '';
     if (taskId) {
@@ -117,10 +118,10 @@ export class DoctorRepairService {
       });
       taskId = created.id;
     }
+    return taskId;
+  }
 
-    if (!input.enqueueMeta) return { taskId };
-    if (this.deps.activeTaskIds().includes(taskId)) return { taskId };
-
+  private buildMetaRunSettings(settings: AutomationSettings): AutomationSettings {
     const metaPreset = WORKFLOW_PRESETS.find(p => p.id === 'self-improvement');
     const metaGraph = metaPreset ? metaPreset.build(settings) : undefined;
     const hasAnalyst = settings.agents.some(a => a.role === AgentRole.Analyst);
@@ -129,25 +130,68 @@ export class DoctorRepairService {
       ...(hasAnalyst ? [settings.agents.find(a => a.role === AgentRole.Analyst)!.id] : []),
       ...(hasDev ? [settings.agents.find(a => a.role === AgentRole.Developer)!.id] : []),
     ];
-    const runSettings: AutomationSettings = {
+    return {
       ...settings,
       ...(metaPipeline.length ? { pipeline: metaPipeline, pipelineRoutes: [] } : {}),
       ...(metaGraph ? { workflowGraph: metaGraph } : {}),
     };
-    const run = this.deps.enqueue(taskId, runSettings, false);
-    return { taskId, run };
   }
 
-  public evaluateSelfImprovement(sourceTaskId?: string): { triggered: { taskId: string; runId?: string }[] } {
+  public applyImprovementProposal(input: {
+    kind: string;
+    causeKey?: string;
+    title: string;
+    rationale: string;
+    targetId?: string;
+    enqueueMeta?: boolean;
+  }): { taskId: string; run?: AgentRun } {
+    const settings = this.deps.settings();
+    const taskId = this.resolveOrCreateImprovementTask(settings, input);
+
+    if (!input.enqueueMeta) return { taskId };
+    if (this.deps.activeTaskIds().includes(taskId)) return { taskId };
+
+    const runSettings = this.buildMetaRunSettings(settings);
+    const run = this.deps.enqueue(taskId, runSettings, false);
+    return run ? { taskId, run } : { taskId };
+  }
+
+  public async applyImprovementProposalWithPreflight(
+    input: {
+      kind: string;
+      causeKey?: string;
+      title: string;
+      rationale: string;
+      targetId?: string;
+      enqueueMeta?: boolean;
+    },
+    options?: { probeTimeoutMs?: number; pollIntervalMs?: number },
+  ): Promise<{ taskId: string; run?: AgentRun }> {
+    const settings = this.deps.settings();
+    const taskId = this.resolveOrCreateImprovementTask(settings, input);
+
+    if (!input.enqueueMeta) return { taskId };
+    if (this.deps.activeTaskIds().includes(taskId)) return { taskId };
+
+    const runSettings = this.buildMetaRunSettings(settings);
+    if (this.deps.enqueueWithPreflight) {
+      const run = await this.deps.enqueueWithPreflight(taskId, runSettings, false, options);
+      return { taskId, run };
+    }
+    const run = this.deps.enqueue(taskId, runSettings, false);
+    return run ? { taskId, run } : { taskId };
+  }
+
+  private collectImprovementProposals(sourceTaskId?: string) {
     const settings = this.deps.settings();
     const policy = settings.selfImprovement;
-    if (!policy?.enabled) return { triggered: [] };
+    if (!policy?.enabled) return null;
     // SAT-99: карточка-эксперимент исследования рынка не запускает мета-улучшение сама по себе.
-    if (sourceTaskId && this.deps.improvements.isMarketExperiment(sourceTaskId)) return { triggered: [] };
+    if (sourceTaskId && this.deps.improvements.isMarketExperiment(sourceTaskId)) return null;
     const featureId = settings.improvementFeatureId?.trim() || (this.deps.workspace === 'simple-ai-tracker' ? 'SAT-55' : undefined);
     if (sourceTaskId && featureId) {
       const source = this.deps.repos.tasks.findById(sourceTaskId);
-      if (sourceTaskId === featureId || source?.parentId === featureId) return { triggered: [] };
+      if (sourceTaskId === featureId || source?.parentId === featureId) return null;
     }
     const minRepeats = policy.minRepeats ?? 3;
     const now = this.deps.clock.now();
@@ -156,6 +200,13 @@ export class DoctorRepairService {
     const occurrences = cohort.flatMap(r => this.deps.runs.occurrences(r.id));
     const audits = this.deps.runs.stageAudits({ from, to: now });
     const proposals = ImprovementService.generateProposals(occurrences, audits, minRepeats);
+    return { policy, proposals };
+  }
+
+  public evaluateSelfImprovement(sourceTaskId?: string): { triggered: { taskId: string; runId?: string }[] } {
+    const collected = this.collectImprovementProposals(sourceTaskId);
+    if (!collected) return { triggered: [] };
+    const { policy, proposals } = collected;
     const triggered: { taskId: string; runId?: string }[] = [];
 
     for (const proposal of proposals) {
@@ -170,6 +221,35 @@ export class DoctorRepairService {
         triggered.push({ taskId: applied.taskId, runId: applied.run?.id });
       } catch {
         // Never break normal pipeline failure recording if meta-enqueue is blocked.
+      }
+    }
+    return { triggered };
+  }
+
+  public async evaluateSelfImprovementWithPreflight(
+    sourceTaskId?: string,
+    options?: { probeTimeoutMs?: number; pollIntervalMs?: number },
+  ): Promise<{ triggered: { taskId: string; runId?: string }[] }> {
+    const collected = this.collectImprovementProposals(sourceTaskId);
+    if (!collected) return { triggered: [] };
+    const { policy, proposals } = collected;
+    const triggered: { taskId: string; runId?: string }[] = [];
+
+    for (const proposal of proposals) {
+      const targetId = proposal.targetId;
+      if (targetId && this.deps.activeTaskIds().includes(targetId)) continue;
+      if (targetId && this.deps.runs.list(targetId).length > 0) continue;
+      try {
+        const applied = await this.applyImprovementProposalWithPreflight(
+          {
+            ...proposal,
+            enqueueMeta: policy.autoEnqueueMeta === true,
+          },
+          options,
+        );
+        triggered.push({ taskId: applied.taskId, runId: applied.run?.id });
+      } catch {
+        // Never break evaluation or trigger recursive diagnostics if preflight blocks meta-enqueue.
       }
     }
     return { triggered };

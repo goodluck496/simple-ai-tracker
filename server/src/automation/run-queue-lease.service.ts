@@ -35,6 +35,7 @@ export interface RunQueueLeaseDeps {
   readonly repos: Repositories;
   readonly tasks: TaskService;
   readonly clock: Clock;
+  readonly workspace: string;
   readonly skillLibrary: SkillLibrary;
   readonly projectTeam: ProjectTeamSettings;
   readonly projects: () => ProjectRequests;
@@ -162,10 +163,13 @@ export class RunQueueLeaseService {
         }
       }
       if (expectedSnapshotId) {
+        const hostStatus = this.deps.projects().status();
         const currentSnapshotId = computeLaunchSnapshotId({
+          workspaceId: this.deps.workspace,
           task,
           settings,
-          workerId: this.deps.projects().status().workerId,
+          workerId: hostStatus.workerId,
+          workerOnline: hostStatus.online,
         });
         if (currentSnapshotId !== expectedSnapshotId) {
           throw new TrackerError('CONFLICT', 'Настройки, граф, задача или состояние воркера изменились во время предпроверки. Повторите запуск.');
@@ -213,7 +217,7 @@ export class RunQueueLeaseService {
     });
   }
 
-  public restart(id: string): AgentRun {
+  public restart(id: string, expectedSnapshotId?: string): AgentRun {
     return this.deps.runs.db.transaction(() => {
       this.expireLeases();
       const previous = requireRun(this.deps.runs, this.deps.projects(), id);
@@ -227,7 +231,7 @@ export class RunQueueLeaseService {
         const now = this.deps.clock.now();
         this.deps.runs.save({ ...previous, status: RunStatus.Cancelled, leaseToken: null, updatedAt: now, finishedAt: now });
       }
-      const next = this.createRun(previous.taskId, this.deps.taskTeam(previous.taskId).settings, previous, false);
+      const next = this.createRun(previous.taskId, this.deps.taskTeam(previous.taskId).settings, previous, false, expectedSnapshotId);
       this.deps.runs.event(previous.id, 'restarted', `Новый запуск с начала: ${next.id}. Используются сохранённые настройки команды.`, this.deps.clock.now());
       return next;
     });

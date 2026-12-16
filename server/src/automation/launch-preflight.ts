@@ -56,6 +56,7 @@ function sanitizeMcpForHash(mcp: ProjectMcp) {
     args: 'args' in mcp ? mcp.args : undefined,
     required: mcp.required,
     roles: mcp.roles,
+    tools: mcp.tools,
   };
 }
 
@@ -64,8 +65,9 @@ export function computeLaunchSnapshotId(input: {
   task: TaskCard;
   settings: AutomationSettings;
   workerId?: string;
+  workerOnline?: boolean;
 }): string {
-  const { workspaceId, task, settings, workerId } = input;
+  const { workspaceId, task, settings, workerId, workerOnline } = input;
   const payload = {
     workspaceId: workspaceId ?? '',
     taskId: task.id,
@@ -82,6 +84,7 @@ export function computeLaunchSnapshotId(input: {
     connections: settings.connections.map(sanitizeConnectionForHash),
     mcpServers: (settings.mcpServers ?? []).map(sanitizeMcpForHash),
     workerId: workerId ?? '',
+    workerOnline: !!workerOnline,
   };
   return createHash('sha256').update(JSON.stringify(payload)).digest('hex').slice(0, 16);
 }
@@ -132,6 +135,26 @@ const DEPRECATED_AGY_MODELS: Record<string, string> = {
   'gemini-4-argon-medium': 'gemini-4-carbon-medium',
   'gemini-4-argon-high': 'gemini-4-carbon-high',
 };
+
+const NATIVE_CATALOG_RUNNERS = new Set<RunnerId>([
+  RunnerId.Codex,
+  RunnerId.OpenCode,
+  RunnerId.Antigravity,
+]);
+
+function isNativeCliWithoutCatalog(profile: AgentProfile, connection?: ModelConnection): boolean {
+  return !!connection
+    && connection.kind === ProviderKind.Native
+    && profile.runner !== RunnerId.ModelApi
+    && !NATIVE_CATALOG_RUNNERS.has(profile.runner);
+}
+
+function canProbeModelCatalog(profile: AgentProfile, connection?: ModelConnection): boolean {
+  if (!connection) return false;
+  if ((connection.kind === ProviderKind.Native) === (profile.runner === RunnerId.ModelApi)) return false;
+  if (connection.kind === ProviderKind.Native && !NATIVE_CATALOG_RUNNERS.has(profile.runner)) return false;
+  return true;
+}
 
 function isDeepSeekCodexIncompatible(profile: AgentProfile, connection?: ModelConnection): boolean {
   if (profile.runner !== RunnerId.Codex) return false;
@@ -253,7 +276,7 @@ async function awaitProjectRequest(
   input: ProjectInput,
   timeoutMs: number,
   pollIntervalMs: number,
-): Promise<{ ok: true; request: ProjectRequest } | { ok: false; timedOut: boolean; error: string }> {
+): Promise<{ ok: true; request: ProjectRequest } | { ok: false; timedOut: boolean; workerOffline?: boolean; error: string }> {
   let req: ProjectRequest;
   try {
     req = projects.enqueue(input, true);
@@ -269,6 +292,14 @@ async function awaitProjectRequest(
     if (current.status === ProjectRequestStatus.Failed) {
       return { ok: false, timedOut: false, error: current.error || 'Запрос к воркеру завершился с ошибкой.' };
     }
+    if (!projects.status().online) {
+      return {
+        ok: false,
+        timedOut: false,
+        workerOffline: true,
+        error: 'Воркер отключился во время выполнения проверки.',
+      };
+    }
     await new Promise(resolve => setTimeout(resolve, pollIntervalMs));
   }
   return { ok: false, timedOut: true, error: `Превышено время ожидания ответа воркера (${Math.round(timeoutMs / 1000)}с).` };
@@ -282,9 +313,10 @@ export async function runLaunchPreflight(options: LaunchPreflightOptions): Promi
 
   const hostStatus = projects?.status();
   const workerOnline = !!hostStatus?.online;
+  let effectiveWorkerOnline = workerOnline;
   const workerId = hostStatus?.workerId;
 
-  const snapshotId = computeLaunchSnapshotId({ workspaceId, task, settings, workerId });
+  const snapshotId = computeLaunchSnapshotId({ workspaceId, task, settings, workerId, workerOnline });
   const graph = WorkflowEngine.resolveGraph(settings);
   const initial = WorkflowEngine.start(graph, now, {
     taskType: task.type,
@@ -501,12 +533,33 @@ export async function runLaunchPreflight(options: LaunchPreflightOptions): Promi
     });
   }
 
+  // Native CLIs without a model catalog are immediately marked unverified instead of probing ProjectAction.Models
+  if (!options.skipWorkerProbes) {
+    for (const profile of resolvedProfiles) {
+      const pr = profileReports.get(profile.id);
+      if (!pr || pr.status === 'error') continue;
+      const conn = profile.connectionId ? settings.connections.find(c => c.id === profile.connectionId) : undefined;
+      if (!isNativeCliWithoutCatalog(profile, conn)) continue;
+      const nodes = profileNodesMap.get(profile.id) ?? [];
+      pr.status = 'unverified';
+      pr.reason = 'Этот CLI не предоставляет каталог моделей — проверка модели пропущена.';
+      issues.push({
+        severity: 'warning',
+        code: 'MODEL_UNVERIFIED',
+        message: `Профиль «${profile.id}» (${nodes.map(n => n.label).join(', ')}): модель «${profile.model}» не подтверждена (исполнитель ${profile.runner} не предоставляет каталог моделей).`,
+        nodeIds: nodes.map(n => n.id),
+        nodeLabels: nodes.map(n => n.label),
+        profileId: profile.id,
+      });
+    }
+  }
+
   // Worker probes for models and required MCPs
   const needsModelProbe = resolvedProfiles.some(p => {
     const pr = profileReports.get(p.id);
     if (!pr || pr.status === 'error') return false;
     const conn = p.connectionId ? settings.connections.find(c => c.id === p.connectionId) : undefined;
-    return !!conn && (conn.kind === ProviderKind.Native) !== (p.runner === RunnerId.ModelApi);
+    return canProbeModelCatalog(p, conn);
   });
   const needsMcpProbe = mcpMap.size > 0;
 
@@ -539,10 +592,9 @@ export async function runLaunchPreflight(options: LaunchPreflightOptions): Promi
         const pr = profileReports.get(profile.id);
         if (!pr || pr.status === 'error') continue;
         const conn = profile.connectionId ? settings.connections.find(c => c.id === profile.connectionId) : undefined;
-        if (!conn) continue;
-        if ((conn.kind === ProviderKind.Native) === (profile.runner === RunnerId.ModelApi)) continue;
-        const key = `${profile.runner}:${conn.id}`;
-        const group = catalogGroups.get(key) ?? { runner: profile.runner, connection: conn, profiles: [] };
+        if (!canProbeModelCatalog(profile, conn)) continue;
+        const key = `${profile.runner}:${conn!.id}`;
+        const group = catalogGroups.get(key) ?? { runner: profile.runner, connection: conn!, profiles: [] };
         group.profiles.push(profile);
         catalogGroups.set(key, group);
       }
@@ -560,20 +612,37 @@ export async function runLaunchPreflight(options: LaunchPreflightOptions): Promi
             pollIntervalMs,
           );
           if (!res.ok) {
+            if (res.workerOffline) {
+              effectiveWorkerOnline = false;
+            }
             for (const p of group.profiles) {
               const pr = profileReports.get(p.id)!;
               const nodes = profileNodesMap.get(p.id) ?? [];
-              pr.status = 'error';
-              pr.reason = res.error;
-              issues.push({
-                severity: 'error',
-                code: res.timedOut ? 'MCP_PROBE_TIMEOUT' : 'MODEL_UNVERIFIED',
-                message: `Профиль «${p.id}» (${nodes.map(n => n.label).join(', ')}): не удалось проверить каталог моделей — ${res.error}`,
-                action: 'Проверьте подключение и доступность воркера, затем повторите проверку.',
-                nodeIds: nodes.map(n => n.id),
-                nodeLabels: nodes.map(n => n.label),
-                profileId: p.id,
-              });
+              if (res.workerOffline) {
+                pr.status = 'unverified';
+                pr.reason = res.error;
+                issues.push({
+                  severity: 'warning',
+                  code: 'WORKER_OFFLINE',
+                  message: `Профиль «${p.id}» (${nodes.map(n => n.label).join(', ')}): ${res.error}`,
+                  action: 'Подключите локальный воркер и повторите проверку.',
+                  nodeIds: nodes.map(n => n.id),
+                  nodeLabels: nodes.map(n => n.label),
+                  profileId: p.id,
+                });
+              } else {
+                pr.status = 'error';
+                pr.reason = res.error;
+                issues.push({
+                  severity: 'error',
+                  code: res.timedOut ? 'MODEL_PROBE_TIMEOUT' : 'MODEL_PROBE_FAILED',
+                  message: `Профиль «${p.id}» (${nodes.map(n => n.label).join(', ')}): не удалось проверить каталог моделей — ${res.error}`,
+                  action: 'Проверьте подключение и доступность воркера, затем повторите проверку.',
+                  nodeIds: nodes.map(n => n.id),
+                  nodeLabels: nodes.map(n => n.label),
+                  profileId: p.id,
+                });
+              }
             }
             return;
           }
@@ -633,17 +702,32 @@ export async function runLaunchPreflight(options: LaunchPreflightOptions): Promi
             pollIntervalMs,
           );
           if (!res.ok) {
-            mcpReport.status = 'error';
-            mcpReport.reason = res.error;
-            issues.push({
-              severity: 'error',
-              code: res.timedOut ? 'MCP_PROBE_TIMEOUT' : 'MCP_PROBE_FAILED',
-              message: `MCP «${entryMcp.server.name}» (${entryMcp.nodeLabels.join(', ')}): ${res.error}`,
-              action: 'Проверьте настройки и доступность MCP-сервера на воркере.',
-              nodeIds: entryMcp.nodeIds,
-              nodeLabels: entryMcp.nodeLabels,
-              mcpName: entryMcp.server.name,
-            });
+            if (res.workerOffline) {
+              effectiveWorkerOnline = false;
+              mcpReport.status = 'unverified';
+              mcpReport.reason = res.error;
+              issues.push({
+                severity: 'warning',
+                code: 'WORKER_OFFLINE',
+                message: `MCP «${entryMcp.server.name}» (${entryMcp.nodeLabels.join(', ')}): ${res.error}`,
+                action: 'Подключите локальный воркер и повторите проверку.',
+                nodeIds: entryMcp.nodeIds,
+                nodeLabels: entryMcp.nodeLabels,
+                mcpName: entryMcp.server.name,
+              });
+            } else {
+              mcpReport.status = 'error';
+              mcpReport.reason = res.error;
+              issues.push({
+                severity: 'error',
+                code: res.timedOut ? 'MCP_PROBE_TIMEOUT' : 'MCP_PROBE_FAILED',
+                message: `MCP «${entryMcp.server.name}» (${entryMcp.nodeLabels.join(', ')}): ${res.error}`,
+                action: 'Проверьте настройки и доступность MCP-сервера на воркере.',
+                nodeIds: entryMcp.nodeIds,
+                nodeLabels: entryMcp.nodeLabels,
+                mcpName: entryMcp.server.name,
+              });
+            }
             return;
           }
           const tools = res.request.result?.mcpTools ?? [];
@@ -683,7 +767,7 @@ export async function runLaunchPreflight(options: LaunchPreflightOptions): Promi
     checkedAt: now,
     snapshotId,
     graphName: graph.name,
-    workerOnline,
+    workerOnline: effectiveWorkerOnline,
     workerId,
     firstNode: graph.nodes.find(node => node.id === initial.activeNodeId)?.label ?? null,
     potentialNodes,

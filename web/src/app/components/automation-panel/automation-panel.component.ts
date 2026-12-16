@@ -189,6 +189,7 @@ export class AutomationPanelComponent implements OnInit {
     const settings = structuredClone(this.settingsForLaunch());
     const signature = JSON.stringify({ taskIds, settings });
     if (this.batchRequest?.signature !== signature) this.batchRequest = { signature, id: crypto.randomUUID() };
+    const previewKey = this.previewKey;
     this.starting = true;
     try {
       const response = await firstValueFrom(this.http.post<{ runs: AgentRun[] }>('/api/automation/batch', { taskIds, settings, requestId: this.batchRequest!.id }));
@@ -196,7 +197,12 @@ export class AutomationPanelComponent implements OnInit {
       this.batchTaskIds = []; this.batchRequest = undefined; this.startNotice = `В очередь добавлено задач: ${response.runs.length}.`;
       await this.poll();
       this.openQueue(null);
-    } catch (error) { if (!this.destroyed) this.startError = 'Ошибка запуска группы: ' + this.errorMessage(error); }
+    } catch (error) {
+      if (!this.destroyed) {
+        this.applyLaunchPreflightFailure(error, taskIds[0] ?? '', previewKey);
+        this.startError = 'Ошибка запуска группы: ' + this.errorMessage(error);
+      }
+    }
     finally { this.starting = false; this.changeDetector.markForCheck(); }
   }
   private get availableTasks(): readonly TaskSummary[] { return this.store.tasks(); }
@@ -255,7 +261,7 @@ export class AutomationPanelComponent implements OnInit {
     this.activeTab = section && (scope === 'project' || section.task) ? section.value : AutomationTab.Team;
     this.batchMode = batch;
     if (launchModeChanged || scopeChanged || taskChanged || tabChanged) {
-      this.startError = ''; this.launchPreview = undefined;
+      this.startError = ''; this.clearLaunchPreview();
       if (scopeChanged || (this.settingsScope === 'task' && taskChanged)) this.launchGraphChoice = '';
     }
     if (id !== this.selectedTask) this.taskControl.setValue(id, { emitEvent: false });
@@ -271,7 +277,7 @@ export class AutomationPanelComponent implements OnInit {
   public inheritTeam(): void {
     if (!this.selectedTask) return;
     const id = this.selectedTask;
-    void this.act(async () => { const value = await firstValueFrom(this.http.post<{ settings: AutomationSettings; overridden: boolean }>(`/api/automation/tasks/${id}/team/reset`, {})); this.taskDrafts.delete(id); this.launchPreview = undefined; this.launchGraphChoice = ''; this.settings = value.settings; this.loadedTask = id; this.loadedTeamSignature = this.teamSignature(this.settings); this.taskOverridden = false; this.notice = 'Задача наследует команду проекта.'; });
+    void this.act(async () => { const value = await firstValueFrom(this.http.post<{ settings: AutomationSettings; overridden: boolean }>(`/api/automation/tasks/${id}/team/reset`, {})); this.taskDrafts.delete(id); this.clearLaunchPreview(); this.launchGraphChoice = ''; this.settings = value.settings; this.loadedTask = id; this.loadedTeamSignature = this.teamSignature(this.settings); this.taskOverridden = false; this.notice = 'Задача наследует команду проекта.'; });
   }
   public toggleStage(id: string, selected: boolean): void {
     const index = this.settings.pipeline.indexOf(id);
@@ -668,7 +674,7 @@ export class AutomationPanelComponent implements OnInit {
     });
     this.destroyRef.onDestroy(() => { this.destroyed = true; });
     this.taskControl.valueChanges.pipe(takeUntilDestroyed(this.destroyRef)).subscribe(() => {
-      this.startError = ''; this.launchPreview = undefined; this.cacheDraft();
+      this.startError = ''; this.clearLaunchPreview(); this.cacheDraft();
       this.navigateSettings(this.activeTab, this.settingsScope);
       this.changeDetector.markForCheck();
     });
@@ -1411,8 +1417,19 @@ export class AutomationPanelComponent implements OnInit {
     this.repairNotice = '';
   }
   public launchGraphChoice = '';
-  public launchPreviewBusy = false;
+  private launchPreviewSeq = 0;
+  private launchPreviewInFlight = false;
+  private launchPreviewInFlightKey = '';
+  public get launchPreviewBusy(): boolean {
+    return this.launchPreviewInFlight && this.launchPreviewInFlightKey === this.previewKey;
+  }
   public launchPreview?: { key: string; reports: LaunchReport[] };
+  public clearLaunchPreview(): void {
+    this.launchPreviewSeq += 1;
+    this.launchPreviewInFlight = false;
+    this.launchPreviewInFlightKey = '';
+    this.launchPreview = undefined;
+  }
   public get launchGraphOptions() {
     const configured = this.settings.workflowGraph?.name || (this.settings.pipeline.length ? 'Маршрут из настроек' : 'Граф не настроен');
     return [
@@ -1430,32 +1447,86 @@ export class AutomationPanelComponent implements OnInit {
     return this.batchMode ? this.batchTaskIds : this.selectedTask ? [this.selectedTask] : [];
   }
 
+  private launchSettingsSignature(): unknown {
+    try {
+      const settings = this.settingsForLaunch();
+      return {
+        workflowGraph: settings.workflowGraph ?? null,
+        pipeline: settings.pipeline,
+        pipelineRoutes: settings.pipelineRoutes ?? [],
+        routingProfileIds: settings.routingProfileIds ?? [],
+        agents: settings.agents,
+        connections: settings.connections,
+        mcpServers: settings.mcpServers ?? [],
+        activePresetId: settings.activePresetId ?? null,
+      };
+    } catch {
+      return null;
+    }
+  }
+
   public get previewKey(): string {
-    return JSON.stringify([this.batchMode, this.launchTaskIds, this.launchGraphChoice]);
+    return JSON.stringify([
+      this.batchMode,
+      this.launchTaskIds,
+      this.launchGraphChoice,
+      this.host.online,
+      this.launchSettingsSignature(),
+    ]);
   }
 
   public async checkLaunchGraph(): Promise<void> {
-    if (!this.launchTaskIds.length || !this.taskTeamReady || this.launchPreviewBusy) return;
+    if (!this.launchTaskIds.length || !this.taskTeamReady) return;
     const key = this.previewKey;
-    this.launchPreviewBusy = true;
+    if (this.launchPreviewInFlight && this.launchPreviewInFlightKey === key) return;
+    const seq = ++this.launchPreviewSeq;
+    this.launchPreviewInFlight = true;
+    this.launchPreviewInFlightKey = key;
     this.launchPreview = undefined;
     this.startError = '';
+    this.changeDetector.markForCheck();
     try {
       const settings = structuredClone(this.settingsForLaunch());
       const reports: LaunchReport[] = [];
       for (const taskId of [...this.launchTaskIds]) {
         const report = await firstValueFrom(this.http.post<Omit<LaunchReport, 'taskId'>>(
           '/api/automation/launch-preflight', { taskId, settings }));
-        if (this.destroyed || key !== this.previewKey) return;
+        if (this.destroyed || seq !== this.launchPreviewSeq || key !== this.previewKey) return;
         reports.push({ ...report, taskId });
       }
+      if (this.destroyed || seq !== this.launchPreviewSeq || key !== this.previewKey) return;
       this.launchPreview = { key, reports };
     } catch (error) {
-      if (key === this.previewKey) this.startError = this.errorMessage(error);
+      if (!this.destroyed && seq === this.launchPreviewSeq && key === this.previewKey) {
+        this.startError = this.errorMessage(error);
+      }
     } finally {
-      this.launchPreviewBusy = false;
-      this.changeDetector.markForCheck();
+      if (seq === this.launchPreviewSeq) {
+        this.launchPreviewInFlight = false;
+        this.launchPreviewInFlightKey = '';
+      }
+      if (!this.destroyed) this.changeDetector.markForCheck();
     }
+  }
+
+  private applyLaunchPreflightFailure(error: unknown, fallbackTaskId: string, previewKey: string): void {
+    const response = error as {
+      status?: number;
+      error?: {
+        error?: {
+          code?: string;
+          details?: { taskId?: string; report?: LaunchPreflightReport };
+        };
+      };
+    };
+    const apiError = response.error?.error;
+    const report = apiError?.details?.report;
+    if (response.status !== 400 || apiError?.code !== 'VALIDATION_FAILED' || !report || typeof report !== 'object') return;
+    if (previewKey !== this.previewKey) return;
+    const taskId = typeof apiError.details?.taskId === 'string' && apiError.details.taskId.trim()
+      ? apiError.details.taskId
+      : fallbackTaskId;
+    this.launchPreview = { key: previewKey, reports: [{ ...report, taskId }] };
   }
 
   public start(): void {
@@ -1469,6 +1540,7 @@ export class AutomationPanelComponent implements OnInit {
     const problems = PipelinePolicy.configurationProblems(settings);
     if (problems.length) { this.startError = 'Ошибка запуска: ' + problems.join(' '); return; }
     if (!this.selectedEligibility?.canStart) { this.startError = this.selectedEligibility?.reasons.join(' ') || 'Задача больше не доступна для запуска. Обновите список.'; return; }
+    const previewKey = this.previewKey;
     this.starting = true;
     const taskId = this.selectedTask;
     void (async () => {
@@ -1480,7 +1552,12 @@ export class AutomationPanelComponent implements OnInit {
           : `Задача ${taskId} поставлена в очередь. Worker отключён — выполнение ещё не началось. Подключите компьютер в разделе «Компьютер и worker».`;
         await this.poll();
         if (!this.destroyed) this.openQueue(run.id);
-      } catch (error) { if (!this.destroyed) this.startError = `Ошибка запуска: ${this.errorMessage(error)}`; }
+      } catch (error) {
+        if (!this.destroyed) {
+          this.applyLaunchPreflightFailure(error, taskId, previewKey);
+          this.startError = `Ошибка запуска: ${this.errorMessage(error)}`;
+        }
+      }
       finally { this.starting = false; this.changeDetector.markForCheck(); }
     })();
   }

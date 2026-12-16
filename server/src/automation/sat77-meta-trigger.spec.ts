@@ -6,7 +6,10 @@ import {
   AGENT_ROLES,
   DEFAULT_AUTOMATION_SETTINGS,
   RunStatus,
+  RunnerId,
 } from '../../../shared/automation/contracts.js';
+import { ProjectAction } from '../../../shared/automation/project.js';
+import { TrackerError } from '../core/errors.js';
 
 function baseSettings() {
   return {
@@ -94,6 +97,138 @@ test('SAT-77: applyImprovementProposal creates a task and optionally enqueues se
     assert.ok(withMeta.taskId);
     assert.ok(withMeta.run);
     assert.equal(withMeta.run?.settings.workflowGraph?.id, 'preset-self-improvement');
+  } finally {
+    app.close();
+  }
+});
+
+test('SAT-164: applyImprovementProposal and evaluateSelfImprovement block invalid meta-graph (offline & online) without recursive meta-runs', async () => {
+  const app = createContainer({ config: { dbPath: ':memory:' }, logger: new SilentLogger() });
+  try {
+    const feature = app.taskService.createTask({ title: 'Контур самоулучшения SAT-164', type: 'feature' });
+    const validRunSettings = {
+      ...baseSettings(),
+      pipeline: ['developer'],
+    };
+
+    // 1. Offline worker + static preflight error in project settings (Codex native + deepseek-chat)
+    const invalidStaticSettings = {
+      ...baseSettings(),
+      agents: AGENT_ROLES.map(role => ({
+        id: role,
+        role,
+        runner: RunnerId.Codex,
+        connectionId: 'n',
+        model: 'deepseek-chat',
+        instructions: '',
+      })),
+      improvementFeatureId: feature.id,
+      selfImprovement: { enabled: true, minRepeats: 2, autoEnqueueMeta: true },
+    };
+    app.automationService.configure(invalidStaticSettings);
+
+    // applyImprovementProposal throws VALIDATION_FAILED when static preflight blocks meta-enqueue
+    assert.throws(
+      () => app.automationService.applyImprovementProposal({
+        kind: 'workflow_tweak',
+        causeKey: 'sat164:offline-static',
+        title: 'Offline invalid proposal',
+        rationale: 'Static preflight must block meta-run.',
+        enqueueMeta: true,
+      }),
+      (err: unknown) => err instanceof TrackerError && err.code === 'VALIDATION_FAILED',
+    );
+    const offlineTarget = app.taskService.listTasks({ parentId: feature.id })[0];
+    assert.ok(offlineTarget);
+    assert.equal(app.automationService.list(offlineTarget.id).length, 0);
+
+    // applyImprovementProposalWithPreflight rejects with VALIDATION_FAILED + report
+    await assert.rejects(
+      () => app.automationService.applyImprovementProposalWithPreflight({
+        kind: 'workflow_tweak',
+        causeKey: 'sat164:offline-static-async',
+        title: 'Offline invalid proposal async',
+        rationale: 'Static preflight must reject.',
+        targetId: offlineTarget.id,
+        enqueueMeta: true,
+      }),
+      (err: unknown) =>
+        err instanceof TrackerError
+        && err.code === 'VALIDATION_FAILED'
+        && typeof err.details['report'] === 'object'
+        && (err.details['report'] as { ok: boolean }).ok === false,
+    );
+    assert.equal(app.automationService.list(offlineTarget.id).length, 0);
+
+    // evaluateSelfImprovement on 2 identical failures must not enqueue invalid meta-run or recurse
+    for (const label of ['Offline fail 1', 'Offline fail 2']) {
+      const t = app.taskService.createTask({ title: label });
+      app.taskService.attachPlan({ id: t.id, planContent: '# Plan', actor: 'agent' });
+      const r = app.automationService.enqueue(t.id, validRunSettings, false);
+      const o = app.automationService.claim('w-sat164')!;
+      app.automationService.beginStage(r.id, o.leaseToken!);
+      app.automationService.fail(r.id, o.leaseToken!, 'Repeated offline failure');
+    }
+    const cardsOffline = app.taskService.listTasks({ parentId: feature.id });
+    for (const card of cardsOffline) {
+      assert.equal(app.automationService.list(card.id).length, 0, 'invalid meta-graph must not create runs offline');
+    }
+
+    // 2. Online worker + dynamic preflight failure (MODEL_NOT_FOUND in catalog)
+    const missingModelSettings = {
+      ...baseSettings(),
+      agents: AGENT_ROLES.map(role => ({
+        id: role,
+        role,
+        runner: RunnerId.Codex,
+        connectionId: 'n',
+        model: 'missing-meta-model',
+        instructions: '',
+      })),
+      improvementFeatureId: feature.id,
+      selfImprovement: { enabled: true, minRepeats: 2, autoEnqueueMeta: true },
+    };
+    app.automationService.configure(missingModelSettings);
+    app.automationService.projects.poll('w-sat164-meta', 'win32');
+
+    const timer = setInterval(() => {
+      const req = app.automationService.projects.poll('w-sat164-meta', 'win32');
+      if (!req || !req.token) return;
+      if (req.action === ProjectAction.Models) {
+        app.automationService.projects.complete(req.id, req.token, {
+          path: req.path,
+          models: [{ id: 'gpt-5', label: 'GPT-5' }],
+        });
+      }
+    }, 10);
+
+    try {
+      const beforeOnlineCards = app.taskService.listTasks({ parentId: feature.id }).length;
+      for (const label of ['Online fail 1', 'Online fail 2']) {
+        const t = app.taskService.createTask({ title: label });
+        app.taskService.attachPlan({ id: t.id, planContent: '# Plan', actor: 'agent' });
+        const r = app.automationService.enqueue(t.id, validRunSettings, false);
+        const o = app.automationService.claim('w-sat164-meta')!;
+        app.automationService.beginStage(r.id, o.leaseToken!);
+        app.automationService.fail(r.id, o.leaseToken!, 'Repeated online failure');
+      }
+
+      await new Promise(resolve => setTimeout(resolve, 150));
+      const cardsOnline = app.taskService.listTasks({ parentId: feature.id });
+      assert.ok(cardsOnline.length <= beforeOnlineCards + 1, 'no recursive improvement cards should be created');
+      for (const card of cardsOnline) {
+        assert.equal(app.automationService.list(card.id).length, 0, 'invalid meta-graph must not create runs online');
+      }
+
+      // Calling evaluateSelfImprovement on an improvement card itself never recurses
+      const metaCard = cardsOnline[cardsOnline.length - 1];
+      if (metaCard) {
+        const evalRes = app.automationService.evaluateSelfImprovement(metaCard.id);
+        assert.equal(evalRes.triggered.length, 0);
+      }
+    } finally {
+      clearInterval(timer);
+    }
   } finally {
     app.close();
   }

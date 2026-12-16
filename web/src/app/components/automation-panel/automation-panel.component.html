@@ -183,7 +183,7 @@
                   <p-select [ngModel]="launchGraphChoice" [options]="launchGraphOptions" optionLabel="label"
                     optionValue="value" appendTo="body" ariaLabel="Граф запуска"
                     [disabled]="busy || starting || !taskTeamReady"
-                    (ngModelChange)="launchGraphChoice = $event; launchPreview = undefined; startError = ''" />
+                    (ngModelChange)="launchGraphChoice = $event; clearLaunchPreview(); startError = ''" />
                 </label>
                 <p-button label="Проверить маршрут" icon="pi pi-check-circle" severity="secondary" [outlined]="true"
                   [loading]="launchPreviewBusy" [disabled]="busy || starting || !launchTaskIds.length || !taskTeamReady"
@@ -198,7 +198,22 @@
                     @for (report of preview.reports; track report.taskId) {
                       <div>
                         <strong>{{ report.taskId }} · {{ report.status === 'error' || report.problems.length ? 'Требуется настройка' : report.status === 'warning' ? 'Есть предупреждения' : 'Маршрут проверен' }}</strong>
+                        @if (report.graphName) { <p>Граф: <strong>{{ report.graphName }}</strong></p> }
                         @if (report.firstNode) { <p>Первый узел — {{ report.firstNode }}</p> }
+                        @if (report.potentialNodes.length) {
+                          <details>
+                            <summary>Достижимые узлы и ветки ({{ report.potentialNodes.length }})</summary>
+                            @for (node of report.potentialNodes; track node.id) {
+                              <p>
+                                @if (node.isFirst) {
+                                  <strong>{{ node.label }}</strong> <small class="hint">(первый узел)</small>
+                                } @else {
+                                  {{ node.label }} <small class="hint">(потенциальная ветка)</small>
+                                }
+                              </p>
+                            }
+                          </details>
+                        }
                         @for (issue of report.issues; track $index) {
                           @if (issue.severity === 'error') {
                             <p class="error">{{ issue.message }}@if (issue.action) { <span> {{ issue.action }}</span> }</p>
@@ -213,7 +228,7 @@
                           <details>
                             <summary>Профили маршрута ({{ report.profiles.length }})</summary>
                             @for (profile of report.profiles; track profile.id) {
-                              <p>{{ agentLabel(profile.id) }}@if (profile.status === 'unverified') { <small class="hint"> (не подтверждено)</small> }</p>
+                              <p>{{ agentLabel(profile.id) }}@if (profile.status === 'error') { <small class="error"> ({{ profile.reason || 'ошибка проверки' }})</small> } @else if (profile.status === 'warning') { <small class="hint"> ({{ profile.reason || 'предупреждение' }})</small> } @else if (profile.status === 'unverified') { <small class="hint"> ({{ profile.reason || 'не подтверждено' }})</small> }</p>
                             }
                           </details>
                         }
@@ -221,13 +236,13 @@
                           <details>
                             <summary>Обязательные MCP ({{ report.requiredMcps.length }})</summary>
                             @for (mcp of report.requiredMcps; track mcp.name) {
-                              <p>{{ mcp.name }} — {{ mcp.nodeLabels.join(', ') }}@if (mcp.status === 'unverified') { <small class="hint"> (не подтверждено)</small> } @else if (mcp.status === 'error' && mcp.reason) { <small class="error"> ({{ mcp.reason }})</small> }</p>
+                              <p>{{ mcp.name }} — {{ mcp.nodeLabels.join(', ') }}@if (mcp.status === 'error') { <small class="error"> ({{ mcp.reason || 'ошибка проверки' }})</small> } @else if (mcp.status === 'warning') { <small class="hint"> ({{ mcp.reason || 'предупреждение' }})</small> } @else if (mcp.status === 'unverified') { <small class="hint"> ({{ mcp.reason || 'не подтверждено' }})</small> }</p>
                             }
                           </details>
                         }
                       </div>
                     }
-                    <small>{{ preview.reports.length && preview.reports[0].workerOnline ? 'Каталоги моделей и обязательные MCP проверены на воркере.' : 'Воркер отключён — каталоги моделей и MCP будут проверены после подключения.' }}</small>
+                    <small>{{ preview.reports.length && preview.reports[0].workerOnline ? 'Каталоги моделей и обязательные MCP проверены на воркере.' : 'Воркер отключён — каталоги моделей и обязательные MCP не проверены. Подключите воркер и повторите проверку маршрута.' }}</small>
                   </div>
                 }
               }

@@ -12,8 +12,11 @@ import {
   MergePolicy,
   ProviderKind,
   RunStatus,
+  RunnerId,
   type AutomationSettings,
 } from '../../../shared/automation/contracts.js';
+import { TaskStatus } from '../../../shared/tasks/status.js';
+import { TrackerToolRegistry } from '../mcp/tools.js';
 import { WorkflowGraphValidator } from '../../../shared/automation/workflow-validator.js';
 import { WorkflowEngine } from '../../../shared/automation/workflow-engine.js';
 import { WORKFLOW_PRESETS } from '../../../shared/automation/workflow-migration.js';
@@ -624,5 +627,52 @@ it('SAT-106: an unsuccessful baseline must be reproduced and verified on another
       assert.deepEqual(completed.workflowState?.trace.filter(entry => entry.checkEvidence).map(entry => entry.checkEvidence?.sha),
         [baseline, sha]);
     } finally { app.close(); }
+  }
+});
+
+it('SAT-164: MCP tracker_automation_enqueue blocks invalid workflow graph without manual preflight and leaves task untouched', async () => {
+  const { app, tasks, automation } = createHarness();
+  try {
+    const invalidSettings = baseSettings();
+    invalidSettings.agents = [
+      { id: 'analyst', role: AgentRole.Analyst, runner: RunnerId.Codex, connectionId: 'conn-1', model: 'deepseek-chat', instructions: '' },
+      { id: 'dev', role: AgentRole.Developer, runner: RunnerId.Codex, connectionId: 'conn-1', model: 'gpt-5', instructions: '' },
+    ];
+    invalidSettings.pipeline = ['analyst', 'dev'];
+    automation.configure(invalidSettings);
+
+    const task = tasks.createTask({ title: 'SAT-164 MCP preflight block', status: TaskStatus.Ready });
+    const before = tasks.getTaskCard(task.id);
+    const registry = new TrackerToolRegistry(app);
+
+    const rejected = await registry.call('tracker_automation_enqueue', {
+      workspace: 'default',
+      taskId: task.id,
+    });
+    assert.equal(rejected.isError, true);
+    const errText = rejected.content.map(c => ('text' in c ? c.text : '')).join('\n');
+    assert.ok(errText.length > 0, 'MCP error response must keep non-empty message');
+    assert.equal(automation.list(task.id).length, 0);
+    const afterReject = tasks.getTaskCard(task.id);
+    assert.equal(afterReject.status, before.status);
+    assert.equal(afterReject.comments.length, before.comments.length);
+    assert.equal(afterReject.events.length, before.events.length);
+
+    // Valid settings with offline worker (warning only) still succeeds via MCP
+    const validSettings: AutomationSettings = {
+      ...invalidSettings,
+      agents: invalidSettings.agents.map(a => ({ ...a, model: 'gpt-5' })),
+    };
+    automation.configure(validSettings);
+    const ok = await registry.call('tracker_automation_enqueue', {
+      workspace: 'default',
+      taskId: task.id,
+    });
+    assert.equal(ok.isError, undefined);
+    const payload = JSON.parse(ok.content.map(c => ('text' in c ? c.text : '')).join('\n')) as { id: string; taskId: string };
+    assert.equal(payload.taskId, task.id);
+    assert.equal(automation.list(task.id).length, 1);
+  } finally {
+    app.close();
   }
 });

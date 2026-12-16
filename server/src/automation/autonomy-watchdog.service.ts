@@ -19,7 +19,7 @@ export interface AutonomyWatchdogDeps {
   readonly projectTeam: ProjectTeamSettings;
   readonly settings: () => AutomationSettings;
   readonly activeTaskIds: () => string[];
-  readonly enqueue: (taskId: string, draft?: unknown, persistSettings?: boolean) => AgentRun;
+  readonly enqueue: (taskId: string, draft?: unknown, persistSettings?: boolean) => AgentRun | undefined;
 }
 
 export class AutonomyWatchdogService {
@@ -138,9 +138,10 @@ export class AutonomyWatchdogService {
       if (this.hasOpenBlockers(candidateId)) continue;
       if (this.deps.activeTaskIds().includes(candidateId)) continue;
       try {
-        enqueued.push(this.deps.enqueue(candidateId, undefined, false));
+        const run = this.deps.enqueue(candidateId, undefined, false);
+        if (run) enqueued.push(run);
       } catch {
-        // Skip silently when task/pipeline is not ready for auto-enqueue.
+        // Skip silently when task/pipeline is not ready or preflight failed.
       }
     }
     return enqueued;

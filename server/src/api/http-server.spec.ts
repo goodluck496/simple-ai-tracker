@@ -6,7 +6,8 @@ import { createContainer, type AppContainer } from '../bootstrap/container.js';
 import { createApiServer } from './http-server.js';
 import { NodeSqliteDatabase } from '../db/node-sqlite-database.js';
 import { SilentLogger } from '../core/logger.js';
-import { DEFAULT_AUTOMATION_SETTINGS } from '../../../shared/automation/contracts.js';
+import { AgentRole, DEFAULT_AUTOMATION_SETTINGS, ProviderKind, RunnerId } from '../../../shared/automation/contracts.js';
+import { TaskStatus } from '../../../shared/tasks/status.js';
 import { STANDARD_TEAM_ROLES } from '../../../shared/automation/presets.js';
 
 let app: AppContainer;
@@ -248,5 +249,98 @@ describe('HTTP API', () => {
     assert.equal(launchPreflight.status, 200);
     assert.ok(Array.isArray(launchPreflight.body.profiles));
     assert.ok(Array.isArray(launchPreflight.body.problems));
+  });
+
+  it('SAT-164: POST /api/automation/runs и /restart отклоняют невалидный маршрут без ручного preflight и без побочных изменений задачи', async () => {
+    const prevSettings = app.automationService.settings();
+    try {
+      const invalidSettings = {
+        ...structuredClone(DEFAULT_AUTOMATION_SETTINGS),
+        repositoryPath: process.cwd(),
+        checks: [{ command: 'npm', args: ['run', 'typecheck'] }],
+        connections: [
+          { id: 'c-agy', label: 'AGY', kind: ProviderKind.Native, supportsImages: false },
+        ],
+        agents: [
+          {
+            id: 'analyst',
+            name: 'Analyst',
+            role: AgentRole.Analyst,
+            runner: RunnerId.Antigravity,
+            model: 'gemini-3.8-flash-low', // deprecated -> static preflight error
+            connectionId: 'c-agy',
+            instructions: '',
+          },
+          {
+            id: 'dev',
+            name: 'Dev',
+            role: AgentRole.Developer,
+            runner: RunnerId.Antigravity,
+            model: 'gemini-3.8-flash-low',
+            connectionId: 'c-agy',
+            instructions: '',
+          },
+        ],
+        pipeline: ['analyst', 'dev'],
+      };
+      app.automationService.configure(invalidSettings);
+
+      const task = app.taskService.createTask({ title: 'SAT-164 HTTP preflight gate', status: TaskStatus.Ready });
+      const beforeCard = app.taskService.getTaskCard(task.id);
+
+      // Enqueue without calling /api/automation/launch-preflight first
+      const rejected = await request<{
+        error: { code: string; message: string; details?: { report?: { ok: boolean; status: string; issues: unknown[] } } };
+      }>('/api/automation/runs', {
+        method: 'POST',
+        body: JSON.stringify({ taskId: task.id }),
+      });
+
+      assert.equal(rejected.status, 400);
+      assert.equal(rejected.body.error.code, 'VALIDATION_FAILED');
+      assert.equal(typeof rejected.body.error.message, 'string');
+      assert.equal(rejected.body.error.details?.report?.ok, false);
+      assert.equal(rejected.body.error.details?.report?.status, 'error');
+      assert.ok(Array.isArray(rejected.body.error.details?.report?.issues));
+      assert.equal(app.automationService.list(task.id).length, 0);
+      const afterRejectCard = app.taskService.getTaskCard(task.id);
+      assert.equal(afterRejectCard.status, beforeCard.status);
+      assert.equal(afterRejectCard.comments.length, beforeCard.comments.length);
+      assert.equal(afterRejectCard.events.length, beforeCard.events.length);
+
+      // Valid enqueue -> cancel -> switch settings to invalid -> restart must fail with preflight report
+      const validSettings = {
+        ...invalidSettings,
+        agents: invalidSettings.agents.map(a => ({ ...a, model: 'gemini-3.1-pro' })),
+      };
+      app.automationService.configure(validSettings);
+      const created = await request<{ run: { id: string; taskId: string } }>('/api/automation/runs', {
+        method: 'POST',
+        body: JSON.stringify({ taskId: task.id }),
+      });
+      assert.equal(created.status, 201);
+      assert.equal(created.body.run.taskId, task.id);
+      app.automationService.cancel(created.body.run.id);
+
+      app.automationService.configure(invalidSettings);
+      const beforeRestartCard = app.taskService.getTaskCard(task.id);
+      const restartRejected = await request<{
+        error: { code: string; message: string; details?: { report?: { ok: boolean; issues: unknown[] } } };
+      }>(`/api/automation/runs/${created.body.run.id}/restart`, {
+        method: 'POST',
+        body: '{}',
+      });
+
+      assert.equal(restartRejected.status, 400);
+      assert.equal(restartRejected.body.error.code, 'VALIDATION_FAILED');
+      assert.equal(restartRejected.body.error.details?.report?.ok, false);
+      assert.ok(Array.isArray(restartRejected.body.error.details?.report?.issues));
+      assert.equal(app.automationService.list(task.id).length, 1);
+      const afterRestartCard = app.taskService.getTaskCard(task.id);
+      assert.equal(afterRestartCard.status, beforeRestartCard.status);
+      assert.equal(afterRestartCard.comments.length, beforeRestartCard.comments.length);
+    } finally {
+      app.automationService.configure(prevSettings);
+    }
   });
 });
