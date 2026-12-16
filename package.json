@@ -24,6 +24,9 @@
     "doctor": "npm run build:server && node dist/server/cli.mjs doctor",
     "audit:workspaces": "node scripts/audit-workspaces.mjs",
     "db:doctor": "node dist/server/cli.mjs doctor",
+    "db:migrate-to-postgres": "node scripts/postgres/import.mjs",
+    "db:pg:snapshot": "docker exec -i simple-ai-tracker node --input-type=module - < scripts/postgres/snapshot.mjs",
+    "db:pg:prepare": "node scripts/postgres/prepare.mjs",
     "db:migrate": "npm run build:server && node dist/server/cli.mjs db:migrate",
     "db:backup": "npm run build:server && node dist/server/cli.mjs db:backup",
     "db:backups": "npm run build:server && node dist/server/cli.mjs db:backups",
@@ -50,7 +53,8 @@
     "diff2html": "^3.4.56",
     "esbuild": "^0.28.0",
     "highlight.js": "^11.12.0",
-    "jsonc-parser": "3.3.1"
+    "jsonc-parser": "3.3.1",
+    "pg": "8.23.1"
   },
   "devDependencies": {
     "@angular-devkit/build-angular": "^19.0.0",

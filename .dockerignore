@@ -25,3 +25,5 @@ Dockerfile
 
 # Google OAuth secrets
 .env.auth
+
+.sat/

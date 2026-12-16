@@ -10,6 +10,10 @@ COPY package.json package-lock.json ./
 RUN --mount=type=cache,id=sat-npm-cache,target=/root/.npm,sharing=locked \
     npm ci
 
+FROM deps AS pg-import
+COPY scripts/postgres ./scripts/postgres
+CMD ["npm", "run", "db:migrate-to-postgres"]
+
 # -------- frontend build stage --------
 FROM deps AS build-web
 

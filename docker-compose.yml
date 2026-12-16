@@ -25,3 +25,47 @@ services:
       # - SAT_BACKUP_INTERVAL_HOURS=12
       # - SAT_BACKUP_MAX_PER_DAY=2
       # - SAT_BACKUP_KEEP=20
+
+  postgres:
+    profiles: [postgres]
+    image: postgres:15@sha256:9d6e29202285894b16c99a14f8bb2df5a37a98791f4840d98c318de545ade08d
+    environment:
+      POSTGRES_USER: sat_import
+      POSTGRES_DB: sat
+      POSTGRES_PASSWORD_FILE: /run/secrets/pg_password
+    secrets: [pg_password]
+    networks: [sat-db]
+    volumes:
+      - sat-postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "sat_import", "-d", "sat"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+  pg-import:
+    profiles: [postgres]
+    build:
+      context: .
+      target: pg-import
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      PGHOST: postgres
+      PGDATABASE: sat
+      PGUSER: sat_import
+      PGPASSWORD_FILE: /run/secrets/pg_password
+      SAT_SNAPSHOT_DIR: /snapshots
+    secrets: [pg_password]
+    networks: [sat-db]
+    volumes:
+      - ./data/pg-snapshots:/snapshots:ro
+
+networks:
+  sat-db:
+    internal: true
+volumes:
+  sat-postgres:
+secrets:
+  pg_password:
+    file: ./.sat/pg-password
