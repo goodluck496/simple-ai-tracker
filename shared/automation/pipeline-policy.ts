@@ -34,6 +34,7 @@ export class PipelinePolicy {
   }
   public static routerProblem(settings: AutomationSettings): string | undefined {
     if (settings.routingProfileIds !== undefined && (!Array.isArray(settings.routingProfileIds) || settings.routingProfileIds.some(id => !settings.agents.some(a => a.id === id)))) return 'Разрешённые профили роутера должны существовать в команде.';
+    if (settings.workflowGraph) return;
     const roles = this.roles(settings);
     if (!roles.includes(AgentRole.Router)) return;
     if (roles[0] !== AgentRole.Router || roles.filter(r => r === AgentRole.Router).length !== 1) return 'Роутер должен быть единственным первым этапом.';
@@ -109,6 +110,7 @@ export class PipelinePolicy {
     return stage === gate;
   }
   public static routeProblem(settings: AutomationSettings): string | undefined {
+    if (settings.workflowGraph) return undefined;
     const roles = this.roles(settings);
     const planReviewer = roles.indexOf(AgentRole.PlanReviewer);
     if (planReviewer >= 0 && (roles[planReviewer - 1] !== AgentRole.Analyst
