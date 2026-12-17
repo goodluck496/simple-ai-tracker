@@ -11,6 +11,8 @@
     "docker:run": "node scripts/docker-run.mjs",
     "docker:run:proxy": "node scripts/docker-run.mjs --proxy",
     "docker:run:postgres": "node scripts/docker-run.mjs --postgres",
+    "docker:migrate": "node scripts/docker-migrate.mjs",
+    "docker:migrate:proxy": "node scripts/docker-migrate.mjs --proxy",
     "docker:check": "node scripts/check-docker-app.mjs",
     "build": "npm run build:server && npm run build:web",
     "build:server": "node scripts/build-server.mjs",
