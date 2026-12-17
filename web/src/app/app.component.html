@@ -122,7 +122,7 @@
       (closed)="closeCreate()"
     />
   }
-  @if (!runsVisible() && !createMode() && store.openTask(); as card) {
+  @if (!runsVisible() && !roadmapVisible() && !createMode() && store.openTask(); as card) {
     <sat-task-dialog
       [task]="card"
       [initialTab]="activeItemTab()"

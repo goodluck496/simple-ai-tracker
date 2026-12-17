@@ -785,8 +785,94 @@
   gap: 0.35rem;
   font-size: 0.86rem;
 
-  span {
+  > span {
     font-weight: 600;
+  }
+}
+
+/* Мультивыбор «теги / задачи»: чипы и поле ввода — один контрол. */
+p-autocomplete {
+  display: block;
+  width: 100%;
+}
+
+.chip-option {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  width: 100%;
+  min-width: 0;
+  font-size: 0.84rem;
+
+  .chip-option-box {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex: 0 0 auto;
+    width: 1rem;
+    height: 1rem;
+    border: 1px solid var(--surface-border, rgba(148, 163, 184, 0.55));
+    border-radius: 0.25rem;
+    color: transparent;
+
+    .pi {
+      font-size: 0.6rem;
+    }
+  }
+
+  .chip-option-id {
+    flex: 0 0 auto;
+    font-weight: 600;
+    white-space: nowrap;
+  }
+
+  .chip-option-title {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--text-color-secondary, #94a3b8);
+  }
+
+  &.is-selected .chip-option-box {
+    border-color: #10b981;
+    background: #10b981;
+    color: #fff;
+  }
+}
+
+/* Чипы компактные: только номер/тег, подробности — в подсказке. */
+p-chip.block-task-chip,
+p-chip.block-tag-chip {
+  font-size: 0.78rem;
+  height: auto;
+  padding: 0.15rem 0.45rem;
+  border-radius: 0.4rem;
+}
+
+p-chip.block-task-chip--missing {
+  background: rgba(239, 68, 68, 0.15);
+  color: #fca5a5;
+}
+
+.chip-create {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.25rem 0.5rem;
+  border: 0;
+  background: none;
+  cursor: pointer;
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: #34d399;
+
+  &:hover {
+    text-decoration: underline;
+  }
+
+  .pi {
+    font-size: 0.65rem;
   }
 }
 

@@ -1,8 +1,9 @@
 import { CommonModule } from '@angular/common';
 import { ChangeDetectionStrategy, Component, computed, effect, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
-import { Router } from '@angular/router';
+import { AutoCompleteModule, type AutoCompleteCompleteEvent } from 'primeng/autocomplete';
 import { ButtonModule } from 'primeng/button';
+import { ChipModule } from 'primeng/chip';
 import { DialogModule } from 'primeng/dialog';
 import { InputTextModule } from 'primeng/inputtext';
 import { TextareaModule } from 'primeng/textarea';
@@ -10,9 +11,22 @@ import { TagModule } from 'primeng/tag';
 import { TooltipModule } from 'primeng/tooltip';
 import { SelectModule } from 'primeng/select';
 import { MultiSelectModule } from 'primeng/multiselect';
+import { TaskDialogComponent } from '../task-dialog/task-dialog.component';
 import { PyramidApiService } from '../../services/pyramid.service';
 import { WorkspaceService } from '../../services/workspace.service';
 import { TrackerStore } from '../../services/tracker-store.service';
+import {
+  appendUniqueValue,
+  buildBlockPayload,
+  buildBlockTaskChips,
+  buildSelectedBlockTaskOptions,
+  filterBlockTagSuggestions,
+  filterBlockTaskOptions,
+  removeValue,
+  resolveBlockTaskId,
+  type BlockTaskChip,
+  type BlockTaskOption,
+} from './pyramid-block-editor';
 import type {
   PyramidBlock,
   PyramidBlockComputedStatus,
@@ -41,7 +55,9 @@ const LAYER_COLORS = [
   imports: [
     CommonModule,
     FormsModule,
+    AutoCompleteModule,
     ButtonModule,
+    ChipModule,
     DialogModule,
     InputTextModule,
     TextareaModule,
@@ -49,6 +65,7 @@ const LAYER_COLORS = [
     TooltipModule,
     SelectModule,
     MultiSelectModule,
+    TaskDialogComponent,
   ],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './roadmap-pyramid.component.html',
@@ -58,7 +75,6 @@ export class RoadmapPyramidComponent {
   public readonly api = inject(PyramidApiService);
   public readonly ws = inject(WorkspaceService);
   public readonly store = inject(TrackerStore);
-  private readonly router = inject(Router);
 
   public readonly layerColors = LAYER_COLORS;
   public readonly hoveredBlockId = signal<string | null>(null);
@@ -94,9 +110,17 @@ export class RoadmapPyramidComponent {
   public readonly blockTitle = signal('');
   public readonly blockDescription = signal('');
   public readonly blockManualStatus = signal<PyramidBlockStatus>('planned');
-  public readonly blockTagsText = signal('');
   public readonly blockDependsOn = signal<string[]>([]);
-  public readonly blockTaskIdsText = signal('');
+  /** Теги/аспекты блока: чипы внутри поля + список с галочками (p-autocomplete multiple). */
+  public readonly blockTags = signal<readonly string[]>([]);
+  public readonly blockTagSuggestions = signal<string[]>([]);
+  /** Текст, набранный в поле тегов: из него создаётся новый тег. */
+  public readonly blockTagQuery = signal('');
+  /** Привязанные задачи блока: выбираются из реальных карточек пространства. */
+  public readonly blockTaskIds = signal<readonly string[]>([]);
+  public readonly blockTaskSuggestions = signal<BlockTaskOption[]>([]);
+  /** Текст в поле задач: по нему работает привязка с Enter. */
+  public readonly blockTaskQuery = signal('');
 
   public readonly manualStatusOptions: Array<{ label: string; value: PyramidBlockStatus }> = [
     { label: 'В планах', value: 'planned' },
@@ -226,6 +250,24 @@ export class RoadmapPyramidComponent {
     );
   });
 
+  /** Выбранные задачи блока с названиями из текущего пространства. */
+  public readonly blockTaskChips = computed<readonly BlockTaskChip[]>(() =>
+    buildBlockTaskChips(this.blockTaskIds(), this.store.tasks()),
+  );
+
+  /** Значение p-autocomplete для задач: выбранные карточки в форме опций списка. */
+  public readonly blockTaskSelection = computed<BlockTaskOption[]>(() =>
+    buildSelectedBlockTaskOptions(this.blockTaskChips()),
+  );
+
+  /** Можно ли создать тег из набранного текста (такого тега ещё нет). */
+  public readonly canCreateBlockTag = computed<boolean>(() => {
+    const query = this.blockTagQuery().trim().toLowerCase();
+    if (!query) return false;
+    if (this.blockTags().some((tag) => tag.toLowerCase() === query)) return false;
+    return !this.knownBlockTags().some((tag) => tag.toLowerCase() === query);
+  });
+
   constructor() {
     effect(() => {
       this.ws.current();
@@ -283,8 +325,14 @@ export class RoadmapPyramidComponent {
     this.selectedBlockId.set(blockId);
   }
 
-  public openTask(taskId: string): void {
-    void this.router.navigate(['/item', taskId]);
+  /** Карточка задачи открывается сайдбаром поверх пирамиды, не уводя со страницы. */
+  public async openTask(taskId: string): Promise<void> {
+    this.actionError.set(null);
+    await this.store.openCard(taskId);
+  }
+
+  public closeTask(): void {
+    this.store.closeCard();
   }
 
   public async quickSetStatus(block: PyramidBlock, target: PyramidBlockStatus): Promise<void> {
@@ -389,9 +437,13 @@ export class RoadmapPyramidComponent {
     this.blockTitle.set('');
     this.blockDescription.set('');
     this.blockManualStatus.set('planned');
-    this.blockTagsText.set('');
+    this.blockTags.set([]);
+    this.blockTagQuery.set('');
+    this.blockTagSuggestions.set([]);
     this.blockDependsOn.set([]);
-    this.blockTaskIdsText.set('');
+    this.blockTaskIds.set([]);
+    this.blockTaskQuery.set('');
+    this.blockTaskSuggestions.set([]);
     this.actionError.set(null);
     this.blockEditDialogVisible.set(true);
   }
@@ -402,49 +454,120 @@ export class RoadmapPyramidComponent {
     this.blockTitle.set(block.title);
     this.blockDescription.set(block.description);
     this.blockManualStatus.set(block.manualStatus);
-    this.blockTagsText.set((block.tags ?? []).join(', '));
+    this.blockTags.set([...(block.tags ?? [])]);
+    this.blockTagQuery.set('');
+    this.blockTagSuggestions.set([]);
     this.blockDependsOn.set([...block.dependsOn]);
-    this.blockTaskIdsText.set(block.taskIds.join(', '));
+    this.blockTaskIds.set([...block.taskIds]);
+    this.blockTaskQuery.set('');
+    this.blockTaskSuggestions.set([]);
     this.actionError.set(null);
     this.blockEditDialogVisible.set(true);
+  }
+
+  // ------------------------------- редактор тегов блока (p-autocomplete multiple)
+
+  /** Все известные теги: из блоков пирамиды и из реестра тегов трекера. */
+  public readonly knownBlockTags = computed<readonly string[]>(() => [
+    ...this.availableTags(),
+    ...this.store.tags().map((tag) => tag.name),
+  ]);
+
+  /** Подсказки тегов: уже встречались в пирамиде или в реестре тегов трекера. */
+  public filterBlockTagSuggestions(event: AutoCompleteCompleteEvent): void {
+    this.blockTagQuery.set(event.query);
+    this.blockTagSuggestions.set(filterBlockTagSuggestions(this.knownBlockTags(), event.query));
+  }
+
+  /** Модель p-autocomplete: массив тегов (строки). */
+  public setBlockTagSelection(value: unknown): void {
+    const list = Array.isArray(value) ? value : [];
+    const tags = list
+      .map((item) => (typeof item === 'string' ? item : ''))
+      .map((tag) => tag.trim())
+      .filter(Boolean);
+    this.blockTags.set(Array.from(new Set(tags)));
+  }
+
+  public isBlockTagSelected(tag: string): boolean {
+    return this.blockTags().includes(tag);
+  }
+
+  /** Enter и кнопка «Создать тег»: существующий тег выбирается, новый — создаётся. */
+  public attachBlockTagFromQuery(): void {
+    const query = this.blockTagQuery().trim();
+    if (!query) return;
+    const existing = this.knownBlockTags().find((tag) => tag.toLowerCase() === query.toLowerCase());
+    const tag = existing ?? query;
+    this.blockTags.update((current) => appendUniqueValue(current, tag));
+    this.blockTagQuery.set('');
+    this.blockTagSuggestions.update((list) => (list.includes(tag) ? list : [...list, tag]));
+  }
+
+  public removeBlockTag(tag: string): void {
+    this.blockTags.update((current) => removeValue(current, tag));
+  }
+
+  // ----------------------------- редактор задач блока (p-autocomplete multiple)
+
+  /** Поиск задачи по номеру или названию среди карточек пространства. */
+  public filterBlockTaskSuggestions(event: AutoCompleteCompleteEvent): void {
+    this.blockTaskQuery.set(event.query);
+    this.blockTaskSuggestions.set(filterBlockTaskOptions(this.store.tasks(), event.query));
+  }
+
+  /** Модель p-autocomplete: массив выбранных карточек-опций. */
+  public setBlockTaskSelection(value: unknown): void {
+    const list = Array.isArray(value) ? value : [];
+    const ids = list
+      .map((item) => {
+        if (typeof item === 'string') return resolveBlockTaskId(item, this.store.tasks()) ?? '';
+        return (item as BlockTaskOption | undefined)?.id ?? '';
+      })
+      .map((id) => id.trim())
+      .filter(Boolean);
+    this.blockTaskIds.set(Array.from(new Set(ids)));
+  }
+
+  public isBlockTaskSelected(taskId: string): boolean {
+    return this.blockTaskIds().includes(taskId);
+  }
+
+  /**
+   * Привязка по Enter: если в поле набран точный номер карточки,
+   * она добавляется, даже когда список подсказок не дал выбора.
+   */
+  public attachBlockTaskFromQuery(): void {
+    const resolved = resolveBlockTaskId(this.blockTaskQuery(), this.store.tasks());
+    if (!resolved) return;
+    this.blockTaskIds.update((current) => appendUniqueValue(current, resolved));
+  }
+
+  public removeBlockTask(taskId: string): void {
+    this.blockTaskIds.update((current) => removeValue(current, taskId));
   }
 
   public async saveBlock(): Promise<void> {
     const title = this.blockTitle().trim();
     if (!title || !this.blockLayerId()) return;
-    const taskIds = this.blockTaskIdsText()
-      .split(/[\s,;]+/)
-      .map((s) => s.trim())
-      .filter(Boolean);
-    const tags = this.blockTagsText()
-      .split(/[,;]+/)
-      .map((s) => s.trim())
-      .filter(Boolean);
+    const payload = buildBlockPayload({
+      layerId: this.blockLayerId(),
+      title,
+      description: this.blockDescription(),
+      manualStatus: this.blockManualStatus(),
+      tags: this.blockTags(),
+      dependsOn: this.blockDependsOn(),
+      taskIds: this.blockTaskIds(),
+    });
 
     this.saving.set(true);
     this.actionError.set(null);
     try {
       const id = this.editingBlockId();
       if (id) {
-        await this.api.updateBlock(id, {
-          layerId: this.blockLayerId(),
-          title,
-          description: this.blockDescription(),
-          manualStatus: this.blockManualStatus(),
-          tags,
-          dependsOn: this.blockDependsOn(),
-          taskIds,
-        });
+        await this.api.updateBlock(id, payload);
       } else {
-        await this.api.createBlock({
-          layerId: this.blockLayerId(),
-          title,
-          description: this.blockDescription(),
-          manualStatus: this.blockManualStatus(),
-          tags,
-          dependsOn: this.blockDependsOn(),
-          taskIds,
-        });
+        await this.api.createBlock(payload);
       }
       this.blockEditDialogVisible.set(false);
     } catch (err) {

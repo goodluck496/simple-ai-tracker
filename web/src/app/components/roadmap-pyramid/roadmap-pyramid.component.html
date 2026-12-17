@@ -1,4 +1,4 @@
-<div class="pyramid-page" [class.is-compact]="compactMode()">
+<div class="pyramid-page" [class.is-compact]="compactMode()" [attr.inert]="store.openTask() ? '' : null">
   <header class="pyramid-header">
     <div class="pyramid-header-main">
       <div class="pyramid-title-row">
@@ -542,10 +542,89 @@
       <span>Описание</span>
       <textarea pTextarea rows="3" [ngModel]="blockDescription()" (ngModelChange)="blockDescription.set($event)"></textarea>
     </label>
-    <label class="field">
-      <span>Теги / аспекты (через запятую, например: Архитектура, UI/UX, Паттерн, 3D)</span>
-      <input pInputText [ngModel]="blockTagsText()" (ngModelChange)="blockTagsText.set($event)" placeholder="Архитектура, Паттерн, UI/UX" />
-    </label>
+    <div class="field">
+      <span class="field-label">Теги / аспекты</span>
+      <p-autocomplete
+        [style]="{ width: '100%' }"
+        [multiple]="true"
+        [unique]="true"
+        [suggestions]="blockTagSuggestions()"
+        [dropdown]="true"
+        [minLength]="0"
+        [completeOnFocus]="true"
+        [showEmptyMessage]="true"
+        emptyMessage="Тег не найден"
+        appendTo="body"
+        [ngModel]="blockTags()"
+        (ngModelChange)="setBlockTagSelection($event)"
+        (completeMethod)="filterBlockTagSuggestions($event)"
+        (keydown.enter)="attachBlockTagFromQuery()"
+        placeholder="Например: Архитектура, UI/UX, Паттерн, 3D"
+      >
+        <ng-template #item let-tag>
+          <div class="chip-option" [class.is-selected]="isBlockTagSelected(tag)">
+            <span class="chip-option-box"><i class="pi pi-check"></i></span>
+            <span class="chip-option-title">{{ tag }}</span>
+          </div>
+        </ng-template>
+        <ng-template #selecteditem let-tag>
+          <p-chip
+            [label]="tag"
+            icon="pi pi-hashtag"
+            [removable]="true"
+            styleClass="block-tag-chip"
+            (onRemove)="removeBlockTag(tag)"
+          ></p-chip>
+        </ng-template>
+        <ng-template #footer>
+          @if (canCreateBlockTag()) {
+            <button type="button" class="chip-create" (mousedown)="$event.preventDefault(); attachBlockTagFromQuery()">
+              <i class="pi pi-plus"></i> Создать тег «{{ blockTagQuery().trim() }}»
+            </button>
+          }
+        </ng-template>
+      </p-autocomplete>
+    </div>
+    <div class="field">
+      <span class="field-label">Привязанные задачи ({{ blockTaskChips().length }})</span>
+      <p-autocomplete
+        [style]="{ width: '100%' }"
+        [multiple]="true"
+        [unique]="true"
+        optionLabel="label"
+        [suggestions]="blockTaskSuggestions()"
+        [dropdown]="true"
+        [minLength]="0"
+        [completeOnFocus]="true"
+        [autoOptionFocus]="true"
+        [showEmptyMessage]="true"
+        emptyMessage="Задача не найдена"
+        appendTo="body"
+        [ngModel]="blockTaskSelection()"
+        (ngModelChange)="setBlockTaskSelection($event)"
+        (completeMethod)="filterBlockTaskSuggestions($event)"
+        (keydown.enter)="attachBlockTaskFromQuery()"
+        placeholder="Номер или название задачи: SAT-104"
+      >
+        <ng-template #item let-task>
+          <div class="chip-option" [class.is-selected]="isBlockTaskSelected(task.id)">
+            <span class="chip-option-box"><i class="pi pi-check"></i></span>
+            <span class="chip-option-id">{{ task.id }}</span>
+            <span class="chip-option-title">{{ task.title }}</span>
+          </div>
+        </ng-template>
+        <ng-template #selecteditem let-task>
+          <p-chip
+            [label]="task.id"
+            [icon]="task.exists ? 'pi pi-check-square' : 'pi pi-question-circle'"
+            [removable]="true"
+            [styleClass]="task.exists ? 'block-task-chip' : 'block-task-chip block-task-chip--missing'"
+            [pTooltip]="task.exists ? task.title + ' (' + task.status + ')' : 'Задача не найдена в этом пространстве'"
+            (onRemove)="removeBlockTask(task.id)"
+          ></p-chip>
+        </ng-template>
+      </p-autocomplete>
+    </div>
     <label class="field">
       <span>Ручной статус (если нет привязанных задач)</span>
       <p-select
@@ -570,13 +649,14 @@
         appendTo="body"
       ></p-multiselect>
     </label>
-    <label class="field">
-      <span>Привязанные задачи (номера через запятую, например: SAT-104, SAT-135)</span>
-      <input pInputText [ngModel]="blockTaskIdsText()" (ngModelChange)="blockTaskIdsText.set($event)" placeholder="SAT-104, SAT-98" />
-    </label>
   </div>
   <ng-template #footer>
     <p-button label="Отмена" severity="secondary" [text]="true" (onClick)="blockEditDialogVisible.set(false)"></p-button>
     <p-button label="Сохранить" icon="pi pi-check" [loading]="saving()" (onClick)="saveBlock()"></p-button>
   </ng-template>
 </p-dialog>
+
+<!-- Карточка задачи открывается сайдбаром поверх пирамиды -->
+@if (store.openTask(); as card) {
+  <sat-task-dialog [task]="card" (closed)="closeTask()" (taskOpened)="openTask($event)"></sat-task-dialog>
+}
