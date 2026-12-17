@@ -6,6 +6,15 @@ API, MCP и воркеры используют sat_live через роль sat
 
 Команды PowerShell выполняйте по одной, при ошибке остановитесь. Целевая БД должна быть пустой. Проверьте отсутствие активных запусков, остановите все внешние процессы записи. Для уже перенесённой установки достаточно npm run docker:run.
 
+Запуск и режимы БД:
+
+- `npm run docker:run` — PostgreSQL, если установка пустая или есть маркер `data/.postgres`; иначе SQLite (одной строкой пишется, почему PostgreSQL не выбран);
+- `npm run docker:run:proxy` — то же самое, но воркер получает прокси (`HTTPS_PROXY`/`RAIP_PROXY` из окружения) для Codex CLI;
+- `npm run docker:run:postgres` — требовать PostgreSQL: без маркера при непустой установке команда останавливается и печатает шаги переноса, данные не трогает;
+- `npm run docker:run -- --sqlite` — принудительно SQLite.
+
+В режиме PostgreSQL при каждом запуске идемпотентно досоздаются роль `sat_app`, база `sat_live` и схема `default` (`provision.mjs sat_live --init`), поэтому пустой том при готовом маркере `data/.postgres` не оставляет приложение без схемы. Шаг занимает пару секунд и при уже инициализированной базе ничего не меняет.
+
 ~~~powershell
 npm run db:pg:prepare
 docker compose --profile postgres build simple-ai-tracker pg-import
