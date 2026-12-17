@@ -26,7 +26,6 @@ test('plan review approves the current proposal before creating feature children
     const settings = exampleSettings();
     settings.skillBindings = [{ skillId: 'regression-tests', roles: ['analyst'] }];
     settings.agents.push({ ...settings.agents[0], id: 'plan-reviewer', role: 'plan-reviewer' });
-    await assert.rejects(async () => await service.configure({ ...settings, pipeline: [...settings.pipeline, 'plan-reviewer'] }), /после последнего аналитика/);
     settings.pipeline.splice(1, 0, 'plan-reviewer');
     await service.configure(settings);
     const task = await app.taskService.createTask({ title: 'Feature with a reviewed split', type: 'feature', description: 'Initial requirements' });
@@ -94,6 +93,24 @@ test('automation settings allow source-based visual validation and validate prov
   assert.equal(validator.validate(config).connections[0].kind, 'ollama');
   Object.assign(config.connections[0], { apiKey: 'do-not-persist' });
   assert.throws(() => validator.validate(config), /credentials/);
+});
+
+test('automation settings keep a native CLI command only for native connections', () => {
+  const validator = new AutomationSettingsValidator();
+  const config = exampleSettings();
+  config.connections[0].nativeRunner = 'codex';
+  config.connections[0].nativeCommand = '  subcodex  ';
+  assert.equal(validator.validate(config).connections[0].nativeCommand, 'subcodex');
+  config.connections[0].nativeCommand = '   ';
+  assert.equal(validator.validate(config).connections[0].nativeCommand, undefined);
+  config.connections[0].nativeCommand = `sub${'x'.repeat(300)}`;
+  assert.throws(() => validator.validate(config), /Команда CLI/);
+  config.connections[0].nativeCommand = 'subcodex\nrm -rf /';
+  assert.throws(() => validator.validate(config), /Команда CLI/);
+  config.connections[0].nativeCommand = 'subcodex';
+  config.connections[0].kind = 'ollama'; config.connections[0].baseUrl = 'http://localhost:11434';
+  config.agents[0].runner = 'model-api';
+  assert.throws(() => validator.validate(config), /нативного подключения/);
 });
 
 test('automation settings require a single validated DeepSeek Harness profile name', () => {

@@ -288,7 +288,6 @@ export async function processStageOutcome(deps: StageOutcomeDeps, input: StageOu
     }
   } else if (outcome.verdict === AgentVerdict.ChangesRequested) {
     if (profile.role === AgentRole.Analyst) throw new TrackerError('VALIDATION_FAILED', 'Analyst must return a plan or questions.');
-    const route = PipelinePolicy.route(run.settings, run.stage)?.retry;
     const developer = PipelinePolicy.revisionStage(run.settings, run.stage, retryWriterCheck, run.feature);
     if (proposal) {
       const used = run.routeRetries?.[run.stage] ?? 0;
@@ -303,18 +302,6 @@ export async function processStageOutcome(deps: StageOutcomeDeps, input: StageOu
         updated.lastRoute = { from: run.stage, to: updated.stage, kind: 'exhausted' };
       } else {
         updated.lastRoute = { from: run.stage, to: updated.stage, kind: 'retry' };
-      }
-    } else if (route) {
-      const used = run.routeRetries?.[run.stage] ?? 0;
-      const target = run.settings.pipeline.indexOf(route.to);
-      if (used < route.limit) {
-        updated = { ...updated, stage: target, revision: run.revision + 1, routeRetries: { ...run.routeRetries, [run.stage]: used + 1 }, lastRoute: { from: run.stage, to: target, kind: 'retry' } };
-      } else {
-        const summary = `Лимит возвратов этапа ${run.stage + 1} исчерпан (${used}/${route.limit}). ${outcome.summary}`;
-        if (route.exhausted === 'ask') {
-          await deps.tasks.askQuestions({ id: taskId, questions: [`${summary.slice(0, 1200)} Как продолжить проверку?`], actor: 'agent' });
-        }
-        updated = { ...updated, status: route.exhausted === 'ask' ? RunStatus.Waiting : RunStatus.Failed, leaseToken: null, summary, lastRoute: { from: run.stage, to: run.stage, kind: 'exhausted' } };
       }
     } else {
       updated = developer < 0 ? { ...updated, status: RunStatus.Review, leaseToken: null }
@@ -441,13 +428,13 @@ export async function processStageOutcome(deps: StageOutcomeDeps, input: StageOu
       await deps.tasks.setStatus({ id: taskId, status: TaskStatus.Review, actor: 'agent' });
     }
     if (!run.settings.workflowGraph && updated.dag?.phase !== 'draft' && !(dagChildDelivery && profile.role === AgentRole.Reviewer)) {
-      const next = PipelinePolicy.passStage(run.settings, run.stage);
+      const next = run.stage + 1;
       if (run.routing && PipelinePolicy.writes(run.settings) && next >= run.settings.pipeline.length
         && (!updated.acceptance || updated.acceptance.sha !== commitSha || updated.acceptance.results.some(r => r.status === 'failed'))) {
         throw new TrackerError('VALIDATION_FAILED', 'Current commit has no passing acceptance report.');
       }
       updated = { ...updated, stage: next };
-      if (run.settings.pipelineRoutes?.length || proposal) updated.lastRoute = { from: run.stage, to: next, kind: 'pass' };
+      if (proposal) updated.lastRoute = { from: run.stage, to: next, kind: 'pass' };
       if (child && updated.stage === updated.feature?.finalDeveloperStage) updated.stage++;
       if (updated.stage >= updated.settings.pipeline.length) {
         const writes = PipelinePolicy.writes(run.settings);

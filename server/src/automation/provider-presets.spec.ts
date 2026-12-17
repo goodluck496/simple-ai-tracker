@@ -142,17 +142,12 @@ test('consolidation rewrites graph nodes, the graph library and the routing allo
   assert.deepEqual(plan.removed.map(entry => entry.id), ['a-codex']);
 });
 
-test('consolidation keeps pipeline routes and fallbacks consistent and leaves the input untouched', () => {
+test('consolidation leaves the input untouched', () => {
   const agents = [profile('a', AgentRole.Analyst, 'local', 'qwen3'), profile('a-codex', AgentRole.Analyst, 'codex', 'gpt-5'),
     profile('d', AgentRole.Developer, 'local', 'qwen3')];
-  const input = team(agents, ['a', 'd'], {
-    pipelineRoutes: [{ from: 'a-codex', passTo: 'a-codex', retry: { to: 'a-codex', limit: 1, exhausted: 'ask' } }],
-  });
+  const input = team(agents, ['a', 'd']);
   const plan = TeamConsolidation.plan(input);
-  assert.deepEqual(plan.pipelineRoutes, [{ from: 'a', passTo: 'a', retry: { to: 'a', limit: 1, exhausted: 'ask' } }]);
-  const applied = TeamConsolidation.apply(input, plan);
-  assert.deepEqual(applied.pipelineRoutes, plan.pipelineRoutes);
-  assert.equal(input.pipelineRoutes![0].from, 'a-codex', 'input settings are untouched');
+  TeamConsolidation.apply(input, plan);
   assert.deepEqual(input.agents.map(agent => agent.id), agents.map(agent => agent.id));
 });
 

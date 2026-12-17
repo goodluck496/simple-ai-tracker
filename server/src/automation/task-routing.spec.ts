@@ -30,12 +30,10 @@ test('router validates choices, preserves original settings and selects the effe
   const duplicate=decision(); duplicate.brief.criteria.push({...duplicate.brief.criteria[0]});
   assert.throws(()=>TaskRouting.parse(JSON.stringify(duplicate),config,0),/criteria/);
 });
-test('router settings reject skipped checks, missing reviewers and invalid allowlists', () => {
+test('router settings reject invalid allowlists', () => {
   const validator=new AutomationSettingsValidator(); const config=settings();
   assert.deepEqual(validator.validate(config).routingProfileIds,['alternate']);
   assert.throws(()=>validator.validate({...config,routingProfileIds:['missing']}),/профили/);
-  assert.throws(()=>validator.validate({...config,pipeline:config.pipeline.filter(id=>id!=='reviewer')}),/ревьюер/);
-  assert.throws(()=>validator.validate({...config,pipelineRoutes:[{from:'tester',passTo:null}]}),/пропуском/);
 });
 test('acceptance report cannot omit, duplicate or label automated criteria manual', () => {
   const brief=decision().brief;

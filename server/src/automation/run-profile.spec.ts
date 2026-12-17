@@ -11,8 +11,7 @@ test('future agents change during execution without restarting or overriding com
     const settings=await service.configure({...structuredClone(DEFAULT_AUTOMATION_SETTINGS),repositoryPath:'/fixture',
       connections:[{id:'n',label:'Native',kind:'native',supportsImages:false}],
       agents:(['developer','tester','reviewer'] as const).map(role=>({id:role,role,runner:'codex',connectionId:'n',model:'original',instructions:'Configured instructions'})),
-      pipeline:['developer','tester','reviewer'],checks:[{command:'node',args:['--version']}],
-      pipelineRoutes:[{from:'tester',passTo:'reviewer',retry:{to:'developer',limit:1,exhausted:'stop'}},{from:'reviewer',passTo:null}]});
+      pipeline:['developer','tester','reviewer'],checks:[{command:'node',args:['--version']}]});
     const task=await app.taskService.createTask({title:'Change profiles without losing progress'});
     await app.taskService.attachPlan({id:task.id,planContent:'# Approved plan',actor:'agent'});
     await service.enqueue(task.id);const run=(await service.claim('worker'))!;const token=run.leaseToken!;
@@ -29,7 +28,6 @@ test('future agents change during execution without restarting or overriding com
     const completed=await service.completeStage(run.id,token,{verdict:'pass',summary:'Developer completed'},`sat/${run.id}`,'a'.repeat(40));
     const nextId=completed.settings.pipeline[1];
     assert.equal(completed.settings.agents.find(a=>a.id===nextId)?.model,'new-test-model');
-    assert.equal(completed.settings.pipelineRoutes?.[0].from,nextId);
     await service.beginStage(run.id,token);
     assert.equal((await service.detail(run.id)).run.usageAttempts?.at(-1)?.model,'new-test-model');
     await assert.rejects(async ()=>await service.changeStageProfile(run.id,0,'developer','other'),/текущий или будущий/);

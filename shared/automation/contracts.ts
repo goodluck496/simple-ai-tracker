@@ -33,6 +33,8 @@ export const READ_ONLY_AGENT_ROLES: readonly AgentRole[] = [AgentRole.Router, Ag
 export const EVIDENCE_AGENT_ROLES: readonly AgentRole[] = [AgentRole.Tester, AgentRole.Reviewer, AgentRole.VisualValidator];
 export const REQUIRED_PIPELINE_ROLES: readonly AgentRole[] = [AgentRole.Developer, AgentRole.Reviewer];
 export const AUTOMATION_LIMITS = { timeoutMinutes: { min: 1, max: 240, default: 30 }, revisions: { min: 0, max: 10, default: 1 }, modelToolTurns: 40, imageBytes: 4 * 1024 * 1024, eventTextLength: 12000 } as const;
+/** Longest accepted CLI override (command name on PATH or absolute path) for a native connection, in characters. */
+export const NATIVE_COMMAND_LIMIT = 260;
 /**
  * `leaseMs` is a liveness window, not a step timeout: the worker renews it every `heartbeatMs`.
  * It must stay longer than the slowest non-agent step that blocks progress reporting — dependency
@@ -43,6 +45,12 @@ export const AUTOMATION_TIMING = { pollMs: 5000, heartbeatMs: 15000, leaseMs: 24
 
 export interface ModelConnection {
   nativeRunner?: RunnerId;
+  /**
+   * Executable that runs the native runner instead of the default CLI name
+   * (for example `subcodex`, a wrapper script that sets its own proxy environment).
+   * A bare name resolves through PATH on the worker; an absolute path must exist there.
+   */
+  nativeCommand?: string;
   id: string;
   label: string;
   kind: ProviderKind;
@@ -74,12 +82,6 @@ export interface AgentProfile {
 export interface CheckCommand { command: string; args: string[]; }
 export interface PostOperation extends CheckCommand { background?: boolean; }
 
-export interface PipelineRoute {
-  from: string;
-  passTo?: string | null;
-  retry?: { to: string; limit: number; exhausted: 'stop' | 'ask' };
-}
-
 export interface AutomationSettings {
   mcpServers?: import('./project-mcp.js').ProjectMcp[];
   skillBindings?: import('./skills.js').SkillBinding[];
@@ -96,7 +98,6 @@ export interface AutomationSettings {
   routingProfileIds?: string[];
   browser?: CheckCommand & { readyPath: string };
   pipeline: string[];
-  pipelineRoutes?: PipelineRoute[];
   workflowGraph?: import('./workflow-graph.js').WorkflowGraph;
   workflowGraphHistory?: import('./workflow-graph.js').WorkflowGraphSnapshot[];
   /** User-owned named graphs; applying one replaces the live workflowGraph and records history. */

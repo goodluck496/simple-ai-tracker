@@ -37,7 +37,7 @@ export class WorkerModelCatalog {
       } else {
       if (input.runner !== RunnerId.Codex) throw new Error('Этот CLI пока не предоставляет поддерживаемый каталог. Укажите точный ID вручную или выберите API-подключение.');
       let output: string;
-      try { output = await this.executor.run({ command: 'codex', args: ['debug', 'models'], cwd: os.homedir(),
+      try { output = await this.executor.run({ command: NativeExecutable.codex(input.connection.nativeCommand, this.environment), args: ['debug', 'models'], cwd: os.homedir(),
         signal: AbortSignal.timeout(MODEL_CATALOG_LIMITS.timeoutMs), maxOutputChars: MODEL_CATALOG_LIMITS.maxBytes }); }
       catch { throw new Error('Не удалось получить каталог Codex. Проверьте вход в Codex и поддержку команды codex debug models установленной версией CLI.'); }
       rows = this.parse(output).models; idField = 'slug'; labelField = 'display_name';

@@ -133,7 +133,7 @@ export class DoctorRepairService {
     ];
     return {
       ...settings,
-      ...(metaPipeline.length ? { pipeline: metaPipeline, pipelineRoutes: [] } : {}),
+      ...(metaPipeline.length ? { pipeline: metaPipeline } : {}),
       ...(metaGraph ? { workflowGraph: metaGraph } : {}),
     };
   }

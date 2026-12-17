@@ -207,6 +207,7 @@ function parseCliArgs() {
     all,
     autoRestart,
     discovered,
+    proxy: flags.includes('--proxy'),
   };
 }
 
@@ -262,6 +263,15 @@ async function startOneService(workspace, opts, discovery) {
     SAT_KEEP_EXISTING_HOST: opts.discovered ? '1' : undefined,
     ...(isDocker ? { SAT_MCP_COMMAND: mcpCommand, SAT_MCP_ARGS: mcpArgs } : {}),
   };
+  if (opts.proxy) {
+    // Codex запускается без shell, поэтому алиасы оболочки (например subcodex) не действуют:
+    // прокси задаётся окружению воркера и передаётся только в Codex CLI.
+    const proxy = process.env.HTTPS_PROXY ?? process.env.https_proxy ?? process.env.RAIP_PROXY;
+    if (!proxy) {
+      throw new Error('Запуск с --proxy: в окружении нет HTTPS_PROXY (или RAIP_PROXY). Определите прокси в профиле оболочки, из которой стартует воркер.');
+    }
+    env.HTTPS_PROXY = proxy;
+  }
 
   const child = spawn(process.execPath, [path.join(ROOT, 'dist', 'server', 'worker.mjs')], {
     cwd: ROOT,
@@ -282,6 +292,7 @@ async function startOneService(workspace, opts, discovery) {
     mode: isDocker ? 'docker' : 'local',
     container: isDocker ? container : undefined,
     logFile,
+    proxy: Boolean(env.HTTPS_PROXY),
     startedAt: new Date().toISOString(),
   }, null, 2));
 
@@ -436,6 +447,7 @@ async function statusService(opts) {
       console.log(`  ● ${ws.name}${label}:`);
       console.log(`      PID:          ${host.pid}${childStr}`);
       console.log(`      Режим:        ${meta?.mode ?? 'auto'}`);
+      if (meta?.proxy) console.log('      Прокси:       включён (HTTPS_PROXY → Codex CLI)');
       console.log(`      Время работы: ${uptimeStr}`);
       console.log(`      Лог:          ${path.join(host.hostDir, 'worker-service.log')}`);
     } else {
@@ -536,9 +548,9 @@ async function main() {
       break;
     default:
       console.log(`Использование:
-  node scripts/worker-service.mjs start [--workspace default] [--local]
+  node scripts/worker-service.mjs start [--workspace default] [--local] [--proxy]
   node scripts/worker-service.mjs stop [--workspace default]
-  node scripts/worker-service.mjs restart [--workspace default]
+  node scripts/worker-service.mjs restart [--workspace default] [--proxy]
   node scripts/worker-service.mjs status
   node scripts/worker-service.mjs logs [--workspace default] [--lines 50] [-f]
 `);

@@ -36,5 +36,5 @@ export function launchSettings(settings: AutomationSettings, choice = ''): Autom
   }
   // System-only workflows still need a non-empty worker stage table.
   const pipeline = profiles.size ? [...profiles] : settings.pipeline;
-  return { ...settings, workflowGraph: graph, pipeline, pipelineRoutes: [] };
+  return { ...settings, workflowGraph: graph, pipeline };
 }

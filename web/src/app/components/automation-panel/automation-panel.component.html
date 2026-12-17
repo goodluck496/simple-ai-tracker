@@ -655,8 +655,8 @@
               <h4>Маршрут запуска</h4>
             </div>
             <div class="card-body">
-              <sat-pipeline-flow [settings]="settings" [editable]="!busy" [browserEditable]="settingsScope === 'project'" (reorder)="moveStage($event.from, $event.to)"
-                (includeAgent)="toggleStage($event, true)" (createAgent)="addAgent($event)" (excludeAgent)="toggleStage($event, false)" (graphCommitted)="save()" (settingsChanged)="save()" />
+              <sat-pipeline-flow [settings]="settings" [editable]="!busy" [browserEditable]="settingsScope === 'project'"
+                (graphCommitted)="save()" (settingsChanged)="save()" />
             </div>
           </div>
 
@@ -969,8 +969,14 @@
                 } @else {
                   <div class="connection-form-row">
                     <label class="grow-field"><span>CLI подключения</span><p-select [options]="nativeRunnerOptions" optionLabel="label" optionValue="value" [ngModel]="nativeRunner(connection)" (ngModelChange)="connection.nativeRunner = $event" ariaLabel="CLI подключения" appendTo="body" /></label>
+                    @if (usesCodexCommand(connection)) {
+                      <label><span>Команда CLI</span><input pInputText [(ngModel)]="connection.nativeCommand" placeholder="subcodex" [attr.aria-label]="'Команда CLI подключения ' + connection.label" /></label>
+                    }
                   </div>
                   <p class="hint">Используется установленный CLI на компьютере worker (Codex, Claude Code, Antigravity, OpenCode).</p>
+                  @if (usesCodexCommand(connection)) {
+                    <p class="hint">Необязательно: имя команды из PATH или полный путь вместо <code>codex</code>, например обёртка <code>subcodex</code>. Обёртка задаёт своё окружение сама — воркер передаёт задаче только разрешённые переменные и не запускает shell-алиасы.</p>
+                  }
                 }
                 <div class="connection-form-flags">
                   <label class="checkbox-inline">

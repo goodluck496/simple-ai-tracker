@@ -158,7 +158,7 @@ export class RunDagService {
     const roles = PipelinePolicy.roles(settings);
     const devIdx = roles.indexOf(AgentRole.Developer, analystStage + 1);
     if (devIdx >= 0 && devIdx + 1 < settings.pipeline.length) return { stage: devIdx + 1 };
-    const next = PipelinePolicy.passStage(settings, analystStage);
+    const next = analystStage + 1;
     return { stage: Math.min(next, settings.pipeline.length) };
   }
 
@@ -199,7 +199,6 @@ export class RunDagService {
       const childSettings: AutomationSettings = {
         ...parent.settings,
         pipeline: childPipeline,
-        pipelineRoutes: undefined,
         workflowGraph: undefined,
         maxAgentCalls: remainingCalls,
       };

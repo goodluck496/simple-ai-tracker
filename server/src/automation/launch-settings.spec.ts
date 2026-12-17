@@ -28,12 +28,10 @@ const graph: WorkflowGraph = {
 
 it('SAT-154 indexes reachable profiles once across forks, fallback and cycles, independent of old stages', () => {
   for (const pipeline of [[], ['detached']]) {
-    const settings = { ...DEFAULT_AUTOMATION_SETTINGS, pipeline, workflowGraph: graph,
-      pipelineRoutes: [{ from: 'detached', passTo: null }] };
+    const settings = { ...DEFAULT_AUTOMATION_SETTINGS, pipeline, workflowGraph: graph };
     const before = structuredClone(settings);
     const run = launchSettings(settings);
     assert.deepEqual(run.pipeline, ['start', 'fallback', 'left', 'right', 'final']);
-    assert.deepEqual(run.pipelineRoutes, []);
     assert.deepEqual(settings, before);
   }
 });

@@ -64,6 +64,12 @@ test('Codex discovery preserves exact slug, hides internal models and does not r
   await assert.rejects(service.list({ connection: native, runner: RunnerId.ClaudeCode }), /вручную/);
   assert.equal(executor.calls.length, 1);
 });
+test('Codex discovery asks the configured connection command for its catalog', async () => {
+  const executor = new CatalogExecutor();
+  const service = new WorkerModelCatalog(executor);
+  await service.list({ connection: { ...native, nativeCommand: 'subcodex' }, runner: RunnerId.Codex });
+  assert.equal(executor.calls[0].command, 'subcodex'); assert.deepEqual(executor.calls[0].args, ['debug', 'models']);
+});
 test('API discovery uses worker credentials, exact model IDs and correct paths', async () => {
   const calls: { url: string; auth: string | null }[] = [];
   const request: typeof fetch = async (input, init) => {

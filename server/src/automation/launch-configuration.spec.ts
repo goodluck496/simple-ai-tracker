@@ -15,7 +15,7 @@ test('analyst-only needs a repository but no code checks; configuration failures
     const task = await app.taskService.createTask({ title: 'Analysis without plan' });
     assert.deepEqual(PipelinePolicy.configurationProblems(settings), []);
     await assert.rejects(async () => await app.automationService.enqueue(task.id, { ...settings, repositoryPath: '' }, false), /Не указана папка Git-проекта/);
-    await assert.rejects(async () => await app.automationService.enqueue(task.id, { ...settings, pipeline: [] }, false), /Не выбраны этапы/);
+    await assert.rejects(async () => await app.automationService.enqueue(task.id, { ...settings, pipeline: [] }, false), /Не настроен граф запуска/);
     await assert.rejects(async () => await app.automationService.enqueue(task.id, { ...settings, pipeline: ['analyst', 'developer'] }, false), /Для изменения кода нужны команды проверок/);
     const run = await app.automationService.enqueue(task.id, settings, false);
     assert.deepEqual(run.settings.pipeline, ['analyst']);

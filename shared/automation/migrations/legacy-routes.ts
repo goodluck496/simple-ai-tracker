@@ -28,8 +28,8 @@ export function checkNodeId(index: number): string {
 }
 
 /**
- * Deterministically converts legacy pipeline[] + pipelineRoutes[] settings into a valid WorkflowGraph.
- * Preserves check barriers, explicit passTo/retry routes, PlanReviewer loop and Local squash merge.
+ * Deterministically converts a sequential pipeline[] into a valid WorkflowGraph.
+ * Preserves check barriers, PlanReviewer loop and Local squash merge.
  */
 export function migrateLegacySettings(settings: AutomationSettings): WorkflowGraph {
   const nodes: WorkflowNode[] = [];
@@ -113,8 +113,7 @@ export function migrateLegacySettings(settings: AutomationSettings): WorkflowGra
     const checkId = checksAfterStage.get(index);
     const profile = settings.agents.find(a => a.id === settings.pipeline[index]);
     const role = profile?.role ?? AgentRole.Developer;
-    const route = PipelinePolicy.route(settings, index);
-    const passTargetIndex = PipelinePolicy.passStage(settings, index);
+    const passTargetIndex = index + 1;
     const passTargetId = passTargetIndex >= settings.pipeline.length ? reviewId : stageIds[passTargetIndex];
 
     // Forward transition (stage -> optional check -> next stage / review)
@@ -133,9 +132,7 @@ export function migrateLegacySettings(settings: AutomationSettings): WorkflowGra
         on: WorkflowEdgeTrigger.Pass,
         label: 'Проверки пройдены',
       });
-      const retryTarget = route?.retry
-        ? stageIds[settings.pipeline.indexOf(route.retry.to)]
-        : stageIds[PipelinePolicy.revisionStage(settings, index, WRITABLE_AGENT_ROLES.includes(role))];
+      const retryTarget = stageIds[PipelinePolicy.revisionStage(settings, index, WRITABLE_AGENT_ROLES.includes(role))];
       if (retryTarget) {
         edges.push({
           id: nextEdgeId('check-retry'),
@@ -143,8 +140,8 @@ export function migrateLegacySettings(settings: AutomationSettings): WorkflowGra
           to: retryTarget,
           on: WorkflowEdgeTrigger.CheckFailed,
           label: 'Исправить ошибки',
-          maxTraversals: route?.retry?.limit ?? settings.maxRevisions,
-          onExhausted: route?.retry?.exhausted === 'ask' ? WorkflowExhaustedAction.Ask : WorkflowExhaustedAction.Stop,
+          maxTraversals: settings.maxRevisions,
+          onExhausted: WorkflowExhaustedAction.Stop,
         });
       }
     } else {
@@ -168,19 +165,6 @@ export function migrateLegacySettings(settings: AutomationSettings): WorkflowGra
         maxTraversals: settings.maxRevisions,
         onExhausted: WorkflowExhaustedAction.Stop,
       });
-    } else if (route?.retry && !checkId) {
-      const retryIndex = settings.pipeline.indexOf(route.retry.to);
-      if (retryIndex >= 0) {
-        edges.push({
-          id: nextEdgeId('retry'),
-          from: fromStageId,
-          to: stageIds[retryIndex],
-          on: WorkflowEdgeTrigger.ChangesRequested,
-          label: 'На доработку',
-          maxTraversals: route.retry.limit,
-          onExhausted: route.retry.exhausted === 'ask' ? WorkflowExhaustedAction.Ask : WorkflowExhaustedAction.Stop,
-        });
-      }
     } else if (PipelinePolicy.isGate(settings, index) && !checkId) {
       const defaultTarget = PipelinePolicy.revisionStage(settings, index, false);
       if (defaultTarget >= 0) {

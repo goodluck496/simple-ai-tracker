@@ -45,6 +45,8 @@
     "worker:start": "node scripts/worker-service.mjs start",
     "worker:stop": "node scripts/worker-service.mjs stop",
     "worker:restart": "node scripts/worker-service.mjs restart",
+    "worker:start:proxy": "node scripts/worker-service.mjs start --proxy",
+    "worker:restart:proxy": "node scripts/worker-service.mjs restart --proxy",
     "worker:status": "node scripts/worker-service.mjs status",
     "worker:logs": "node scripts/worker-service.mjs logs"
   },

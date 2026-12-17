@@ -127,6 +127,50 @@ test('native adapters preserve model, prompt and native result/error envelopes',
   }
 });
 
+test('Codex CLI inherits worker proxy settings despite the task env allowlist', async () => {
+  const cwd = await mkdtemp(path.join(os.tmpdir(), 'sat-codex-proxy-'));
+  class FixtureExecutor extends ProcessExecutor {
+    public request?: ProcessRequest;
+    public override async run(request: ProcessRequest): Promise<string> {
+      if (request.command === 'codex' && request.args[0] === 'mcp') return '[]';
+      this.request = request; return '';
+    }
+  }
+  const executor = new FixtureExecutor();
+  const saved = { https: process.env.HTTPS_PROXY, httpsLower: process.env.https_proxy, http: process.env.HTTP_PROXY, no: process.env.NO_PROXY };
+  const job = { cwd, prompt: 'Прокси-задача', profile: { model: 'm' }, signal: AbortSignal.timeout(5000) } as AgentJob;
+  // `process.env` is case-insensitive on Windows, so HTTPS_PROXY and https_proxy are one variable
+  // there and the lowercase fallback is observable only on POSIX workers.
+  const caseSensitiveEnv = process.platform !== 'win32';
+  try {
+    process.env.HTTPS_PROXY = 'http://proxy.example:8080';
+    delete process.env.HTTP_PROXY; delete process.env.NO_PROXY;
+    await new NativeAgentRunner('codex', executor).run(job, () => undefined);
+    assert.equal(executor.request!.env?.HTTPS_PROXY, 'http://proxy.example:8080');
+    if (caseSensitiveEnv) {
+      assert.equal(executor.request!.env?.https_proxy, undefined);
+      delete process.env.HTTPS_PROXY;
+      process.env.https_proxy = 'http://lowercase.example:3128';
+      await new NativeAgentRunner('codex', executor).run(job, () => undefined);
+      assert.equal(executor.request!.env?.HTTPS_PROXY, 'http://lowercase.example:3128');
+      assert.equal(executor.request!.env?.https_proxy, undefined);
+      delete process.env.https_proxy;
+      process.env.HTTPS_PROXY = 'http://proxy.example:8080';
+    }
+
+    await new NativeAgentRunner('claude-code', executor).run({ ...job, prompt: 'No proxy here' }, () => undefined);
+    assert.equal(executor.request!.env?.HTTPS_PROXY, undefined);
+  } finally {
+    if (saved.https === undefined) delete process.env.HTTPS_PROXY; else process.env.HTTPS_PROXY = saved.https;
+    if (caseSensitiveEnv) {
+      if (saved.httpsLower === undefined) delete process.env.https_proxy; else process.env.https_proxy = saved.httpsLower;
+    }
+    if (saved.http === undefined) delete process.env.HTTP_PROXY; else process.env.HTTP_PROXY = saved.http;
+    if (saved.no === undefined) delete process.env.NO_PROXY; else process.env.NO_PROXY = saved.no;
+    await rm(cwd, { recursive: true, force: true });
+  }
+});
+
 test('DeepSeek Harness launches the resolved CLI with launcher flags before the task text', async () => {
   const cwd = await mkdtemp(path.join(os.tmpdir(), 'sat-dsh-runner-'));
   const dshHome = path.join(cwd, 'dsh-home');

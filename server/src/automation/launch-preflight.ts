@@ -43,6 +43,8 @@ function sanitizeConnectionForHash(conn: ModelConnection) {
     kind: conn.kind,
     baseUrl: conn.baseUrl,
     isLocal: conn.isLocal,
+    // The launched executable is part of the launch snapshot: switching it must invalidate the old one.
+    nativeCommand: conn.nativeCommand,
     authMode: (conn as unknown as Record<string, unknown>)['authMode'],
     nativeProfile: (conn as unknown as Record<string, unknown>)['nativeProfile'],
   };

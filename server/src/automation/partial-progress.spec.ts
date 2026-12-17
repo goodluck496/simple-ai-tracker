@@ -12,16 +12,15 @@ async function fixture() {
     connections: [{ id: 'native', label: 'Native', kind: 'native', supportsImages: false }],
     agents: pipeline.map(role => ({ id: role, role, runner: 'codex', connectionId: 'native', model: 'fixture', instructions: '' })),
     pipeline, checks: [{ command: 'node', args: ['--version'] }],
-    pipelineRoutes: [{ from: 'tester', retry: { to: 'developer', limit: 0, exhausted: 'ask' } }],
   };
   const task = await app.taskService.createTask({ title: 'Partial progress fixture' });
   const service = app.automationService;
   const run = await service.enqueue(task.id, settings, false);
   const token = (await service.claim('fixture'))!.leaseToken!;
   await service.checkout(run.id, token, { repositoryRoot: '/fixture', worktreePath: '/fixture-worktree', baseSha: 'a'.repeat(40), dependencyMode: 'isolated' });
-  const finish = async (verdict: AgentVerdict) => {
+  const finish = async (verdict: AgentVerdict, questions?: string[]) => {
     await service.beginStage(run.id, token);
-    return await service.completeStage(run.id, token, { verdict, summary: 'Fixture evidence' }, `sat/${run.id}`, 'b'.repeat(40));
+    return await service.completeStage(run.id, token, { verdict, summary: 'Fixture evidence', ...(questions ? { questions } : {}) }, `sat/${run.id}`, 'b'.repeat(40));
   };
   return { app, service, task, run, token, finish };
 }
@@ -31,7 +30,7 @@ test('single check retry preserves the snapshot and stops on repeated rejection 
   try {
     await assert.rejects(async () => await f.service.resume(f.run.id, undefined, undefined, false, false, true), /resumed/);
     await f.finish(AgentVerdict.Pass);
-    const waiting = await f.finish(AgentVerdict.ChangesRequested);
+    const waiting = await f.finish(AgentVerdict.Questions, ['How should we proceed?']);
     assert.equal(waiting.status, RunStatus.Waiting);
     await assert.rejects(async () => await f.service.resume(f.run.id, undefined, undefined, false, false, true), /Answer task questions/);
     const question = (await f.app.taskService.getTaskCard(f.task.id)).unansweredQuestions[0];
@@ -71,7 +70,7 @@ test('partial preview works while awaiting answers and fences continuation until
   try {
     assert.equal((await f.service.detail(f.run.id)).previewPatch.available, false);
     await f.finish(AgentVerdict.Pass);
-    await f.finish(AgentVerdict.ChangesRequested);
+    await f.finish(AgentVerdict.Questions, ['How should we proceed?']);
     assert.equal((await f.service.detail(f.run.id)).previewPatch.available, true);
     const request = await f.service.requestPreviewPatch(f.task.id, false, false, f.run.id);
     assert.equal(request.previewPatch?.head, 'b'.repeat(40));
@@ -104,7 +103,7 @@ test('manual acceptance finishes a stopped run without claiming the remaining ch
   try {
     await assert.rejects(async () => await f.service.acceptManually(f.run.id), /остановленный/);
     await f.finish(AgentVerdict.Pass);
-    await f.finish(AgentVerdict.ChangesRequested);
+    await f.finish(AgentVerdict.Questions, ['How should we proceed?']);
     await assert.rejects(async () => await f.service.acceptManually(f.run.id), /отвеченными вопросами/);
     const question = (await f.app.taskService.getTaskCard(f.task.id)).unansweredQuestions[0];
     await f.app.taskService.answerQuestions({ id: f.task.id, answers: [{ questionId: question.id, answer: 'Manually tested, works correctly.' }], actor: 'user' });

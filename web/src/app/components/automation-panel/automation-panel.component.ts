@@ -37,7 +37,7 @@ import { ProjectMcpComponent } from './project-mcp.component';
 import type { SkillSummary } from '../../../../../shared/automation/skills';
 import type { ProjectMcp } from '../../../../../shared/automation/project-mcp';
 import { AGENT_ROLES, RUNNER_IDS, DEFAULT_AUTOMATION_SETTINGS, PROVIDER_KINDS, REASONING_EFFORTS, MERGE_POLICIES,
-  AUTOMATION_LIMITS, AUTOMATION_TIMING,
+  AUTOMATION_LIMITS, AUTOMATION_TIMING, NATIVE_COMMAND_LIMIT,
   DEFAULT_SETUP_COMMAND, ProviderKind, RunnerId, AgentRole,
   type AgentRun, type AutomationSettings, type CheckCommand, type AgentProfile, type ModelConnection } from '../../../../../shared/automation/contracts';
 import { ProjectAction, ProjectRequestStatus, PROJECT_LIMITS, SETUP_PRESETS, CHECK_PRESETS, WorkerPlatform, packageScript, pnpmInstall, projectCommand,
@@ -230,13 +230,13 @@ export class AutomationPanelComponent implements OnInit {
       else this.taskDrafts.set(this.loadedTask, { settings: structuredClone(this.settings), overridden: this.taskOverridden });
     }
   }
-  private teamSignature(settings: AutomationSettings): string { return JSON.stringify([settings.agents, settings.providerPresets, settings.activePresetId, settings.routingProfileIds, settings.browser, settings.pipeline, settings.pipelineRoutes, settings.maxStageToolCalls, settings.maxAgentCalls, settings.maxInputTokens, settings.maxRunMinutes, settings.timeoutMinutes, settings.maxRevisions]); }
+  private teamSignature(settings: AutomationSettings): string { return JSON.stringify([settings.agents, settings.providerPresets, settings.activePresetId, settings.routingProfileIds, settings.browser, settings.pipeline, settings.maxStageToolCalls, settings.maxAgentCalls, settings.maxInputTokens, settings.maxRunMinutes, settings.timeoutMinutes, settings.maxRevisions]); }
   private async loadTaskTeam(id: string): Promise<void> {
     const value = await firstValueFrom(this.http.get<{ settings: AutomationSettings; overridden: boolean }>(`/api/automation/tasks/${encodeURIComponent(id)}/team`));
     if (this.settingsScope !== 'task' || id !== this.selectedTask) return;
     this.loadedTeamSignature = this.teamSignature(value.settings);
     const draft = this.taskDrafts.get(id)?.settings;
-    this.settings = structuredClone(draft ? { ...value.settings, agents: draft.agents, providerPresets: draft.providerPresets, activePresetId: draft.activePresetId, routingProfileIds: draft.routingProfileIds, browser: draft.browser, pipeline: draft.pipeline, pipelineRoutes: draft.pipelineRoutes, maxStageToolCalls: draft.maxStageToolCalls, maxAgentCalls: draft.maxAgentCalls, maxInputTokens: draft.maxInputTokens, maxRunMinutes: draft.maxRunMinutes, timeoutMinutes: draft.timeoutMinutes, maxRevisions: draft.maxRevisions } : value.settings);
+    this.settings = structuredClone(draft ? { ...value.settings, agents: draft.agents, providerPresets: draft.providerPresets, activePresetId: draft.activePresetId, routingProfileIds: draft.routingProfileIds, browser: draft.browser, pipeline: draft.pipeline, maxStageToolCalls: draft.maxStageToolCalls, maxAgentCalls: draft.maxAgentCalls, maxInputTokens: draft.maxInputTokens, maxRunMinutes: draft.maxRunMinutes, timeoutMinutes: draft.timeoutMinutes, maxRevisions: draft.maxRevisions } : value.settings);
     if (!this.presetSelection) this.presetSelection = this.settings.activePresetId ?? '';
     this.taskOverridden = value.overridden; this.loadedTask = id;
   }
@@ -282,15 +282,11 @@ export class AutomationPanelComponent implements OnInit {
   public toggleStage(id: string, selected: boolean): void {
     const index = this.settings.pipeline.indexOf(id);
     if (selected) {
-      if (index < 0) Object.assign(this.settings, PipelinePolicy.includeStage(this.settings, id));
+      if (index < 0) this.settings.pipeline = [...this.settings.pipeline, id];
       return;
     }
     if (index < 0) return;
-    const successor = this.settings.pipeline[PipelinePolicy.passStage(this.settings, index)] ?? null;
-    const pipeline = this.settings.pipeline.filter(stage => stage !== id);
-    const pipelineRoutes = this.settings.pipelineRoutes?.map(route => route.passTo === id ? { ...route, passTo: successor } : route);
-    this.settings.pipelineRoutes = PipelinePolicy.routesFor({ ...this.settings, pipelineRoutes }, pipeline);
-    this.settings.pipeline = pipeline;
+    this.settings.pipeline = this.settings.pipeline.filter(stage => stage !== id);
   }
   public get launchConfigurationProblems(): string[] {
     try {
@@ -508,7 +504,11 @@ export class AutomationPanelComponent implements OnInit {
   }
   /** Dialog drafts stay side-effect free: switching the kind only clears the draft CLI choice. */
   public draftKindChanged(connection: ModelConnection): void {
-    if (connection.kind !== ProviderKind.Native) delete connection.nativeRunner;
+    if (connection.kind !== ProviderKind.Native) { delete connection.nativeRunner; delete connection.nativeCommand; }
+  }
+  /** Codex-only field: which executable starts the CLI on the worker (`subcodex` instead of `codex`). */
+  public usesCodexCommand(connection: ModelConnection): boolean {
+    return connection.kind === ProviderKind.Native && this.nativeRunner(connection) === RunnerId.Codex;
   }
   public providerChanged(connection: ModelConnection): void {
     if (connection.kind !== ProviderKind.Native) delete connection.nativeRunner;
@@ -1041,7 +1041,10 @@ export class AutomationPanelComponent implements OnInit {
   public connectionKindLabel(kind: ProviderKind): string { return this.connectionKindLabels[kind] ?? kind; }
   public connectionKindHint(kind: ProviderKind): string { return this.providerOptions.find(option => option.value === kind)?.label ?? this.connectionKindLabel(kind); }
   public connectionEndpoint(connection: ModelConnection): string {
-    if (connection.kind === ProviderKind.Native) return `${this.runnerLabel(this.nativeRunner(connection))} CLI`;
+    if (connection.kind === ProviderKind.Native) {
+      const command = connection.nativeCommand?.trim();
+      return `${this.runnerLabel(this.nativeRunner(connection))} CLI${command ? ` · ${command}` : ''}`;
+    }
     return connection.baseUrl?.trim() || 'Адрес не задан';
   }
   public openConnectionDialog(connection?: ModelConnection): void {
@@ -1085,6 +1088,13 @@ export class AutomationPanelComponent implements OnInit {
     }
     if (credentialEnv) draft.credentialEnv = credentialEnv;
     else delete draft.credentialEnv;
+    const nativeCommand = draft.nativeCommand?.trim() ?? '';
+    if (nativeCommand.length > NATIVE_COMMAND_LIMIT || /[\u0000-\u001f\u007f]/.test(nativeCommand)) {
+      this.connectionDialogError = `Команда CLI: одна строка до ${NATIVE_COMMAND_LIMIT} символов.`;
+      return;
+    }
+    if (draft.kind === ProviderKind.Native && nativeCommand) draft.nativeCommand = nativeCommand;
+    else delete draft.nativeCommand;
     draft.label = label;
     const index = this.settings.connections.findIndex(connection => connection.id === draft.id);
     const previous = index >= 0 ? this.settings.connections[index] : null;
@@ -1236,10 +1246,6 @@ export class AutomationPanelComponent implements OnInit {
     } else if (activeId) {
       this.selectedAgentId = activeId;
     }
-  }
-  public moveStage(index: number, target: number): void {
-    if (index < 0 || index >= this.settings.pipeline.length || target < 0 || target >= this.settings.pipeline.length) return;
-    Object.assign(this.settings, PipelinePolicy.reorder(this.settings, index, target));
   }
   public roleLabel(role: AgentRole): string { return ROLE_OPTIONS.find((option) => option.value === role)?.label ?? role; }
   public profileName(agent: AgentProfile): string { return agentProfileName(agent, this.settings.agents); }
@@ -1453,7 +1459,6 @@ export class AutomationPanelComponent implements OnInit {
       return {
         workflowGraph: settings.workflowGraph ?? null,
         pipeline: settings.pipeline,
-        pipelineRoutes: settings.pipelineRoutes ?? [],
         routingProfileIds: settings.routingProfileIds ?? [],
         agents: settings.agents,
         connections: settings.connections,

@@ -309,7 +309,7 @@ export class WorkflowStageExecutionService {
         await this.deps.runs.event(
           id, 'route',
           kind === 'exhausted' ? updated.summary
-            : `Этап ${from + 1} → ${destination}. ${kind === 'retry' ? `Возврат ${updated.routeRetries?.[from]}/${PipelinePolicy.route(run.settings, from)?.retry?.limit ?? run.settings.maxRevisions}. ${processed.outcome.summary}` : 'Проверка пройдена.'}`,
+            : `Этап ${from + 1} → ${destination}. ${kind === 'retry' ? `Возврат ${updated.routeRetries?.[from]}/${run.settings.maxRevisions}. ${processed.outcome.summary}` : 'Проверка пройдена.'}`,
           now,
         );
       }

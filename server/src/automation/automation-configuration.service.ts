@@ -59,7 +59,6 @@ export class AutomationConfigurationService {
           ...(await this.settings()),
           ...(value.agents ? { agents: value.agents } : {}),
           ...(value.pipeline ? { pipeline: value.pipeline } : {}),
-          pipelineRoutes: value.pipelineRoutes ?? [],
           ...(value.routingProfileIds !== undefined ? { routingProfileIds: value.routingProfileIds } : {}),
           ...(value.providerPresets !== undefined ? { providerPresets: value.providerPresets } : {}),
           ...(value.activePresetId !== undefined ? { activePresetId: value.activePresetId } : {}),
@@ -76,7 +75,6 @@ export class AutomationConfigurationService {
           ...(checked.providerPresets ? { providerPresets: checked.providerPresets } : {}),
           ...(checked.activePresetId ? { activePresetId: checked.activePresetId } : {}),
           pipeline: checked.pipeline,
-          pipelineRoutes: checked.pipelineRoutes ?? [],
           ...(value.maxStageToolCalls !== undefined ? { maxStageToolCalls: checked.maxStageToolCalls } : {}),
           ...(value.maxAgentCalls !== undefined ? { maxAgentCalls: checked.maxAgentCalls } : {}),
           ...(value.maxInputTokens !== undefined ? { maxInputTokens: checked.maxInputTokens } : {}),
@@ -93,7 +91,6 @@ export class AutomationConfigurationService {
       settings: new AutomationSettingsValidator().validate({
         ...(await this.settings()),
         ...override,
-        ...(override ? { pipelineRoutes: override.pipelineRoutes ?? [] } : {}),
       }),
     };
   }

@@ -143,17 +143,10 @@ test('WorkflowGraphValidator flags unreachable nodes, unbounded cycles, write wi
   assert.ok(badIssues.some(i => i.code === 'MISSING_FALLBACK_NODE' && i.edgeId === 'e1'));
 });
 
-test('WorkflowMigration converts legacy pipeline, routes, PlanReviewer and Local merge into valid WorkflowGraph', () => {
+test('WorkflowMigration converts sequential pipeline, PlanReviewer and Local merge into valid WorkflowGraph', () => {
   const cases: AutomationSettings[] = [
     fixtureSettings({ pipeline: ['developer', 'reviewer'] }),
     fixtureSettings({ pipeline: ['analyst', 'plan-reviewer', 'developer', 'tester', 'reviewer'], mergePolicy: MergePolicy.Local }),
-    fixtureSettings({
-      pipeline: ['developer', 'tester', 'reviewer'],
-      pipelineRoutes: [
-        { from: 'tester', passTo: 'reviewer', retry: { to: 'developer', limit: 3, exhausted: 'ask' } },
-        { from: 'reviewer', passTo: null, retry: { to: 'developer', limit: 2, exhausted: 'stop' } },
-      ],
-    }),
     fixtureSettings({ pipeline: ['analyst'], checks: [] }),
   ];
 
@@ -166,13 +159,6 @@ test('WorkflowMigration converts legacy pipeline, routes, PlanReviewer and Local
   // Verify local merge creates squash_merge action node
   const localGraph = WorkflowMigration.fromSettings(fixtureSettings({ pipeline: ['developer', 'reviewer'], mergePolicy: MergePolicy.Local }));
   assert.ok(localGraph.nodes.some(n => n.kind === WorkflowNodeKind.Action && n.action === 'squash_merge'));
-
-  // Verify custom retry limit & exhaustion are preserved
-  const routedGraph = WorkflowMigration.fromSettings(fixtureSettings({
-    pipeline: ['developer', 'tester', 'reviewer'],
-    pipelineRoutes: [{ from: 'reviewer', retry: { to: 'developer', limit: 4, exhausted: 'ask' } }],
-  }));
-  assert.ok(routedGraph.edges.some(e => e.on === WorkflowEdgeTrigger.ChangesRequested && e.maxTraversals === 4 && e.onExhausted === WorkflowExhaustedAction.Ask));
 });
 
 test('all WORKFLOW_PRESETS produce valid graphs passing WorkflowGraphValidator', () => {
@@ -356,18 +342,6 @@ test('S1: WORKFLOW_PRESETS order, graphs, versions, legacy fromSettings and expl
     }),
     baseline.legacyCases.localFull,
   );
-  assert.deepEqual(
-    WorkflowMigration.fromSettings({
-      ...base,
-      pipeline: ['developer', 'tester', 'reviewer'],
-      pipelineRoutes: [
-        { from: 'tester', passTo: 'reviewer', retry: { to: 'developer', limit: 3, exhausted: 'ask' } },
-        { from: 'reviewer', passTo: null, retry: { to: 'developer', limit: 2, exhausted: 'stop' } },
-      ],
-    }),
-    baseline.legacyCases.customRoutes,
-  );
-
   // Explicit workflowGraph overrides legacy pipeline
   const explicitGraph = WORKFLOW_PRESETS[0].build(base);
   const resolvedExplicit = WorkflowEngine.resolveGraph({ ...base, workflowGraph: explicitGraph });

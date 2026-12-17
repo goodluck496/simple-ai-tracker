@@ -74,18 +74,11 @@ export class RunResumeService {
         throw new TrackerError('VALIDATION_FAILED', 'Invalid replacement model.');
       }
       const newId = randomUUID(), connectionId = randomUUID();
-      const rename = (value: string) => value === original.id ? newId : value;
       const settings = new AutomationSettingsValidator().validate({
         ...run.settings,
         agents: [...run.settings.agents, { ...replacement, id: newId, connectionId, model: selectedModel }],
         connections: [...run.settings.connections, { ...connection, id: connectionId }],
         pipeline: run.settings.pipeline.map((value, index) => index === stage ? newId : value),
-        pipelineRoutes: run.settings.pipelineRoutes?.map(r => ({
-          ...r,
-          from: rename(r.from),
-          passTo: typeof r.passTo === 'string' ? rename(r.passTo) : r.passTo,
-          ...(r.retry ? { retry: { ...r.retry, to: rename(r.retry.to) } } : {}),
-        })),
       });
       const now = this.deps.clock.now();
       const updated: AgentRun = {
@@ -154,15 +147,13 @@ export class RunResumeService {
         const reason = RunBudget.reason(run, Date.parse(this.deps.clock.now()), true);
         if (reason) throw new TrackerError('CONFLICT', reason);
       }
-      const retry = PipelinePolicy.route(run.settings, run.stage)?.retry;
-      const manualRetry = !retryCurrent && run.status === RunStatus.Waiting && run.lastRoute?.kind === 'exhausted' && run.lastRoute.from === run.stage && retry;
       const waitingDeveloper = run.status === RunStatus.Waiting && role && EVIDENCE_AGENT_ROLES.includes(role)
         ? Decomposition.child(run)?.developerStage ?? run.feature?.finalDeveloperStage ?? run.settings.pipeline.findIndex((aid) => run.settings.agents.find((agent) => agent.id === aid)?.role === AgentRole.Developer)
         : -1;
       const stage = reroute
         ? run.settings.pipeline.findIndex(aid => run.settings.agents.find(a => a.id === aid)?.role === AgentRole.Router)
         : retryCurrent ? run.stage
-        : repairStage ?? (manualRetry ? run.settings.pipeline.indexOf(manualRetry.to) : waitingDeveloper >= 0 ? waitingDeveloper : run.stage);
+        : repairStage ?? (waitingDeveloper >= 0 ? waitingDeveloper : run.stage);
       if (stage < 0) throw new TrackerError('CONFLICT', 'Для обновления требований нужен этап роутера. Рабочая копия сохранена.');
       let settings = run.settings;
       const repository = (value: string) => value.trim().replace(/\\/g, '/').replace(/\/$/, '');
@@ -193,18 +184,11 @@ export class RunResumeService {
         const current = settings.agents.find(agent => agent.id === settings.pipeline[stage])!;
         const profileId = randomUUID();
         const connectionId = randomUUID();
-        const rename = (aid: string) => aid === current.id ? profileId : aid;
         settings = new AutomationSettingsValidator().validate({
           ...settings,
           connections: [...settings.connections, { ...connection, id: connectionId }],
           agents: [...settings.agents, { ...replacement, model: replacementModel ?? replacement.model, id: profileId, connectionId, instructions: current.instructions }],
           pipeline: settings.pipeline.map((agentId, index) => index === stage ? profileId : agentId),
-          pipelineRoutes: settings.pipelineRoutes?.map(route => ({
-            ...route,
-            from: rename(route.from),
-            passTo: typeof route.passTo === 'string' ? rename(route.passTo) : route.passTo,
-            ...(route.retry ? { retry: { ...route.retry, to: rename(route.retry.to) } } : {}),
-          })),
         });
       }
       const updated: AgentRun = {
@@ -259,7 +243,6 @@ export class RunResumeService {
         updated.revision++;
         updated.stageMemory = undefined;
       }
-      if (manualRetry && !reroute) updated.revision++;
       if (repairStage !== undefined) {
         updated.revision++;
         updated.doctorRepair = {
@@ -278,7 +261,6 @@ export class RunResumeService {
           : retryCurrent ? `Повтор только текущей проверки: этап ${stage + 1}. При замечаниях запуск остановится для решения пользователя.`
           : refreshChecks ? 'Продолжение в прежней рабочей ветке с обновлёнными проверками проекта.'
           : repair ? 'Исправление по диагнозу Pipeline Doctor поставлено в очередь.'
-          : manualRetry ? `Пользователь продолжил доработку после исчерпания лимита. Следующий этап: ${stage + 1}.`
           : replacementProfileId === undefined ? 'Продолжение с сохранёнными настройками и checkpoint. Ожидает worker.'
           : 'Текущий этап поставлен в очередь с другим профилем агента. Рабочая ветка сохранена.',
         this.deps.clock.now(),

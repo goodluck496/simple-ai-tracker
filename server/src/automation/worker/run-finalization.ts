@@ -346,7 +346,7 @@ export async function finalizeStageAndComplete(input: FinalizeStageInput): Promi
     checks: checksEvidence.map(c => redact([c.command, ...c.args].join(' ') + ' · exit ' + c.exitCode)),
   } };
 
-  const isPipelineComplete = PipelinePolicy.passStage(run.settings, run.stage) >= run.settings.pipeline.length
+  const isPipelineComplete = run.stage + 1 >= run.settings.pipeline.length
     && outcome.verdict === AgentVerdict.Pass && !outcome.questions?.length;
   const hasCodeModifications = changedFiles.length > 0 || (WRITABLE_AGENT_ROLES as readonly string[]).includes(profile.role);
   if (!isReadOnlyStage && isPipelineComplete && hasCodeModifications && run.settings.postOperations?.length) {

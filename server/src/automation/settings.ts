@@ -1,4 +1,4 @@
-import { AGENT_ROLES, RUNNER_IDS, RunnerId, ProviderKind, PROVIDER_KINDS, REASONING_EFFORTS, MERGE_POLICIES, AUTOMATION_LIMITS, type AutomationSettings } from '../../../shared/automation/contracts.js';
+import { AGENT_ROLES, RUNNER_IDS, RunnerId, ProviderKind, PROVIDER_KINDS, REASONING_EFFORTS, MERGE_POLICIES, AUTOMATION_LIMITS, NATIVE_COMMAND_LIMIT, type AutomationSettings } from '../../../shared/automation/contracts.js';
 import { TrackerError } from '../core/errors.js';
 import { PipelinePolicy } from '../../../shared/automation/pipeline-policy.js';
 import { WorkflowGraphValidator } from '../../../shared/automation/workflow-validator.js';
@@ -81,6 +81,15 @@ export class AutomationSettingsValidator {
     }
     for (const connection of settings.connections) if (connection.nativeRunner !== undefined
       && (!RUNNER_IDS.includes(connection.nativeRunner) || connection.nativeRunner === RunnerId.ModelApi)) return fail('Invalid native runner.');
+    // A CLI override replaces the default executable of a native connection on the worker, so an
+    // endpoint connection has nothing it could replace. A blank value means "use the default CLI".
+    for (const connection of settings.connections) if (connection.nativeCommand !== undefined) {
+      if (connection.kind !== ProviderKind.Native) return fail('Команду CLI можно указать только для нативного подключения.');
+      if (typeof connection.nativeCommand !== 'string' || connection.nativeCommand.trim().length > NATIVE_COMMAND_LIMIT
+        || /[\u0000-\u001f\u007f]/.test(connection.nativeCommand)) {
+        return fail(`Команда CLI: одна строка до ${NATIVE_COMMAND_LIMIT} символов, например subcodex или /usr/local/bin/subcodex.`);
+      }
+    }
     for (const agent of settings.agents) {
       if (!agent || !text(agent.id) || !/^[\w-]+$/.test(agent.id) || profiles.has(agent.id)) return fail('Agent IDs must be unique.');
       if (agent.name !== undefined && (typeof agent.name !== 'string' || agent.name.trim().length > AGENT_PROFILE_NAME_LIMIT)) {
@@ -137,13 +146,10 @@ export class AutomationSettingsValidator {
     };
     const saboteurTypecheck = validateSaboteurCmd(settings.saboteurTypecheck, 'saboteurTypecheck');
     const saboteurTestRun = validateSaboteurCmd(settings.saboteurTestRun, 'saboteurTestRun');
-    if (settings.pipelineRoutes !== undefined && !Array.isArray(settings.pipelineRoutes)) return fail('Invalid pipeline routes.');
     if (settings.browser && (!text(settings.browser.command) || !settings.browser.command.trim() || !Array.isArray(settings.browser.args)
       || !settings.browser.args.every(text) || !/^\/(?!\/)[^\s\\]*$/.test(settings.browser.readyPath))) return fail('Invalid browser server command or readiness path.');
     const routerProblem = PipelinePolicy.routerProblem(settings);
     if (routerProblem) return fail(routerProblem);
-    const routeProblem = PipelinePolicy.routeProblem(settings);
-    if (routeProblem) return fail(routeProblem);
     let workflowGraph = settings.workflowGraph;
     if (workflowGraph !== undefined) {
       const graphIssues = WorkflowGraphValidator.validate(workflowGraph, settings).filter(issue => issue.severity === 'error');
@@ -228,7 +234,7 @@ export class AutomationSettingsValidator {
       repositoryPath: settings.repositoryPath, baseBranch: settings.baseBranch,
       ...(settings.mcpServers?.length ? { mcpServers: structuredClone(settings.mcpServers) } : {}),
       ...(settings.skillBindings?.length ? { skillBindings: settings.skillBindings.map(({ skillId, roles }) => ({skillId, roles: [...roles]})) } : {}),
-      connections: settings.connections.map(({ id, label, kind, baseUrl, credentialEnv, supportsImages, reasoningEffort, nativeRunner, isLocal }) => ({ id, label, kind, baseUrl, credentialEnv, supportsImages, reasoningEffort, ...(isLocal !== undefined ? { isLocal } : (kind === ProviderKind.Ollama ? { isLocal: true } : {})), ...(kind === ProviderKind.Native && nativeRunner ? { nativeRunner } : {}) })),
+      connections: settings.connections.map(({ id, label, kind, baseUrl, credentialEnv, supportsImages, reasoningEffort, nativeRunner, nativeCommand, isLocal }) => ({ id, label, kind, baseUrl, credentialEnv, supportsImages, reasoningEffort, ...(isLocal !== undefined ? { isLocal } : (kind === ProviderKind.Ollama ? { isLocal: true } : {})), ...(kind === ProviderKind.Native && nativeRunner ? { nativeRunner } : {}), ...(kind === ProviderKind.Native && nativeCommand?.trim() ? { nativeCommand: nativeCommand.trim() } : {}) })),
       agents: settings.agents.map(({ id, name, role, runner, connectionId, model, instructions, nativeProfile, nativeProvider, command, args }) => ({
         id, ...(name?.trim() ? { name: name.trim() } : {}), role, runner, connectionId, model, instructions, nativeProfile,
         ...(nativeProvider?.trim() ? { nativeProvider: nativeProvider.trim() } : {}), command, args,
@@ -242,9 +248,6 @@ export class AutomationSettingsValidator {
       ...(saboteurTypecheck ? { saboteurTypecheck } : {}),
       ...(saboteurTestRun ? { saboteurTestRun } : {}),
       setup: settings.setup.map(({ command, args }) => ({ command, args })), postOperations: postOperations.map(({ command, args, background }) => ({ command, args, ...(background ? { background } : {}) })), artifactPaths: settings.artifactPaths,
-      ...(settings.pipelineRoutes?.length ? { pipelineRoutes: settings.pipelineRoutes.map(({ from, passTo, retry }) => ({
-        from, passTo, ...(retry ? { retry: { to: retry.to, limit: retry.limit, exhausted: retry.exhausted } } : {}),
-      })) } : {}),
       ...(workflowGraph ? { workflowGraph } : {}),
       ...(workflowGraphHistory?.length ? { workflowGraphHistory } : {}),
       ...(workflowGraphs?.length ? { workflowGraphs } : {}),

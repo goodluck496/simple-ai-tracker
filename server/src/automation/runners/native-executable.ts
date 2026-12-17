@@ -1,9 +1,31 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { createRequire } from 'node:module';
+import { NATIVE_COMMAND_LIMIT, RunnerId } from '../../../../shared/automation/contracts.js';
+
+const CONTROL_CHARACTERS = /[\u0000-\u001f\u007f]/;
 
 /** Installed CLI entry points; does not change PATH or account configuration. */
 export class NativeExecutable {
+  /**
+   * Executable of the Codex runner: the connection override wins over `SAT_CODEX_PATH` on the
+   * worker, and both win over `codex` from PATH. A wrapper keeps charge of its own environment,
+   * because the worker passes tasks only the allowlisted variables and never a shell alias.
+   */
+  public static codex(override?: string, environment: NodeJS.ProcessEnv = process.env): string {
+    const explicit = (override ?? '').trim() || (environment.SAT_CODEX_PATH ?? '').trim();
+    if (!explicit) return RunnerId.Codex;
+    if (explicit.length > NATIVE_COMMAND_LIMIT || CONTROL_CHARACTERS.test(explicit)) {
+      throw new Error(`Команда Codex CLI должна быть одной строкой до ${NATIVE_COMMAND_LIMIT} символов.`);
+    }
+    // A bare name resolves through PATH; an explicit path must already exist on this worker.
+    if (path.isAbsolute(explicit) || /[\\/]/.test(explicit)) {
+      if (!fs.statSync(explicit, { throwIfNoEntry: false })?.isFile()) {
+        throw new Error(`Команда Codex CLI не найдена: ${explicit}. Укажите существующий исполняемый файл или имя команды из PATH.`);
+      }
+    }
+    return explicit;
+  }
   public static codegraphMcp(cwd: string, environment: NodeJS.ProcessEnv = process.env): { command: string; args: string[] } {
     const args = ['serve', '--mcp', '--path', cwd, '--no-watch'];
     if (process.platform === 'win32') {

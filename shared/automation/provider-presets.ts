@@ -1,4 +1,4 @@
-import { RunnerId, type AgentProfile, type AgentRole, type AutomationSettings, type ModelConnection, type PipelineRoute } from './contracts.js';
+import { RunnerId, type AgentProfile, type AgentRole, type AutomationSettings, type ModelConnection } from './contracts.js';
 import { WorkflowNodeKind, type WorkflowGraph } from './workflow-graph.js';
 
 /** Provider binding shared by every role of a team: connection, runner and model. */
@@ -145,7 +145,6 @@ export interface RemovedProfile {
 export interface TeamConsolidationPlan {
   agents: AgentProfile[];
   pipeline: string[];
-  pipelineRoutes?: PipelineRoute[];
   routingProfileIds?: string[];
   workflowGraph?: WorkflowGraph;
   workflowGraphs?: AutomationSettings['workflowGraphs'];
@@ -221,11 +220,6 @@ export class TeamConsolidation {
     const plan: TeamConsolidationPlan = {
       agents: keptAgents,
       pipeline: settings.pipeline.map(resolve),
-      pipelineRoutes: settings.pipelineRoutes?.map(route => ({
-        ...route, from: resolve(route.from),
-        ...(route.passTo === undefined || route.passTo === null ? {} : { passTo: resolve(route.passTo) }),
-        ...(route.retry ? { retry: { ...route.retry, to: resolve(route.retry.to) } } : {}),
-      })),
       routingProfileIds: settings.routingProfileIds?.map(resolve).filter((id, index, all) => all.indexOf(id) === index),
       workflowGraph: settings.workflowGraph ? TeamConsolidation.remapGraph(settings.workflowGraph, resolve) : undefined,
       workflowGraphs: settings.workflowGraphs?.map(entry => ({ ...entry, graph: TeamConsolidation.remapGraph(entry.graph, resolve) })),
@@ -250,7 +244,6 @@ export class TeamConsolidation {
       ...settings,
       agents: structuredClone(plan.agents),
       pipeline: [...plan.pipeline],
-      ...(plan.pipelineRoutes ? { pipelineRoutes: structuredClone(plan.pipelineRoutes) } : {}),
       ...(plan.routingProfileIds ? { routingProfileIds: [...plan.routingProfileIds] } : { routingProfileIds: undefined }),
       ...(plan.workflowGraph ? { workflowGraph: structuredClone(plan.workflowGraph) } : {}),
       ...(plan.workflowGraphs ? { workflowGraphs: structuredClone(plan.workflowGraphs) } : {}),

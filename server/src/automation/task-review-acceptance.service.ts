@@ -225,7 +225,7 @@ export class TaskReviewAcceptanceService {
         if (stage < 0) throw new TrackerError('CONFLICT', 'В запуске нет этапа для доработки.');
         await this.deps.tasks.setStatus({ id: taskId, status: TaskStatus.Ready, actor: 'user', comment: feedback.trim() });
         const pipeline = run.settings.pipeline.slice(stage);
-        const continuation = await this.deps.createRun(taskId, { ...run.settings, pipeline, pipelineRoutes: PipelinePolicy.routesFor(run.settings, pipeline) }, undefined, false);
+        const continuation = await this.deps.createRun(taskId, { ...run.settings, pipeline }, undefined, false);
         const updated = { ...continuation, restartedFromId: run.id, summary: feedback.trim(), reviewFeedback: feedback.trim() };
         await this.deps.runs.save(updated);
         await this.deps.runs.event(updated.id, 'resumed', 'Доработка ранее слитого результата от текущей базовой ветки.', this.deps.clock.now());
