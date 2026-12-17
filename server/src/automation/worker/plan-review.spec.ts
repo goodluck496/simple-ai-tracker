@@ -7,6 +7,8 @@ import { DEFAULT_AUTOMATION_SETTINGS, type AgentJob, type AgentOutcome } from '.
 import { createContainer } from '../../bootstrap/container.js';
 import { SilentLogger } from '../../core/logger.js';
 import { TrackerToolRegistry } from '../../mcp/tools.js';
+import { codeRequirements, planReviewKey } from '../automation-shared.js';
+import { guardMap, guardPlan } from '../plan-gate.js';
 import { AgentRunnerRegistry } from '../runners/registry.js';
 import { PipelineWorker } from './pipeline-worker.js';
 import { gitFixture } from './testing/git-fixture.js';
@@ -225,4 +227,56 @@ test('source map: analyst hands verified source and only relevant skills to deve
     assert.equal(result.codeMap?.references[0].line, 1);
     assert.equal(result.codeMap?.references[0].indexed, false);
   } finally { await app.close(); await fixture.dispose(); }
+});
+
+test('freshness keys: answering existing questions preserves codeRequirements and planReviewKey, new question invalidates them', async () => {
+  const app = await createContainer({ config: { dbPath: ':memory:' }, logger: new SilentLogger() });
+  try {
+    const task = await app.taskService.createTask({ title: 'Refresh token', description: 'Keep session alive' });
+    await app.taskService.askQuestions({ id: task.id, questions: ['Which timeout?'], actor: 'agent' });
+    const withOpenQuestion = await app.taskService.getTaskCard(task.id);
+    const reqBeforeAnswer = codeRequirements(withOpenQuestion);
+    const planKeyBeforeAnswer = planReviewKey(withOpenQuestion);
+
+    const questionId = withOpenQuestion.questions[0].id;
+    await app.taskService.answerQuestions({ id: task.id, answers: [{ questionId, answer: '30s' }], actor: 'user' });
+    const withAnswer = await app.taskService.getTaskCard(task.id);
+    assert.equal(codeRequirements(withAnswer), reqBeforeAnswer);
+    assert.equal(planReviewKey(withAnswer), planKeyBeforeAnswer);
+
+    await app.taskService.answerQuestions({ id: task.id, answers: [{ questionId, answer: '60s' }], actor: 'user' });
+    const withEditedAnswer = await app.taskService.getTaskCard(task.id);
+    assert.equal(codeRequirements(withEditedAnswer), reqBeforeAnswer);
+    assert.equal(planReviewKey(withEditedAnswer), planKeyBeforeAnswer);
+
+    const settings = {
+      ...DEFAULT_AUTOMATION_SETTINGS,
+      agents: [
+        { id: 'analyst', role: 'analyst' as const, runner: 'codex' as const, model: 'fixture', connectionId: 'native', instructions: '' },
+        { id: 'developer', role: 'developer' as const, runner: 'codex' as const, model: 'fixture', connectionId: 'native', instructions: '' },
+        { id: 'plan-reviewer', role: 'plan-reviewer' as const, runner: 'codex' as const, model: 'fixture', connectionId: 'native', instructions: '' },
+      ],
+      pipeline: ['analyst', 'developer'],
+    };
+    const workflowGraph = planReviewPanelPreset.build(settings);
+    const run = {
+      stage: 1,
+      settings: { ...settings, workflowGraph },
+      workflowState: { activeNodeId: 'rp-dev-exec' },
+      codeMap: { requirements: reqBeforeAnswer },
+      planGate: { approvedKey: planKeyBeforeAnswer },
+    } as Parameters<typeof guardMap>[0];
+
+    assert.doesNotThrow(() => guardMap(run, codeRequirements(withEditedAnswer)));
+    assert.doesNotThrow(() => guardPlan(run, planReviewKey(withEditedAnswer)));
+
+    await app.taskService.askQuestions({ id: task.id, questions: ['Should refresh rotate token?'], actor: 'user' });
+    const withNewQuestion = await app.taskService.getTaskCard(task.id);
+    assert.notEqual(codeRequirements(withNewQuestion), reqBeforeAnswer);
+    assert.notEqual(planReviewKey(withNewQuestion), planKeyBeforeAnswer);
+    assert.throws(() => guardMap(run, codeRequirements(withNewQuestion)), /Разработка заблокирована/);
+    assert.throws(() => guardPlan(run, planReviewKey(withNewQuestion)), /Запись заблокирована/);
+  } finally {
+    await app.close();
+  }
 });

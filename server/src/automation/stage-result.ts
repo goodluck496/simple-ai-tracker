@@ -132,6 +132,7 @@ export async function processStageOutcome(deps: StageOutcomeDeps, input: StageOu
     budgetUpdatedAt: now,
   };
   updated.budgetApproval = undefined;
+  let capturedCodeMap = false;
   if (node?.requireCodeMap && outcome.verdict === AgentVerdict.Pass) {
     if (run.planAttempt?.nodeId !== node.id || run.planAttempt.taskKey !== taskKey || !outcome.verifiedMap) {
       throw new TrackerError('CONFLICT', 'Нет проверенной карты кода для текущей версии задачи.');
@@ -139,6 +140,7 @@ export async function processStageOutcome(deps: StageOutcomeDeps, input: StageOu
     try { validateVerifiedMap(outcome.verifiedMap, run, commitSha); }
     catch (e) { throw new TrackerError('VALIDATION_FAILED', String(e)); }
     updated.codeMap = { ...outcome.verifiedMap, nodeId: node.id, taskId, requirements: codeRequirements(cardBefore) };
+    capturedCodeMap = true;
   }
   if (node?.accessMode === 'write' && run.planGate?.approvedKey && outcome.verdict === AgentVerdict.Pass) {
     const proof = outcome.verifiedPlan;
@@ -462,6 +464,9 @@ export async function processStageOutcome(deps: StageOutcomeDeps, input: StageOu
     }
   }
 
+  if (capturedCodeMap && updated.codeMap) {
+    updated.codeMap = { ...updated.codeMap, requirements: codeRequirements(await deps.tasks.getTaskCard(taskId)) };
+  }
   if (run.retryCurrentStage === run.stage) updated.retryCurrentStage = undefined;
   if (updated.status === RunStatus.Failed || updated.status === RunStatus.Review) updated = { ...updated, finishedAt: now };
 

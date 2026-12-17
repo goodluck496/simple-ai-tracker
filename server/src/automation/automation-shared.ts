@@ -101,13 +101,17 @@ export function hasActiveWorkflowGate(run: AgentRun): boolean {
   return !!graph && (isExecutableWorkflowNode(node) || isTerminalPlanGate(graph, node));
 }
 
+function questionTexts(task: TaskCard): string[] {
+  return task.questions.map(question => question.text);
+}
+
 export function codeRequirements(task: TaskCard): string {
-  return createHash('sha256').update(JSON.stringify([task.id, task.title, task.description, task.questions])).digest('hex');
+  return createHash('sha256').update(JSON.stringify([task.id, task.title, task.description, questionTexts(task)])).digest('hex');
 }
 
 export function planReviewKey(task: TaskCard): string {
   return createHash('sha256')
-    .update(JSON.stringify({ title: task.title, description: task.description, plan: task.plan?.attachmentId, questions: task.questions }))
+    .update(JSON.stringify({ title: task.title, description: task.description, plan: task.plan?.attachmentId, questions: questionTexts(task) }))
     .digest('hex');
 }
 
