@@ -3,6 +3,7 @@ import { ProviderKind, RunnerId, type ModelConnection } from '../../../../shared
 import { MODEL_CATALOG_LIMITS, type ModelCatalogInput, type ModelOption } from '../../../../shared/automation/model-catalog.js';
 import { ProcessExecutor } from '../runners/process-executor.js';
 import { NativeExecutable } from '../runners/native-executable.js';
+import { TaskEnvironment } from '../runners/task-environment.js';
 
 type CatalogRow = Record<string, unknown>;
 /** Discovery runs on the host with the same CLI login and environment as execution. */
@@ -38,6 +39,7 @@ export class WorkerModelCatalog {
       if (input.runner !== RunnerId.Codex) throw new Error('Этот CLI пока не предоставляет поддерживаемый каталог. Укажите точный ID вручную или выберите API-подключение.');
       let output: string;
       try { output = await this.executor.run({ command: NativeExecutable.codex(input.connection.nativeCommand, this.environment), args: ['debug', 'models'], cwd: os.homedir(),
+        env: TaskEnvironment.extend(TaskEnvironment.forCommand('codex', this.environment), TaskEnvironment.proxy(this.environment)),
         signal: AbortSignal.timeout(MODEL_CATALOG_LIMITS.timeoutMs), maxOutputChars: MODEL_CATALOG_LIMITS.maxBytes }); }
       catch { throw new Error('Не удалось получить каталог Codex. Проверьте вход в Codex и поддержку команды codex debug models установленной версией CLI.'); }
       rows = this.parse(output).models; idField = 'slug'; labelField = 'display_name';

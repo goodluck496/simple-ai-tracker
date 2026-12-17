@@ -131,7 +131,9 @@ test('Codex CLI inherits worker proxy settings despite the task env allowlist', 
   const cwd = await mkdtemp(path.join(os.tmpdir(), 'sat-codex-proxy-'));
   class FixtureExecutor extends ProcessExecutor {
     public request?: ProcessRequest;
+    public requests: ProcessRequest[] = [];
     public override async run(request: ProcessRequest): Promise<string> {
+      this.requests.push(request);
       if (request.command === 'codex' && request.args[0] === 'mcp') return '[]';
       this.request = request; return '';
     }
@@ -147,6 +149,9 @@ test('Codex CLI inherits worker proxy settings despite the task env allowlist', 
     delete process.env.HTTP_PROXY; delete process.env.NO_PROXY;
     await new NativeAgentRunner('codex', executor).run(job, () => undefined);
     assert.equal(executor.request!.env?.HTTPS_PROXY, 'http://proxy.example:8080');
+    // The MCP inventory also talks to the CLI, so it must reach it through the same proxy.
+    assert.equal(executor.requests[0].args[0], 'mcp');
+    assert.equal(executor.requests[0].env?.HTTPS_PROXY, 'http://proxy.example:8080');
     if (caseSensitiveEnv) {
       assert.equal(executor.request!.env?.https_proxy, undefined);
       delete process.env.HTTPS_PROXY;

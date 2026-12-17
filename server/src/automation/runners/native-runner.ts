@@ -113,7 +113,7 @@ export class NativeAgentRunner implements AgentRunner {
       // Task context is already supplied by the worker. Do not inherit unrelated
       // account-wide servers (and their large tool descriptions) in every role.
       const inventory = await this.executor.run({ command: command, args: ['mcp', 'list', '--json'], cwd: job.cwd,
-        env: TaskEnvironment.forCli(), signal: job.signal, maxOutputChars: 100000 });
+        env: TaskEnvironment.extend(TaskEnvironment.forCli(), TaskEnvironment.proxy()), signal: job.signal, maxOutputChars: 100000 });
       let servers: { name: string; enabled?: boolean; transport?: { type?: string; command?: string; url?: string } }[];
       try {
         const parsed: unknown = JSON.parse(inventory);
@@ -262,10 +262,7 @@ export class NativeAgentRunner implements AgentRunner {
       if (this.id === RunnerId.Codex) {
         // The CLI is spawned without a shell, so shell aliases (e.g. `subcodex`) never apply.
         // Corporate proxy access is configured on the worker and forwarded to Codex only.
-        for (const key of ['HTTPS_PROXY', 'HTTP_PROXY', 'NO_PROXY']) {
-          const value = process.env[key] ?? process.env[key.toLowerCase()];
-          if (value !== undefined) cliExtras[key] = value;
-        }
+        Object.assign(cliExtras, TaskEnvironment.proxy());
       }
       const credentialEnv = job.connection?.credentialEnv;
       if (credentialEnv) {

@@ -39,6 +39,9 @@ const APP_DATA_COMMANDS = new Set([
   'codex', 'claude', 'opencode', 'dsh', 'antigravity', 'agy', 'codegraph',
 ]);
 
+/** Variables forwarded to Codex CLI only; the worker sets them for proxied networks. */
+const PROXY_VARIABLES = ['HTTPS_PROXY', 'HTTP_PROXY', 'NO_PROXY'] as const;
+
 export interface TaskEnvironmentOptions {
   appData?: boolean;
   windowsLookup?: boolean;
@@ -143,6 +146,20 @@ export class TaskEnvironment {
 
   public static isHostReserved(name: string): boolean {
     return HOST_RESERVED.has(name.toUpperCase());
+  }
+
+  /**
+   * Proxy variables of the worker, normalized to uppercase. The task allowlist drops them, so a
+   * Codex CLI that reaches the network only through a proxy (a shell alias such as `subcodex`
+   * never reaches a shell-less spawn) gets them as explicit extras.
+   */
+  public static proxy(environment: NodeJS.ProcessEnv = process.env): Record<string, string> {
+    const result: Record<string, string> = {};
+    for (const key of PROXY_VARIABLES) {
+      const value = environment[key] ?? environment[key.toLowerCase()];
+      if (value !== undefined) result[key] = value;
+    }
+    return result;
   }
 
   public static readCredential(name: string, source?: NodeJS.ProcessEnv): string | undefined {

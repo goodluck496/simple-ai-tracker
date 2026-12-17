@@ -70,6 +70,12 @@ test('Codex discovery asks the configured connection command for its catalog', a
   await service.list({ connection: { ...native, nativeCommand: 'subcodex' }, runner: RunnerId.Codex });
   assert.equal(executor.calls[0].command, 'subcodex'); assert.deepEqual(executor.calls[0].args, ['debug', 'models']);
 });
+test('Codex discovery reaches the network through the worker proxy', async () => {
+  const executor = new CatalogExecutor();
+  const service = new WorkerModelCatalog(executor, fetch, { HTTPS_PROXY: 'http://proxy.example:8080', PATH: '/usr/bin' });
+  await service.list({ connection: native, runner: RunnerId.Codex });
+  assert.equal(executor.calls[0].env?.HTTPS_PROXY, 'http://proxy.example:8080');
+});
 test('API discovery uses worker credentials, exact model IDs and correct paths', async () => {
   const calls: { url: string; auth: string | null }[] = [];
   const request: typeof fetch = async (input, init) => {
