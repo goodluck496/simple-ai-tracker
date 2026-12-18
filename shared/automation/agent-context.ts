@@ -3,6 +3,7 @@ import type { StageNote } from './stage-note.js';
 
 export interface AgentContextInput {
   codeMap?: import('./code-map.js').CodeMap;
+  contextPack?: import('./context-pack.js').ContextPack;
   prompt: string;
   mode: 'session' | 'history' | 'fresh' | 'blind';
   turns?: AgentThread['turns'];

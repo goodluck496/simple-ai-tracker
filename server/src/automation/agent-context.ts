@@ -1,6 +1,7 @@
 import type { AgentOutcome, AgentRun } from '../../../shared/automation/contracts.js';
 import { MEMORY_FILE, PROMPT_PREVIEW_LIMIT, type AgentContextInput, type AgentContextSnapshot, type ImplementationReport } from '../../../shared/automation/agent-context.js';
 import type { StageNote } from '../../../shared/automation/stage-note.js';
+import { validateContextPack } from '../../../shared/automation/context-pack.js';
 import { TrackerError } from '../core/errors.js';
 import type { AgentRunRepository } from './run-repository.js';
 import { activeAgent } from './plan-gate.js';
@@ -56,7 +57,8 @@ export function buildMemory(reports: ImplementationReport[], total: number) {
 }
 
 function mapForDeveloper(run: AgentRun) {
-  return activeAgent(run)?.role === 'developer' && run.codeMap;
+  const node = activeAgent(run);
+  return node?.role === 'developer' && node.contextMode !== 'blind' && run.codeMap;
 }
 
 export class AgentContexts {
@@ -68,10 +70,18 @@ export class AgentContexts {
       || (input.turns !== undefined && !Array.isArray(input.turns)) || JSON.stringify(input.turns ?? []).length > 60000) {
       throw new TrackerError('VALIDATION_FAILED', 'Invalid agent context snapshot.');
     }
+    if (input.contextPack !== undefined) {
+      try {
+        validateContextPack(input.contextPack);
+      } catch (error) {
+        throw new TrackerError('VALIDATION_FAILED', error instanceof Error ? error.message : 'Invalid context pack.');
+      }
+    }
     const node = activeAgent(run);
+    const blind = node?.contextMode === 'blind' || input.mode === 'blind';
     const repository = run.settings.repositoryPath;
     const params = [taskId, repository];
-    const allowed = node?.contextMode !== 'blind' && input.mode !== 'blind'
+    const allowed = !blind
       && ((node?.role ?? run.settings.agents.find(a => a.id === run.settings.pipeline[run.stage])?.role) === 'developer' || node?.contextMode === 'continue');
     const rows = allowed ? (await this.runs.db.prepare(`
       SELECT report, count(*) OVER () AS total FROM agent_contexts
@@ -89,7 +99,8 @@ export class AgentContexts {
         + ' is optional historical evidence only. Consult relevant sections for prior failures or decisions. Never use past notes as proof of current behavior.';
     }
     const snapshot: AgentContextSnapshot = {
-      ...(mapForDeveloper(run) ? { codeMap: run.codeMap } : {}),
+      ...(!blind && mapForDeveloper(run) ? { codeMap: run.codeMap } : {}),
+      ...(!blind && input.contextPack ? { contextPack: input.contextPack } : {}),
       prompt: input.prompt, promptChars: input.promptChars, mode: input.mode, images: input.images,
       turns: input.turns, ...memory,
     };
