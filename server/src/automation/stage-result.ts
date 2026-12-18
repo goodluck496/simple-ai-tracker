@@ -13,6 +13,7 @@ import {
 } from '../../../shared/automation/contracts.js';
 import { RunBudget } from '../../../shared/automation/budget.js';
 import { Decomposition, type TaskDagNode } from '../../../shared/automation/decomposition.js';
+import { McpSelection, type McpSelectionSnapshot } from '../../../shared/automation/mcp-selection.js';
 import { PipelinePolicy } from '../../../shared/automation/pipeline-policy.js';
 import { TaskSize } from '../../../shared/automation/task-size.js';
 import { TaskRouting, type AcceptanceResult } from '../../../shared/automation/task-routing.js';
@@ -29,6 +30,18 @@ import { activeAgent, guardMap, guardPlan, isPlanner, planSteps } from './plan-g
 import { FeaturePlanning } from './feature-planning.js';
 import { verifyRefs } from './improvement-metrics.js';
 import type { AgentRunRepository } from './run-repository.js';
+
+/** Format readable Russian summary for run history event 'mcp-selection'. */
+function formatMcpSelectionEvent(selection: McpSelectionSnapshot): string {
+  const stageParts = selection.stages.map(stage => {
+    const servers = stage.servers.map(s => `${s.name} [${s.tools.join(', ') || 'none'}] (${s.reason}${s.mandatory ? ', обязательный' : ''})`).join(', ');
+    return `этап ${stage.stage + 1} (${stage.role}): ${servers || 'нет'}`;
+  });
+  const ignoredPart = selection.ignored.length
+    ? `; отклонено вне каталога: ${selection.ignored.map(i => `${i.server}${i.tool ? `.${i.tool}` : ''} (этап ${i.stage + 1})`).join(', ')}`
+    : '';
+  return `Выбор MCP (${selection.sourceRole}, этап ${selection.sourceStage + 1}, модель: ${selection.modelResult}): ${stageParts.length ? stageParts.join(' | ') : 'только базовые правила (MCP не выбраны)'}${ignoredPart}`;
+}
 
 /** SAT-99: план маршрута исследования рынка — это JSON, а не текст. */
 function parseResearchPlan(plan: string): unknown {
@@ -124,6 +137,20 @@ export async function processStageOutcome(deps: StageOutcomeDeps, input: StageOu
   if (run.routing && profile.role !== AgentRole.Router && run.routing.sourceDescription !== ((await deps.tasks.getTaskCard(taskId)).description ?? '')) {
     throw new TrackerError('VALIDATION_FAILED', 'Requirements changed after routing; resume the run to refresh routing in the saved worktree.');
   }
+  const mcpGraph = WorkflowEngine.resolveGraph(run.settings);
+  if (run.mcpSelection && !(profile.role === run.mcpSelection.sourceRole && run.stage === run.mcpSelection.sourceStage)) {
+    const currentCard = await deps.tasks.getTaskCard(taskId);
+    const currentReqKey = McpSelection.requirementsKey({
+      description: currentCard.description ?? '',
+      type: currentCard.type,
+      requiresManualTest: currentCard.requiresManualTest,
+      tags: currentCard.tags,
+    });
+    const currentGraphVersion = WorkflowEngine.version(mcpGraph);
+    if (run.mcpSelection.requirementsKey !== currentReqKey || run.mcpSelection.graphVersion !== currentGraphVersion) {
+      throw new TrackerError('VALIDATION_FAILED', 'Требования или граф изменились после выбора MCP; возобновите запуск для пересчёта выбора.');
+    }
+  }
 
   let updated: AgentRun = {
     ...run, planAttempt: undefined, branch, commitSha, updatedAt: now, summary: outcome.summary,
@@ -187,6 +214,40 @@ export async function processStageOutcome(deps: StageOutcomeDeps, input: StageOu
       ...(decision.estimatedFileCount !== undefined ? { estimatedFileCount: decision.estimatedFileCount } : {}),
       replacements: decision.assignments.length, criteria: decision.brief.criteria.length,
     }), now);
+  }
+
+  const mcpSeeds: string[] = [];
+  if (run.workflowState?.activeNodeId) mcpSeeds.push(run.workflowState.activeNodeId);
+  for (const fork of Object.values(run.workflowState?.parallelBranches ?? {})) {
+    mcpSeeds.push(...fork.branchNodeIds);
+  }
+  if (!mcpSeeds.length) mcpSeeds.push(mcpGraph.entryNodeId);
+  const mcpOwner = McpSelection.ownerStage(run.settings, mcpGraph, mcpSeeds);
+  if (mcpOwner && mcpOwner.role === profile.role && mcpOwner.stage === run.stage && outcome.verdict === AgentVerdict.Pass) {
+    const card = await deps.tasks.getTaskCard(taskId);
+    const requirementsKey = McpSelection.requirementsKey({
+      description: card.description ?? '',
+      type: card.type,
+      requiresManualTest: card.requiresManualTest,
+      tags: card.tags,
+    });
+    const graphVersion = WorkflowEngine.version(mcpGraph);
+    let selection: McpSelectionSnapshot;
+    try {
+      selection = McpSelection.parse(outcome.mcpSelection, {
+        settings: run.settings,
+        graph: mcpGraph,
+        seeds: mcpSeeds,
+        owner: mcpOwner,
+        requirementsKey,
+        graphVersion,
+        now,
+      });
+    } catch (error) {
+      throw new TrackerError('VALIDATION_FAILED', String(error));
+    }
+    updated.mcpSelection = selection;
+    await deps.runs.event(id, 'mcp-selection', formatMcpSelectionEvent(selection), now);
   }
 
   let writerAcceptanceFailed = false;

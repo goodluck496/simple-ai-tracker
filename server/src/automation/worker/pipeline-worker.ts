@@ -323,7 +323,7 @@ export class PipelineWorker {
           const {
             planProposal, context, relationKey, requirementsKey, key, legacyKey, sessionKey, memory,
             previous, packet, reviewImages, reviewImageData, previousScreenshots, isDesignReviewStage,
-            visualArtifacts, effectiveMcp, precedingNodes,
+            visualArtifacts, effectiveMcp, mcpReasons, mcpSelectionRequest, precedingNodes,
           } = assembled;
           let saved = await checkpoint.load([key, legacyKey], run);
           if (run.commitSha && priorSha !== run.commitSha && !saved) {
@@ -366,7 +366,8 @@ export class PipelineWorker {
             packageManager: project.packageManager, writerReportsAcceptance, repairDiagnostic,
             recoveryError: recovery?.error, browserUrl, reviewFeedback: run.reviewFeedback, reviewImages,
             overlapPreparation, trustedExecution: run.trustedExecution, effectiveMaxToolCalls, settings: run.settings,
-            planProposalFeedback: planProposal?.feedback, decompPolicy, precedingNodes, wfNode, redact, contextMode,
+            planProposalFeedback: planProposal?.feedback, decompPolicy, precedingNodes, wfNode,
+            mcpSelectionRequest, mcpSelection: run.mcpSelection, effectiveMcp, mcpReasons, redact, contextMode,
           });
 
           let outcome: AgentOutcome;

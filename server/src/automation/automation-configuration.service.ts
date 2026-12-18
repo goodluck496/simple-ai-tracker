@@ -1,6 +1,7 @@
 import type { AutomationSettings } from '../../../shared/automation/contracts.js';
 import type { LaunchPreflightReport } from '../../../shared/automation/launch-preflight.js';
 import { isProjectScript, ProjectAction } from '../../../shared/automation/project.js';
+import { McpSelection } from '../../../shared/automation/mcp-selection.js';
 import { WorkflowNodeContext } from '../../../shared/automation/workflow-prompt.js';
 import { TrackerError } from '../core/errors.js';
 import type { Repositories } from '../domain/ports.js';
@@ -108,9 +109,35 @@ export class AutomationConfigurationService {
     if (runId) {
       const run = await requireRun(this.deps.runs, this.deps.projects(), runId);
       const wfNode = WorkflowNodeContext.resolveForStage(run);
-      const mcpServers = WorkflowNodeContext.filterMcp(run.settings.mcpServers, wfNode?.mcpServers) ?? run.settings.mcpServers;
       const role = run.settings.agents.find(a => a.id === run.settings.pipeline[run.stage])?.role;
-      return PreflightChecker.check({ mcpServers, role, repositoryPath: run.settings.repositoryPath });
+      const { servers: effective, reasons } = McpSelection.effective(
+        run.settings.mcpServers,
+        run.mcpSelection,
+        run.stage,
+        wfNode,
+        role,
+      );
+      const mcpServers = effective ?? run.settings.mcpServers;
+      const report = await PreflightChecker.check({
+        mcpServers,
+        role,
+        repositoryPath: run.settings.repositoryPath,
+        includeOptional: Boolean(run.mcpSelection),
+      });
+      if (run.mcpSelection && role) {
+        report.mcpSelection = {
+          stage: run.stage,
+          role,
+          modelResult: run.mcpSelection.modelResult,
+          servers: (effective ?? []).map(server => ({
+            name: server.name,
+            tools: [...server.tools],
+            reason: reasons[server.name] ?? 'Выбран для этапа',
+            ...(server.required === true ? { mandatory: true } : {}),
+          })),
+        };
+      }
+      return report;
     }
     const settings = await this.settings();
     return PreflightChecker.check({

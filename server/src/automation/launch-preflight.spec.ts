@@ -838,3 +838,24 @@ test('SAT-164: offline worker blocks missing connection and invalid static confi
     await close();
   }
 });
+
+
+test('SAT-168: start preflight defers MCP on downstream stages until the analyst has selected them', async () => {
+  const settings = makeSettings({
+    agents: [
+      { id: 'a', role: AgentRole.Analyst, runner: RunnerId.Codex, model: 'gpt-5', connectionId: 'native', instructions: '' },
+      { id: 'd', role: AgentRole.Developer, runner: RunnerId.Codex, model: 'gpt-5', connectionId: 'native', instructions: '' },
+    ],
+    pipeline: ['a', 'd'],
+    connections: [{ id: 'native', label: 'Codex', kind: ProviderKind.Native, supportsImages: false }],
+    mcpServers: [
+      { name: 'playwright', command: 'npx', args: [], envVars: [], tools: ['snapshot'], roles: [AgentRole.Developer] },
+      { name: 'project-api', command: 'node', args: [], envVars: [], tools: ['get'], roles: [AgentRole.Developer], required: true },
+    ],
+  });
+  const report = await runLaunchPreflight({
+    task: makeTask(), settings, now: '2026-12-18T09:00:00Z', skipWorkerProbes: true,
+  });
+  assert.equal(report.ok, true);
+  assert.deepEqual(report.requiredMcps, []);
+});

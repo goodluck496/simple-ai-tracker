@@ -24,11 +24,18 @@ export interface PreflightReport {
   checkedAt: string;
   checkedServers: number;
   issues: PreflightIssue[];
+  mcpSelection?: {
+    stage: number;
+    role: AgentRole;
+    servers: { name: string; tools: string[]; reason: string; mandatory?: boolean }[];
+    modelResult?: string;
+  };
 }
 
 export interface PreflightOptions {
   mcpServers?: ProjectMcp[];
   role?: AgentRole;
+  includeOptional?: boolean;
   repositoryPath?: string;
   checkRepoPath?: boolean;
   probeHttp?: boolean;
@@ -105,7 +112,8 @@ export class PreflightChecker {
     }
 
     const applicable = (options.mcpServers ?? []).filter(server =>
-      server.required !== false && (!options.role || !server.roles || server.roles.includes(options.role)),
+      (options.includeOptional || server.required !== false)
+      && (!options.role || !server.roles || server.roles.includes(options.role)),
     );
 
     for (const server of applicable) {
