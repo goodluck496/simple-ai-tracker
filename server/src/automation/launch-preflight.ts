@@ -8,6 +8,7 @@ import type {
   LaunchPreflightProfile,
   LaunchPreflightReport,
 } from '../../../shared/automation/launch-preflight.js';
+import { McpSelection } from '../../../shared/automation/mcp-selection.js';
 import { PipelinePolicy } from '../../../shared/automation/pipeline-policy.js';
 import { ProjectAction, ProjectRequestStatus, type ProjectInput, type ProjectRequest } from '../../../shared/automation/project.js';
 import { supportsProjectMcp, type ProjectMcp } from '../../../shared/automation/project-mcp.js';
@@ -93,40 +94,7 @@ export function computeLaunchSnapshotId(input: {
 
 /** Collect all potentially reachable node IDs from graph.entryNodeId and initial state. */
 export function collectPotentialReachableNodeIds(graph: WorkflowGraph, seedIds: string[]): Set<string> {
-  const nodeMap = new Map(graph.nodes.map(n => [n.id, n]));
-  const edgesByFrom = new Map<string, WorkflowGraph['edges']>();
-  for (const edge of graph.edges) {
-    const list = edgesByFrom.get(edge.from) ?? [];
-    list.push(edge);
-    edgesByFrom.set(edge.from, list);
-  }
-
-  const reachable = new Set<string>();
-  const queue: string[] = [];
-  const enqueue = (id?: string) => {
-    if (id && !reachable.has(id) && nodeMap.has(id)) {
-      reachable.add(id);
-      queue.push(id);
-    }
-  };
-
-  enqueue(graph.entryNodeId);
-  for (const id of seedIds) enqueue(id);
-
-  for (let i = 0; i < queue.length; i++) {
-    const id = queue[i];
-    const node = nodeMap.get(id);
-    if (!node) continue;
-    if (node.kind === WorkflowNodeKind.Parallel) {
-      for (const branchId of node.branchNodeIds) enqueue(branchId);
-      if (node.joinNodeId) enqueue(node.joinNodeId);
-    }
-    for (const edge of edgesByFrom.get(id) ?? []) {
-      enqueue(edge.to);
-      if (edge.fallbackNodeId) enqueue(edge.fallbackNodeId);
-    }
-  }
-  return reachable;
+  return McpSelection.reachableNodeIds(graph, seedIds);
 }
 
 const DEPRECATED_AGY_MODELS: Record<string, string> = {
@@ -178,6 +146,7 @@ export function validateStaticLaunchGraph(
   if (initial.activeNodeId) seedIds.push(initial.activeNodeId);
   for (const fork of Object.values(initial.parallelBranches ?? {})) seedIds.push(...fork.branchNodeIds);
   const reachableIds = collectPotentialReachableNodeIds(graph, seedIds);
+  const selectionOwner = McpSelection.ownerStage(settings, graph, seedIds);
   const agentNodes = graph.nodes.filter(
     (node): node is Extract<WorkflowNode, { kind: typeof WorkflowNodeKind.Agent }> =>
       node.kind === WorkflowNodeKind.Agent && reachableIds.has(node.id),
@@ -244,7 +213,8 @@ export function validateStaticLaunchGraph(
     const profile = settings.agents.find(a => a.id === node.profileId);
     if (!profile) continue;
     const required = (WorkflowNodeContext.filterMcp(settings.mcpServers, node.mcpServers) ?? [])
-      .filter(server => server.required !== false && (!server.roles || server.roles.includes(node.role)));
+      .filter(server => (selectionOwner ? server.required === true : server.required !== false)
+        && (!server.roles || server.roles.includes(node.role)));
     if (required.length && !supportsProjectMcp(profile.runner)) {
       issues.push({
         severity: 'error',
@@ -387,6 +357,7 @@ export async function runLaunchPreflight(options: LaunchPreflightOptions): Promi
     });
   }
 
+  const selectionOwner = McpSelection.ownerStage(settings, graph, seedIds);
   const agentNodes = graph.nodes.filter(
     (node): node is Extract<WorkflowNode, { kind: typeof WorkflowNodeKind.Agent }> =>
       node.kind === WorkflowNodeKind.Agent && reachableIds.has(node.id),
@@ -493,7 +464,8 @@ export async function runLaunchPreflight(options: LaunchPreflightOptions): Promi
     const profile = settings.agents.find(a => a.id === node.profileId);
     if (!profile) continue;
     const required = (WorkflowNodeContext.filterMcp(settings.mcpServers, node.mcpServers) ?? [])
-      .filter(server => server.required !== false && (!server.roles || server.roles.includes(node.role)));
+      .filter(server => (selectionOwner ? server.required === true : server.required !== false)
+        && (!server.roles || server.roles.includes(node.role)));
     if (required.length && !supportsProjectMcp(profile.runner)) {
       issues.push({
         severity: 'error',
@@ -505,6 +477,7 @@ export async function runLaunchPreflight(options: LaunchPreflightOptions): Promi
         profileId: profile.id,
       });
     }
+    if (selectionOwner && node.id !== initial.activeNodeId) continue;
     for (const server of required) {
       const key = server.name.toLowerCase();
       let entryMcp = mcpMap.get(key);

@@ -13,6 +13,7 @@ import {
   WorkflowNodeKind,
   type WorkflowGraph,
 } from '../../../shared/automation/workflow-graph.js';
+import { McpSelection } from '../../../shared/automation/mcp-selection.js';
 import { WorkflowNodeContext } from '../../../shared/automation/workflow-prompt.js';
 
 function makeRun(workflowGraph?: WorkflowGraph): AgentRun {
@@ -116,4 +117,41 @@ test('SAT-74: WorkflowNodeContext resolves node prompt, micro-graph playbook, MC
   assert.match(promptBlock, /Сначала напиши unit-тест/);
   assert.match(promptBlock, /1\. Написать падающий тест — Создать spec/);
   assert.match(promptBlock, /2\. Реализовать фичу/);
+});
+
+
+test('SAT-168: an analyst selects only allowed MCP for the consuming stage', () => {
+  const graph: WorkflowGraph = {
+    version: 1, id: 'selection', name: 'MCP selection', entryNodeId: 'analyst',
+    nodes: [
+      { id: 'analyst', kind: WorkflowNodeKind.Agent, role: AgentRole.Analyst, profileId: 'analyst', label: 'Analyst', accessMode: 'read-only' },
+      { id: 'dev', kind: WorkflowNodeKind.Agent, role: AgentRole.Developer, profileId: 'developer', label: 'Developer', accessMode: 'write' },
+    ],
+    edges: [{ id: 'pass', from: 'analyst', to: 'dev', on: WorkflowEdgeTrigger.Pass }],
+  };
+  const { settings } = makeRun(graph);
+  settings.pipeline = ['analyst', 'developer'];
+  const owner = McpSelection.ownerStage(settings, graph);
+  assert.equal(owner?.role, AgentRole.Analyst);
+  const context = {
+    settings, graph, owner: owner!, requirementsKey: 'v1', graphVersion: 'g1', now: '2026-12-18T09:00:00Z',
+  };
+  const empty = McpSelection.parse({ version: 1, stages: [] }, context);
+  assert.equal(empty.modelResult, 'empty');
+  assert.deepEqual(McpSelection.effective(settings.mcpServers, empty, 1).servers, []);
+  assert.equal(McpSelection.parse(undefined, context).modelResult, 'missing');
+
+  const picked = McpSelection.parse({
+    version: 1,
+    stages: [{ stage: 1, reason: 'UI acceptance', servers: [
+      { name: 'playwright', tools: ['snap', 'unknown_tool'], reason: 'Screenshot' },
+      { name: 'unknown_mcp', reason: 'Not allowed' },
+    ] }],
+  }, context);
+  assert.equal(picked.ignored.length, 2);
+  const resumed = JSON.parse(JSON.stringify(picked));
+  const effective = McpSelection.effective(settings.mcpServers, resumed, 1);
+  assert.deepEqual(effective.servers?.map(server => [server.name, server.tools]), [['playwright', ['snap']]]);
+  assert.equal(effective.reasons.playwright, 'Screenshot');
+  assert.equal(McpSelection.effective(settings.mcpServers, undefined, 1).servers?.length, 2);
 });

@@ -92,6 +92,25 @@ import {
             <button type="button" [attr.aria-pressed]="showContext" (click)="showContext = true">Контекст агента</button>
           </div>
         }
+        @if (run?.mcpSelection; as selection) {
+          @if (node.id === selection.sourceNodeId) {
+            <p>MCP · @switch (selection.modelResult) {
+              @case ('provided') { Выбор сохранён }
+              @case ('empty') { Дополнительные инструменты не нужны }
+              @case ('missing') { Агент не вернул выбор }
+            }</p>
+          }
+          @for (stage of selection.stages; track stage.stage) {
+            @if (stage.nodeId === node.id) {
+              <p>{{ stage.reason }}</p>
+              <ul aria-label="Выбранные MCP">
+                @for (server of stage.servers; track server.name) {
+                  <li><strong>{{ server.name }}</strong> · {{ server.reason }}</li>
+                }
+              </ul>
+            }
+          }
+        }
         @if (showContext && node.kind === 'agent' && run) {
           <sat-agent-context [run]="run" [nodeId]="node.id" />
         } @else {

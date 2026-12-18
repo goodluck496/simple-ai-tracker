@@ -224,6 +224,7 @@ export interface AgentRun {
   userCancelledAt?: string;
   manualAcceptance?: { at: string; sha: string; stage: number };
   routing?: import('./task-routing.js').RoutingSnapshot;
+  mcpSelection?: import('./mcp-selection.js').McpSelectionSnapshot;
   routingInputDescription?: string;
   profileOverrides?: number[];
   acceptance?: { sha: string; results: import('./task-routing.js').AcceptanceResult[] };
@@ -353,6 +354,7 @@ export interface AgentOutcome {
   summary: string;
   questions?: string[];
   plan?: string;
+  mcpSelection?: import('./mcp-selection.js').McpSelectionDraft;
   /** Skill IDs that the agent actually applied during this stage (for usage metrics). */
   usedSkills?: string[];
   /** MCP tool calls observed by the worker stream during this stage. */

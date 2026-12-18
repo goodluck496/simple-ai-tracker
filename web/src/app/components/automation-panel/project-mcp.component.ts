@@ -24,7 +24,7 @@ import { McpRegistryComponent } from './mcp-registry.component';
       }
       @for (server of settings.mcpServers; track server.name) {
         <div class="row"><strong>{{server.name}}</strong><span>{{ server.url ? 'HTTP' : 'stdio' }} · {{server.tools.length ? server.tools.length + ' инстр.' : 'Инструменты не выбраны'}}</span>
-          <span>{{ server.required === false ? 'Необязательный' : 'Обязательный' }}</span>
+          <span>{{ server.required === true ? 'Обязательный' : 'По необходимости' }}</span>
           @if (profileId) {
             <span role="status">{{ profileResults[profileId + ':' + server.name] || profileState(server) }}</span>
             <p-button label="Проверить" size="small" [text]="true"
@@ -100,7 +100,7 @@ export class ProjectMcpComponent {
   editing = false;
   checking = false;
   original?: ProjectMcp;
-  required = true;
+  required = false;
   probeResourceUri = '';
   profileId = '';
   profileResults: Record<string, string> = {};
@@ -160,7 +160,7 @@ export class ProjectMcpComponent {
   usePreset(server?: ProjectMcp, source = ''): void {
     this.source = source;
     this.registryOpen = false;
-    this.required = server?.required !== false;
+    this.required = server?.required === true;
     this.probeResourceUri = server?.probeResourceUri ?? '';
     this.name = server?.name ?? ''; this.transport = server?.url ? 'HTTP' : 'stdio';
     this.url = server?.url ?? ''; this.tokenEnv = server?.url !== undefined ? server.bearerTokenEnvVar ?? '' : '';
@@ -178,7 +178,7 @@ export class ProjectMcpComponent {
   toolNames(): string[] { return this.tools.split(/[\s,]+/).filter(Boolean); }
   private value(): ProjectMcp {
     const common = {name:this.name.trim(),roles:this.original?.roles ?? [],tools:this.toolNames(),
-      ...(this.required ? {} : {required:false}),
+      required: this.required,
       ...(this.probeResourceUri.trim() ? {probeResourceUri:this.probeResourceUri.trim()} : {})};
     if (!/^[A-Za-z][\w-]*$/.test(common.name)) throw new Error('Укажите имя MCP без пробелов, например penpot-design.');
     const queryToken = this.queryTokenParameter.trim()

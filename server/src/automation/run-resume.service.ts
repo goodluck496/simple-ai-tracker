@@ -11,8 +11,10 @@ import {
 } from '../../../shared/automation/contracts.js';
 import { RUN_BUDGET_FIELDS, RunBudget } from '../../../shared/automation/budget.js';
 import { Decomposition, type TaskDagNode } from '../../../shared/automation/decomposition.js';
+import { McpSelection } from '../../../shared/automation/mcp-selection.js';
 import { PipelinePolicy } from '../../../shared/automation/pipeline-policy.js';
 import { RunPhase } from '../../../shared/automation/queue.js';
+import { WorkflowEngine } from '../../../shared/automation/workflow-engine.js';
 import { WorkflowNodeKind, WorkflowNodeStatus } from '../../../shared/automation/workflow-graph.js';
 import { TaskStatus } from '../../../shared/tasks/status.js';
 import { TrackerError } from '../core/errors.js';
@@ -130,6 +132,20 @@ export class RunResumeService {
       if ((await this.deps.runs.hasActive(run.taskId)) && run.status !== RunStatus.Waiting) throw new TrackerError('CONFLICT', 'Task already has another active run.');
       if ((await asyncList.some(run.feature?.children, async c => await this.deps.runs.hasActive(c.taskId)))) throw new TrackerError('CONFLICT', 'A child has an independent active run; stop it before resuming the feature.');
       const reroute = !!run.routing && run.routing.sourceDescription !== (task.description ?? '');
+      const resumeGraph = WorkflowEngine.resolveGraph(run.settings);
+      const currentMcpReqKey = McpSelection.requirementsKey({
+        description: task.description ?? '',
+        type: task.type,
+        requiresManualTest: task.requiresManualTest,
+        tags: task.tags,
+      });
+      const currentMcpGraphVersion = WorkflowEngine.version(resumeGraph);
+      const mcpDrift = !!run.mcpSelection && (
+        run.mcpSelection.requirementsKey !== currentMcpReqKey
+        || run.mcpSelection.graphVersion !== currentMcpGraphVersion
+      );
+      const reselectMcp = !reroute && mcpDrift;
+      const mcpOwner = McpSelection.ownerStage(run.settings, resumeGraph, [resumeGraph.entryNodeId]);
       if (reroute && run.feature) throw new TrackerError('CONFLICT', 'Изменились требования декомпозированной фичи: перепроверьте дочерние планы перед продолжением. Рабочие копии сохранены.');
       if (reroute && (replacementProfileId !== undefined || replacementModel !== undefined || retryCurrent)) {
         throw new TrackerError('CONFLICT', 'Изменились требования. Сначала используйте обычное продолжение для повторной маршрутизации.');
@@ -152,6 +168,7 @@ export class RunResumeService {
         : -1;
       const stage = reroute
         ? run.settings.pipeline.findIndex(aid => run.settings.agents.find(a => a.id === aid)?.role === AgentRole.Router)
+        : reselectMcp && mcpOwner ? mcpOwner.stage
         : retryCurrent ? run.stage
         : repairStage ?? (waitingDeveloper >= 0 ? waitingDeveloper : run.stage);
       if (stage < 0) throw new TrackerError('CONFLICT', 'Для обновления требований нужен этап роутера. Рабочая копия сохранена.');
@@ -223,6 +240,7 @@ export class RunResumeService {
       if (reroute) {
         updated.revision++;
         updated.routing = undefined;
+        updated.mcpSelection = undefined;
         updated.acceptance = undefined;
         updated.manualAcceptance = undefined;
         updated.stageMemory = undefined;
@@ -237,6 +255,17 @@ export class RunResumeService {
         updated.lastRoute = undefined;
         updated.acceptedSha = undefined;
         updated.summary = 'Требования изменились: повторная маршрутизация и анализ в сохранённой рабочей ветке.';
+      } else if (reselectMcp) {
+        updated.mcpSelection = undefined;
+        if (mcpOwner && updated.workflowState) {
+          updated.workflowState = {
+            ...updated.workflowState,
+            activeNodeId: mcpOwner.nodeId,
+            activeEdgeId: null,
+            nodeStatus: WorkflowNodeStatus.Idle,
+            nodeProgressPercent: 0,
+          };
+        }
       }
       updated.retryCurrentStage = retryCurrent ? stage : undefined;
       if (retryCurrent) {
@@ -257,7 +286,10 @@ export class RunResumeService {
       await this.deps.runs.event(
         id,
         'resumed',
-        reroute ? 'Требования изменились: запуск возвращён к роутеру. Коммиты, рабочая копия и израсходованный бюджет сохранены; прежняя приёмка сброшена.'
+        reroute ? 'Требования изменились: запуск возвращён к роутеру (выбор MCP будет пересчитан). Коммиты, рабочая копия и израсходованный бюджет сохранены; прежняя приёмка сброшена.'
+          : reselectMcp ? (mcpOwner
+            ? `Требования или граф изменились: выбор MCP сброшен для пересчёта на этапе ${mcpOwner.stage + 1} (${mcpOwner.role}).`
+            : 'Требования или граф изменились: сохранённый выбор MCP сброшен, будут применены базовые правила.')
           : retryCurrent ? `Повтор только текущей проверки: этап ${stage + 1}. При замечаниях запуск остановится для решения пользователя.`
           : refreshChecks ? 'Продолжение в прежней рабочей ветке с обновлёнными проверками проекта.'
           : repair ? 'Исправление по диагнозу Pipeline Doctor поставлено в очередь.'
