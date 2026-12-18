@@ -4,9 +4,11 @@ import {
   WRITABLE_AGENT_ROLES,
   type AgentOutcome,
   type AgentRun,
+  type AgentThread,
 } from '../../../../shared/automation/contracts.js';
 import { MEMORY_FILE, PROMPT_PREVIEW_LIMIT } from '../../../../shared/automation/agent-context.js';
 import { developerSkills } from '../../../../shared/automation/code-map.js';
+import { buildContextPack, formatContextPack, type ContextPack } from '../../../../shared/automation/context-pack.js';
 import { checkSourceDrift, verifySources } from './code-map.js';
 import { RunBudget } from '../../../../shared/automation/budget.js';
 import { StageBudget } from '../../../../shared/automation/stage-budget.js';
@@ -15,7 +17,7 @@ import { AutomationTool } from '../../../../shared/automation/protocol.js';
 import { RunPhase } from '../../../../shared/automation/queue.js';
 import type { LibrarySkill } from '../../../../shared/automation/skills.js';
 import type { StageMemory } from '../../../../shared/automation/stage-note.js';
-import type { WorkStep } from '../../../../shared/automation/work-order.js';
+import type { StageEvidence, WorkProgress, WorkStep } from '../../../../shared/automation/work-order.js';
 import { TaskRouting } from '../../../../shared/automation/task-routing.js';
 import { TokenMeter, type TokenUsage } from '../../../../shared/automation/token-usage.js';
 import type { AgentRunnerRegistry } from '../runners/registry.js';
@@ -110,15 +112,22 @@ export async function executeGuardedAgentAttempt(input: GuardedAgentAttemptInput
 
   const reason = RunBudget.reason(run, Date.now(), true);
   if (reason) throw new Error(reason);
-  await RunWorkspace.atomic(path.join(cwd, '.sat', 'work-order.json'), { workOrderKey: requirementsKey, ...JSON.parse(packet) });
+  const parsedPacket = JSON.parse(packet) as {
+    previousTurns?: AgentThread['turns'];
+    previousStage?: StageEvidence;
+    workProgress?: WorkProgress;
+  };
+  await RunWorkspace.atomic(path.join(cwd, '.sat', 'work-order.json'), { workOrderKey: requirementsKey, ...parsedPacket });
   await phase(RunPhase.Preparing, `Роль ${profile.role}: выполнение текущего плана.`);
   const thread = continuingThread(run, stageTaskId, profile);
   const sessionId = supportsSession(profile.runner) && !run.summary?.startsWith('Execution blocked')
     ? memory?.conversationId : undefined;
   const mapNode = activeAgent(run);
+  const blind = mapNode?.contextMode === 'blind';
   const captureMap = !!mapNode?.requireCodeMap;
-  const map = profile.role === 'developer' && run.codeMap?.taskId === stageTaskId ? run.codeMap : undefined;
+  const map = !blind && profile.role === 'developer' && run.codeMap?.taskId === stageTaskId ? run.codeMap : undefined;
   let guidance = '';
+  let contextPack: ContextPack | undefined;
   if (captureMap) {
     const catalog = developerSkills(run);
     guidance = '\nSOURCE DISCOVERY REQUIRED. Current source is authoritative. Use CodeGraph first when indexed, then verify exact references in this worktree. Trace entry points, callers, likely edits, tests and ONLY relevant existing implementation examples. Never use memory or docs as proof. '
@@ -127,22 +136,41 @@ export async function executeGuardedAgentAttempt(input: GuardedAgentAttemptInput
       + JSON.stringify(catalog);
   } else if (map) {
     const changed = await checkSourceDrift(map, cwd);
-    if (changed.length && !run.planGate?.completedSteps?.length) {
+    const changedSet = new Set(changed);
+    const fresh = map.references
+      .filter(ref => !changedSet.has(ref.file))
+      .map(({ file, symbol, line, kind, reason }) => ({ file, symbol, line, kind, reason }));
+    const omitted = map.references
+      .filter(ref => changedSet.has(ref.file))
+      .map(ref => `${ref.file}#${ref.symbol}`);
+    if (!fresh.length && !run.planGate?.completedSteps?.length) {
       throw new Error('Ссылки устарели. Повторите анализ исходников: ' + changed.join(', '));
     }
-    guidance = '\nVerified code references for this task. Open these source locations first. Use current source as truth. Historical plans, patterns and memory are leads only. Recheck changed files and dependencies. '
-      + JSON.stringify({ sha: map.sha, references: map.references.map(({digest, ...ref}) => ref), skills: map.skills, changed });
+    const previousChecks = parsedPacket.previousStage?.current
+      ? parsedPacket.previousStage.checks.map(check => `${[check.command, ...check.args].join(' ')} (exit ${check.exitCode})`)
+      : undefined;
+    contextPack = buildContextPack({
+      sha: map.sha,
+      references: fresh,
+      skills: map.skills,
+      decisions: run.stageMemory?.note?.findings,
+      checks: previousChecks,
+      nextStep: run.stageMemory?.note?.nextStep ?? parsedPacket.workProgress?.nextStep,
+      omitted,
+    });
+    guidance = '\n' + formatContextPack(contextPack);
   }
   const stagePrompt = prompt + guidance;
   // Soft ceiling asks the agent to finalize; the hard ceiling (with grace) stops the runner.
   const toolCallLimits = StageBudget.toolCalls(effectiveMaxToolCalls);
   const preview = redact(stagePrompt);
-  const turns = sessionId ? undefined : profile.runner === 'model-api' ? thread?.turns : JSON.parse(packet).previousTurns;
+  const turns = sessionId ? undefined : profile.runner === 'model-api' ? thread?.turns : parsedPacket.previousTurns;
   const started = await channel.call<{ attemptId?: string; memory?: string; instruction?: string }>(AutomationTool.BeginStage, {
     id: run.id, leaseToken: token, result: {
       prompt: preview.slice(0, PROMPT_PREVIEW_LIMIT), promptChars: preview.length,
-      mode: activeAgent(run)?.contextMode === 'blind' ? 'blind' : sessionId ? 'session' : turns?.length ? 'history' : 'fresh',
+      mode: blind ? 'blind' : sessionId ? 'session' : turns?.length ? 'history' : 'fresh',
       turns, images: reviewImageData.length + (visualArtifactData?.length ?? 0),
+      ...(contextPack ? { contextPack } : {}),
     },
   });
   await RunWorkspace.atomicText(path.join(cwd, MEMORY_FILE), started.memory ?? '');
