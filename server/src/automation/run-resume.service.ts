@@ -120,6 +120,28 @@ export class RunResumeService {
         && run.stage >= run.settings.pipeline.length && run.settings.mergePolicy === MergePolicy.Local;
       if (isAwaitingPlanApproval(run)) throw new TrackerError('CONFLICT', 'Согласуйте план через ручную приёмку.');
       if (run.dag?.phase === 'draft') throw new TrackerError('CONFLICT', 'Подтвердите граф подзадач (Task DAG) в карточке задачи перед запуском.');
+      if (run.dag && run.dag.phase !== 'completed') {
+        if (run.status === RunStatus.Waiting) {
+          throw new TrackerError('CONFLICT', 'Родительский запуск уже ожидает выполнения подзадач DAG.');
+        }
+        if (!RESUMABLE_RUN_STATUSES.includes(run.status)) {
+          throw new TrackerError('CONFLICT', 'Run cannot be resumed.');
+        }
+        const now = this.deps.clock.now();
+        const recovered: AgentRun = {
+          ...run,
+          status: RunStatus.Waiting,
+          leaseToken: null,
+          workerId: null,
+          leaseUntil: null,
+          finishedAt: undefined,
+          updatedAt: now,
+          summary: 'Возобновлено ожидание выполнения подзадач DAG.',
+        };
+        await this.deps.runs.save(recovered);
+        await this.deps.runs.event(id, 'resumed', recovered.summary, now);
+        return publicRun(recovered);
+      }
       if (!RESUMABLE_RUN_STATUSES.includes(run.status) && !acceptedMerge) throw new TrackerError('CONFLICT', 'Run cannot be resumed.');
       if ((await projects.hasPreviewPatch(run.id))) throw new TrackerError('CONFLICT', 'Сначала откатите патч проверки.');
       const mergeOnly = run.stage >= run.settings.pipeline.length && run.settings.mergePolicy === MergePolicy.Local;
