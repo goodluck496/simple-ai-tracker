@@ -37,14 +37,22 @@
         (onClick)="openMetaDialog()"
       ></p-button>
       <p-button
-        label="Шаблон SAT"
+        [label]="layersTopDown().length > 0 ? 'Пересобрать с агентами' : 'Построить с агентами'"
         icon="pi pi-sparkles"
-        severity="secondary"
-        [outlined]="true"
         size="small"
-        pTooltip="Загрузить / обновить полную 12-слойную пирамиду"
-        (onClick)="loadSatTemplate()"
+        pTooltip="Агенты изучат проект, зададут наводящие вопросы и построят архитектурную пирамиду этого пространства"
+        (onClick)="openGenerateDialog()"
       ></p-button>
+      @if (layersTopDown().length > 0) {
+        <p-button
+          icon="pi pi-trash"
+          severity="secondary"
+          [outlined]="true"
+          size="small"
+          pTooltip="Очистить пирамиду пространства"
+          (onClick)="resetPyramid()"
+        ></p-button>
+      }
     </div>
   </header>
 
@@ -108,7 +116,7 @@
         <input
           pInputText
           type="text"
-          placeholder="Поиск по архитектуре, библиотекам, тегам или SAT-..."
+          placeholder="Поиск по архитектуре, технологиям, тегам или ID задач..."
           [ngModel]="searchQuery()"
           (ngModelChange)="searchQuery.set($event)"
         />
@@ -148,6 +156,139 @@
     </div>
   }
 
+  @if (generation(); as gen) {
+    @if (gen.state === 'queued' || gen.state === 'running') {
+      <section class="pyramid-agent-banner pyramid-agent-banner--active">
+        <div class="agent-banner-main">
+          <i class="pi pi-spin pi-spinner agent-banner-icon"></i>
+          <div>
+            <strong>
+              {{ gen.state === 'queued' ? 'Задача построения пирамиды в очереди' : 'Агент изучает проект и формирует пирамиду...' }}
+            </strong>
+            <p>
+              @if (!gen.workerOnline) {
+                Локальный воркер сейчас не запущен — запустите воркер во вкладке «Очередь», чтобы агент начал анализ репозитория.
+              } @else {
+                Агент анализирует структуру кода, стек и задачи пространства «{{ ws.currentLabel() }}».
+              }
+            </p>
+          </div>
+        </div>
+        @if (gen.taskId) {
+          <p-button
+            [label]="'Открыть ' + gen.taskId"
+            icon="pi pi-external-link"
+            severity="secondary"
+            [outlined]="true"
+            size="small"
+            (onClick)="openTask(gen.taskId)"
+          ></p-button>
+        }
+      </section>
+    } @else if (gen.state === 'questions' && openGenerationQuestions().length > 0) {
+      <section class="pyramid-agent-banner pyramid-agent-banner--questions">
+        <div class="agent-questions-header">
+          <div class="agent-banner-main">
+            <i class="pi pi-comments agent-banner-icon"></i>
+            <div>
+              <strong>Агент изучил проект и задал уточняющие вопросы</strong>
+              <p>Ответьте на вопросы ниже, чтобы агент построил точную архитектурную пирамиду этого пространства.</p>
+            </div>
+          </div>
+          @if (gen.taskId) {
+            <p-button
+              [label]="gen.taskId"
+              icon="pi pi-external-link"
+              severity="secondary"
+              [text]="true"
+              size="small"
+              (onClick)="openTask(gen.taskId)"
+            ></p-button>
+          }
+        </div>
+        <div class="agent-questions-list">
+          @for (q of openGenerationQuestions(); track q.id; let idx = $index) {
+            <label class="agent-question-item">
+              <span class="agent-question-text">{{ idx + 1 }}. {{ q.question }}</span>
+              <textarea
+                pTextarea
+                rows="2"
+                [ngModel]="questionAnswers()[q.id] || ''"
+                (ngModelChange)="setQuestionAnswer(q.id, $event)"
+                placeholder="Ваш ответ..."
+              ></textarea>
+            </label>
+          }
+        </div>
+        <div class="agent-questions-footer">
+          <p-button
+            label="Ответить и продолжить построение"
+            icon="pi pi-send"
+            size="small"
+            [loading]="api.generating()"
+            [disabled]="!canSubmitAnswers()"
+            (onClick)="submitGenerationAnswers()"
+          ></p-button>
+        </div>
+      </section>
+    } @else if (gen.state === 'ready_to_apply' && gen.canApplyDraft) {
+      <section class="pyramid-agent-banner pyramid-agent-banner--ready">
+        <div class="agent-banner-main">
+          <i class="pi pi-check-circle agent-banner-icon"></i>
+          <div>
+            <strong>Агент подготовил архитектурную пирамиду</strong>
+            <p>Спецификация сохранена в плане задачи {{ gen.taskId }}. Примените её к текущему пространству.</p>
+          </div>
+        </div>
+        <div class="agent-banner-actions">
+          @if (gen.taskId) {
+            <p-button
+              [label]="'План ' + gen.taskId"
+              severity="secondary"
+              [outlined]="true"
+              size="small"
+              (onClick)="openTask(gen.taskId)"
+            ></p-button>
+          }
+          <p-button
+            label="Применить пирамиду"
+            icon="pi pi-check"
+            size="small"
+            [loading]="api.generating()"
+            (onClick)="applyGeneratedPyramid()"
+          ></p-button>
+        </div>
+      </section>
+    } @else if (gen.state === 'failed') {
+      <section class="pyramid-agent-banner pyramid-agent-banner--failed">
+        <div class="agent-banner-main">
+          <i class="pi pi-exclamation-circle agent-banner-icon"></i>
+          <div>
+            <strong>Построение пирамиды агентом завершилось с ошибкой</strong>
+            <p>{{ gen.summary || 'Проверьте карточку задачи и настройки воркера.' }}</p>
+          </div>
+        </div>
+        <div class="agent-banner-actions">
+          @if (gen.taskId) {
+            <p-button
+              [label]="'Открыть ' + gen.taskId"
+              severity="secondary"
+              [outlined]="true"
+              size="small"
+              (onClick)="openTask(gen.taskId)"
+            ></p-button>
+          }
+          <p-button
+            label="Повторить с агентами"
+            icon="pi pi-refresh"
+            size="small"
+            (onClick)="openGenerateDialog()"
+          ></p-button>
+        </div>
+      </section>
+    }
+  }
+
   <div class="pyramid-workspace">
     <main class="pyramid-canvas">
       @if (api.loading() && !roadmap()) {
@@ -158,16 +299,23 @@
       } @else if (layersTopDown().length === 0) {
         <div class="pyramid-empty">
           <i class="pi pi-sitemap pyramid-empty-icon"></i>
-          <h3>Пирамида пока пуста</h3>
-          <p>Добавьте слои от фундамента (стек, архитектура, UI) к целевой вершине или загрузите 12-слойный шаблон.</p>
+          <h3>Пирамида пространства «{{ ws.currentLabel() }}» пока пуста</h3>
+          <p>
+            Пирамида отражает архитектуру, стек и целевую вершину именно этого проекта.
+            Агенты могут изучить репозиторий и задачи, задать наводящие вопросы и собрать пирамиду автоматически.
+          </p>
           <div class="pyramid-empty-actions">
-            <p-button label="Создать первый слой" icon="pi pi-plus" (onClick)="openCreateLayerDialog()"></p-button>
             <p-button
-              label="Загрузить шаблон SAT (12 слоёв, Dev + 3D)"
+              label="Изучить проект и построить с агентами"
               icon="pi pi-sparkles"
+              (onClick)="openGenerateDialog()"
+            ></p-button>
+            <p-button
+              label="Создать первый слой вручную"
+              icon="pi pi-plus"
               severity="secondary"
               [outlined]="true"
-              (onClick)="loadSatTemplate()"
+              (onClick)="openCreateLayerDialog()"
             ></p-button>
           </div>
         </div>
@@ -653,6 +801,142 @@
   <ng-template #footer>
     <p-button label="Отмена" severity="secondary" [text]="true" (onClick)="blockEditDialogVisible.set(false)"></p-button>
     <p-button label="Сохранить" icon="pi pi-check" [loading]="saving()" (onClick)="saveBlock()"></p-button>
+  </ng-template>
+</p-dialog>
+
+<!-- Диалог построения пирамиды с агентами (наводящие вопросы) -->
+<p-dialog
+  header="Построение архитектурной пирамиды с агентами"
+  [visible]="generateDialogVisible()"
+  (visibleChange)="generateDialogVisible.set($event)"
+  [modal]="true"
+  [style]="{ width: '640px', maxWidth: '94vw' }"
+>
+  <div class="dialog-form">
+    <p class="generate-intro">
+      Агент изучит репозиторий и задачи пространства <strong>«{{ ws.currentLabel() }}»</strong> и соберёт пирамиду от фундамента к вершине.
+      Ответьте на наводящие вопросы ниже (можно частично — недостающее агент уточнит после анализа кода).
+    </p>
+
+    @if (generateError()) {
+      <div class="pyramid-error">
+        <i class="pi pi-exclamation-triangle"></i>
+        <span>{{ generateError() }}</span>
+      </div>
+    }
+
+    @if (generation(); as gen) {
+      @if (!gen.hasRepositoryPath || !gen.hasConfiguredAgent) {
+        <div class="generate-hint">
+          <i class="pi pi-info-circle"></i>
+          <span>
+            @if (!gen.hasRepositoryPath) {
+              Для автоматического запуска укажите папку Git-проекта в настройках автоматизации.
+            } @else {
+              В команде пространства не настроен ни один агент — добавьте агента на вкладке «Команда».
+            }
+            Вы также можете скопировать готовый промпт ниже для внешнего MCP-агента.
+          </span>
+        </div>
+      } @else if (!gen.workerOnline) {
+        <div class="generate-hint">
+          <i class="pi pi-info-circle"></i>
+          <span>
+            Локальный воркер сейчас не в сети — задача встанет в очередь и выполнится сразу после запуска воркера, либо скопируйте промпт для внешнего MCP-агента.
+          </span>
+        </div>
+      }
+    }
+
+    <label class="field">
+      <span>1. Главная цель и вершина проекта</span>
+      <textarea
+        pTextarea
+        rows="2"
+        [ngModel]="briefGoal()"
+        (ngModelChange)="briefGoal.set($event)"
+        placeholder="Каким должен стать продукт в идеале? Какой главный результат на вершине пирамиды?"
+      ></textarea>
+    </label>
+
+    <label class="field">
+      <span>2. Целевая аудитория и ключевой сценарий</span>
+      <input
+        pInputText
+        [ngModel]="briefAudience()"
+        (ngModelChange)="briefAudience.set($event)"
+        placeholder="Кто пользуется проектом и какую ключевую задачу он решает?"
+      />
+    </label>
+
+    <label class="field">
+      <span>3. Текущая стадия и ближайшие приоритеты</span>
+      <input
+        pInputText
+        [ngModel]="briefStage()"
+        (ngModelChange)="briefStage.set($event)"
+        placeholder="Например: MVP, активное развитие, рефакторинг ядра, подготовка к релизу..."
+      />
+    </label>
+
+    <label class="field">
+      <span>4. Технические ориентиры и ограничения</span>
+      <input
+        pInputText
+        [ngModel]="briefConstraints()"
+        (ngModelChange)="briefConstraints.set($event)"
+        placeholder="Ключевой стек, ограничения по инфраструктуре, что важно не забыть"
+      />
+    </label>
+
+    <label class="field">
+      <span>Глубина детализации пирамиды</span>
+      <p-select
+        [options]="depthOptions"
+        optionLabel="label"
+        optionValue="value"
+        [ngModel]="briefDepth()"
+        (ngModelChange)="briefDepth.set($event)"
+        appendTo="body"
+      ></p-select>
+    </label>
+
+    <label class="field-checkbox">
+      <p-checkbox
+        [binary]="true"
+        [ngModel]="briefAskQuestionsFirst()"
+        (ngModelChange)="briefAskQuestionsFirst.set($event)"
+      ></p-checkbox>
+      <span>Сначала изучить код и задать предметные уточняющие вопросы перед финальной сборкой</span>
+    </label>
+
+    <label class="field">
+      <span>Дополнительные заметки (опционально)</span>
+      <textarea
+        pTextarea
+        rows="2"
+        [ngModel]="briefNotes()"
+        (ngModelChange)="briefNotes.set($event)"
+        placeholder="Любые акценты, модули или бизнес-требования..."
+      ></textarea>
+    </label>
+  </div>
+  <ng-template #footer>
+    <p-button
+      [label]="promptCopied() ? 'Промпт скопирован' : 'Промпт для MCP-агента'"
+      [icon]="promptCopied() ? 'pi pi-check' : 'pi pi-copy'"
+      severity="secondary"
+      [outlined]="true"
+      (onClick)="copyExternalAgentPrompt()"
+    ></p-button>
+    <p-button label="Отмена" severity="secondary" [text]="true" (onClick)="generateDialogVisible.set(false)"></p-button>
+    <p-button
+      label="Запустить агента"
+      icon="pi pi-sparkles"
+      [loading]="api.generating()"
+      [disabled]="generation() !== null && (!generation()!.hasRepositoryPath || !generation()!.hasConfiguredAgent)"
+      (onClick)="startAgentGeneration()"
+    ></p-button>
   </ng-template>
 </p-dialog>
 

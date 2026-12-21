@@ -13,6 +13,7 @@ import { checkSourceDrift, verifySources } from './code-map.js';
 import { RunBudget } from '../../../../shared/automation/budget.js';
 import { StageBudget } from '../../../../shared/automation/stage-budget.js';
 import { Milestones, type Milestone } from '../../../../shared/automation/milestones.js';
+import { OBSERVER_LIMITS, ObserverProtocol } from '../../../../shared/automation/observer.js';
 import { AutomationTool } from '../../../../shared/automation/protocol.js';
 import { RunPhase } from '../../../../shared/automation/queue.js';
 import type { LibrarySkill } from '../../../../shared/automation/skills.js';
@@ -30,6 +31,7 @@ import { continuingThread, supportsSession } from '../agent-thread.js';
 import { activeAgent, isPlanner, planSteps } from '../plan-gate.js';
 import { StageJournal } from './stage-journal.js';
 import { StageMilestones } from './stage-milestones.js';
+import { StageObserver, type ObserverAssessor } from './stage-observer.js';
 import { parseAgentOutcome } from './stage-prompt.js';
 
 /** The checklist list is bounded, so the returned verdict text is bounded too. */
@@ -42,6 +44,22 @@ function workOrderMilestones(packet: string): Milestone[] {
     return Milestones.fromSteps(value.workOrder?.steps ?? []);
   } catch {
     return [];
+  }
+}
+
+function observerTaskSummary(packet: string): string {
+  try {
+    const parsed = JSON.parse(packet) as { task?: { id?: string; title?: string; description?: string; questions?: unknown } };
+    const task = parsed.task;
+    if (!task) return '';
+    return JSON.stringify({
+      id: task.id,
+      title: task.title,
+      description: typeof task.description === 'string' ? task.description.slice(0, 2500) : '',
+      questions: task.questions,
+    }).slice(0, 4000);
+  } catch {
+    return '';
   }
 }
 
@@ -77,6 +95,8 @@ export interface GuardedAgentAttemptInput {
   readonly visualArtifactData?: string[];
   readonly hasDoctorRepair: boolean;
   readonly hasRecovery: boolean;
+  readonly observerRedInterrupts?: number;
+  readonly observerAssessor?: ObserverAssessor;
   readonly hasChannelError: () => boolean;
   readonly controller: AbortController;
   readonly phase: (value: RunPhase, text: string) => Promise<void>;
@@ -96,7 +116,7 @@ export interface GuardedAgentAttemptInput {
 }
 
 export type GuardedAgentAttemptResult =
-  | { readonly recovered: true; readonly recoveryError: string }
+  | { readonly recovered: true; readonly recoveryError: string; readonly observerRedInterrupt?: boolean }
   | { readonly recovered: false; readonly outcome: AgentOutcome; readonly saved: StageResult; readonly priorStatus: string };
 
 export async function executeGuardedAgentAttempt(input: GuardedAgentAttemptInput): Promise<GuardedAgentAttemptResult> {
@@ -104,7 +124,7 @@ export async function executeGuardedAgentAttempt(input: GuardedAgentAttemptInput
     channel, registry, token, profile, connection, stageSettings, stageTaskId, worktree, cwd, prompt, packet, isReadOnlyStage = false,
     requirementsKey, baseline, key, sessionKey, memory, priorSha, priorFingerprint, checkpoint,
     needsPreparation, overlapPreparation, writerReportsAcceptance, effectiveMaxToolCalls,
-    reviewImageData, visualArtifactData, hasDoctorRepair, hasRecovery, hasChannelError, controller,
+    reviewImageData, visualArtifactData, hasDoctorRepair, hasRecovery, observerRedInterrupts = 0, observerAssessor, hasChannelError, controller,
     phase, progress, redact, armBudget, clearBudget, setBudgetError, setPreparationError,
     setRun, setMetering, getMetering, reportUsage, prepareStage, guardGit, git,
   } = input;
@@ -181,9 +201,42 @@ export async function executeGuardedAgentAttempt(input: GuardedAgentAttemptInput
   let usageComplete = false;
   let recoveringAgentCall = false;
   let pendingPreparation: Promise<void> | undefined;
+  const agentAbort = new AbortController();
+  const forwardAbort = () => agentAbort.abort();
+  if (controller.signal.aborted) agentAbort.abort();
+  else controller.signal.addEventListener('abort', forwardAbort, { once: true });
+
+  const observerConfig = !isReadOnlyStage && WRITABLE_AGENT_ROLES.includes(profile.role)
+    ? stageSettings.observerAgent : undefined;
+  const observerConnection = observerConfig?.enabled
+    ? stageSettings.connections.find(c => c.id === observerConfig.connectionId) : undefined;
+  const observer = observerConfig?.enabled && observerConnection
+    ? new StageObserver({
+      runId: run.id,
+      cwd,
+      settings: stageSettings,
+      config: observerConfig,
+      connection: observerConnection,
+      taskSummary: observerTaskSummary(packet),
+      milestones: workOrderMilestones(packet),
+      runSignal: controller.signal,
+      git,
+      progress,
+      redact,
+      onRecord: async record => {
+        await channel.call(AutomationTool.StageObserver, { id: run.id, leaseToken: token, record }).catch(() => {});
+      },
+      onRedInterrupt: () => {
+        agentAbort.abort();
+      },
+      assessor: observerAssessor,
+    })
+    : undefined;
+
   const journal = new StageJournal(cwd, sessionKey, async update => {
     const result = JSON.parse(redact(JSON.stringify(update)));
     await channel.call(AutomationTool.Checkpoint, { id: run.id, leaseToken: token, attemptId: started.attemptId, result });
+    if (update.note) observer?.notifyCheckpoint(update.note);
   }, progress, () => controller.abort());
   // Register a resumed conversation against this attempt too, even when the provider
   // repeats the same id and the journal correctly deduplicates session events.
@@ -243,7 +296,7 @@ export async function executeGuardedAgentAttempt(input: GuardedAgentAttemptInput
         readOnly: isReadOnlyStage,
         librarySkills,
         trustedExecution: run.trustedExecution,
-        signal: controller.signal,
+        signal: agentAbort.signal,
         auditAttempt: started.attemptId ? {
           id: started.attemptId,
           workspace: channel.workspace ?? process.env.SAT_WORKSPACE ?? 'default',
@@ -296,10 +349,12 @@ export async function executeGuardedAgentAttempt(input: GuardedAgentAttemptInput
       return { ...agentResult, offeredSkills: librarySkills?.map(skill => skill.id) ?? [] };
     };
 
+    await observer?.start();
     const result = await guardGit(worktree, `agent:${profile.role}`, async () => {
       try {
         return await runGuardedAgent();
       } finally {
+        await observer?.close();
         if (pendingPreparation) {
           controller.abort();
           await pendingPreparation.catch(() => {});
@@ -310,6 +365,9 @@ export async function executeGuardedAgentAttempt(input: GuardedAgentAttemptInput
     const currentMetering = getMetering();
     if (result.usage && currentMetering) setMetering({ ...currentMetering, usage: result.usage });
     usageComplete = true;
+    if (observer?.redInterrupt && !controller.signal.aborted) {
+      throw new Error('Observer red interrupt');
+    }
     recoveringAgentCall = true;
     try {
       outcome = parseAgentOutcome(result.text);
@@ -372,7 +430,24 @@ export async function executeGuardedAgentAttempt(input: GuardedAgentAttemptInput
     if (outcome.verdict === AgentVerdict.Pass) {
       await checkpoint.save({ key, head: priorSha, fingerprint: '', priorHead: priorSha, priorStatus, priorFingerprint, outcome });
     }
-  } catch (error) {    if (error instanceof GitIntegrityError) throw error;
+  } catch (error) {
+    if (error instanceof GitIntegrityError) throw error;
+    if (observer?.redInterrupt && !controller.signal.aborted) {
+      const red = observer.redInterrupt;
+      const recoveryError = redact(ObserverProtocol.formatRecovery(red)).slice(0, MILESTONE_SUMMARY_LIMIT);
+      const maxRed = observerConfig?.maxRedInterrupts ?? OBSERVER_LIMITS.maxRedInterrupts.default;
+      if (observerRedInterrupts < maxRed) {
+        progress('Параллельный наблюдатель прервал попытку (RED); запуск авто-корректировки.\n');
+        return { recovered: true, recoveryError, observerRedInterrupt: true };
+      }
+      progress('Параллельный наблюдатель: лимит red-прерываний исчерпан; этап возвращается на доработку.\n');
+      outcome = { verdict: AgentVerdict.ChangesRequested, summary: recoveryError };
+      const exhaustedSaved: StageResult = {
+        key, head: priorSha, fingerprint: '', priorHead: priorSha, priorStatus, priorFingerprint, outcome,
+        checkAttempt: (run.usageAttempts?.length ?? 0) + 1,
+      };
+      return { recovered: false, outcome, saved: exhaustedSaved, priorStatus };
+    }
     const message = `${profile.role}/${profile.runner}: ${error instanceof Error ? error.message : String(error)}`;
     if (recoveringAgentCall && !(error instanceof TerminalAgentError) && !hasDoctorRepair && !hasRecovery && !controller.signal.aborted && !hasChannelError()) {
       const recoveryError = redact(message).slice(0, 2000);
@@ -382,6 +457,8 @@ export async function executeGuardedAgentAttempt(input: GuardedAgentAttemptInput
     throw new Error(message);
   } finally {
     clearBudget();
+    controller.signal.removeEventListener('abort', forwardAbort);
+    await observer?.close();
     if (pendingPreparation) {
       controller.abort();
       await pendingPreparation.catch(() => {});

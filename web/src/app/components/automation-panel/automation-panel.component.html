@@ -672,46 +672,49 @@
               </div>
               <div class="card-body system-role-list">
                 @if (doctorAgent; as doctorAgent) {
-                  <ng-container *ngTemplateOutlet="systemAgentCard; context: { $implicit: doctorAgent, audit: false }" />
+                  <ng-container *ngTemplateOutlet="systemAgentCard; context: { $implicit: doctorAgent, audit: false, observer: false }" />
                 }
                 @if (settings.auditAgent; as auditAgent) {
-                  <ng-container *ngTemplateOutlet="systemAgentCard; context: { $implicit: auditAgent, audit: true }" />
+                  <ng-container *ngTemplateOutlet="systemAgentCard; context: { $implicit: auditAgent, audit: true, observer: false }" />
                 }
-                <ng-template #systemAgentCard let-agent let-audit="audit">
+                @if (settings.observerAgent; as observerAgent) {
+                  <ng-container *ngTemplateOutlet="systemAgentCard; context: { $implicit: observerAgent, audit: false, observer: true }" />
+                }
+                <ng-template #systemAgentCard let-agent let-audit="audit" let-observer="observer">
                   <div class="agent-config-card doctor-agent-card"
-                    [attr.aria-label]="'Системный агент: ' + (audit ? 'Аудитор этапов' : roleLabel(agent.role))">
+                    [attr.aria-label]="'Системный агент: ' + (audit ? 'Аудитор этапов' : observer ? 'Параллельный наблюдатель' : roleLabel(agent.role))">
                     <div class="agent-card-header">
                       <div class="agent-role-badge">
-                        <i class="pi" [class.pi-chart-bar]="audit" [class.pi-wrench]="!audit" aria-hidden="true"></i>
-                        <strong>{{ audit ? 'Аудитор этапов' : roleLabel(agent.role) }}</strong>
+                        <i class="pi" [class.pi-chart-bar]="audit" [class.pi-eye]="observer" [class.pi-wrench]="!audit && !observer" aria-hidden="true"></i>
+                        <strong>{{ audit ? 'Аудитор этапов' : observer ? 'Параллельный наблюдатель' : roleLabel(agent.role) }}</strong>
                       </div>
                       <button pButton severity="secondary" [text]="true" type="button" icon="pi pi-times"
-                        [attr.aria-label]="audit ? 'Убрать аудитора этапов' : 'Убрать настройки Pipeline Doctor'"
-                        (click)="removeSystemRole(audit ? 'auditAgent' : 'doctorAgent')"></button>
+                        [attr.aria-label]="audit ? 'Убрать аудитора этапов' : observer ? 'Убрать параллельного наблюдателя' : 'Убрать настройки Pipeline Doctor'"
+                        (click)="removeSystemRole(audit ? 'auditAgent' : observer ? 'observerAgent' : 'doctorAgent')"></button>
                     </div>
 
                     <div class="agent-fields-grid">
                       <label>
                         <span>Исполнитель</span>
                         <p-select [options]="runnerOptions(agent)" optionLabel="label" optionValue="value"
-                          [(ngModel)]="agent.runner" [disabled]="audit" [ariaLabel]="audit ? 'Исполнитель аудитора' : 'Исполнитель агента Doctor'" appendTo="body" />
+                          [(ngModel)]="agent.runner" [disabled]="audit || observer" [ariaLabel]="audit ? 'Исполнитель аудитора' : observer ? 'Исполнитель наблюдателя' : 'Исполнитель агента Doctor'" appendTo="body" />
                       </label>
                       <label>
                         <span>Подключение</span>
                         <p-select [options]="connectionOptions" optionLabel="label" optionValue="value"
                           [ngModel]="agent.connectionId" (ngModelChange)="changeSystemConnection(agent, $event)"
                           [filter]="true" filterPlaceholder="Поиск подключения" placeholder="Выберите подключение"
-                          [ariaLabel]="audit ? 'Подключение аудитора' : 'Подключение агента Doctor'" appendTo="body" />
+                          [ariaLabel]="audit ? 'Подключение аудитора' : observer ? 'Подключение наблюдателя' : 'Подключение агента Doctor'" appendTo="body" />
                       </label>
                       <label class="grow-field">
                         <span>Модель</span>
                         @if (manualModels.has(agent.id)) {
                           <input pInputText [(ngModel)]="agent.model" placeholder="ID модели"
-                            [attr.aria-label]="audit ? 'ID модели аудитора' : 'ID модели агента Doctor'" />
+                            [attr.aria-label]="audit ? 'ID модели аудитора' : observer ? 'ID модели наблюдателя' : 'ID модели агента Doctor'" />
                         } @else {
                           <p-select [options]="modelOptions(agent)" optionLabel="label" optionValue="id" [(ngModel)]="agent.model"
                             [filter]="true" filterBy="label,id" filterPlaceholder="Поиск модели" placeholder="Выберите модель"
-                            [ariaLabel]="audit ? 'Модель аудитора' : 'Модель агента Doctor'" appendTo="body" />
+                            [ariaLabel]="audit ? 'Модель аудитора' : observer ? 'Модель наблюдателя' : 'Модель агента Doctor'" appendTo="body" />
                         }
                       </label>
                     </div>
@@ -737,12 +740,43 @@
                         <span class="card-hint">{{ auditReady ? 'Аудитор получает метрики этапов и инструкции роли.' : 'Для включения выберите подключение и модель и заполните поля исполнителя.' }}</span>
                       </div>
                     }
+                    @if (observer) {
+                      <div class="agent-model-tools">
+                        <label class="checkbox-inline">
+                          <p-toggleswitch [disabled]="!observerReady && !agent.enabled"
+                            [ngModel]="!!agent.enabled" (ngModelChange)="agent.enabled = $event"
+                            ariaLabel="Включить параллельного наблюдателя" />
+                          <span>Включить наблюдателя</span>
+                        </label>
+                        <label class="checkbox-inline">
+                          <p-toggleswitch [ngModel]="agent.autoEscalateYellow !== false"
+                            (ngModelChange)="agent.autoEscalateYellow = $event"
+                            ariaLabel="Эскалировать 2×YELLOW в RED" />
+                          <span>Эскалация 2×YELLOW → RED</span>
+                        </label>
+                        <span class="card-hint">{{ observerReady ? 'Проверяет diff, светофоры и чекпоинты в реальном времени (green/yellow/red).' : 'Для включения выберите подключение и модель.' }}</span>
+                      </div>
+                      <div class="agent-fields-grid">
+                        <label>
+                          <span>Интервал (сек)</span>
+                          <input pInputText type="number" [(ngModel)]="observerIntervalSeconds" min="15" max="300" aria-label="Интервал наблюдателя в секундах" />
+                        </label>
+                        <label>
+                          <span>Лимит проверок</span>
+                          <input pInputText type="number" [(ngModel)]="agent.maxChecksPerStage" min="1" max="20" aria-label="Максимум проверок за этап" />
+                        </label>
+                        <label>
+                          <span>Лимит RED-прерываний</span>
+                          <input pInputText type="number" [(ngModel)]="agent.maxRedInterrupts" min="0" max="3" aria-label="Лимит red-прерываний" />
+                        </label>
+                      </div>
+                    }
 
                     <p-accordion>
                       <p-accordion-panel value="instructions">
                         <p-accordion-header>Инструкции роли</p-accordion-header>
                         <p-accordion-content>
-                          <textarea pTextarea rows="4" [(ngModel)]="agent.instructions" [attr.maxlength]="audit ? 1500 : null"
+                          <textarea pTextarea rows="4" [(ngModel)]="agent.instructions" [attr.maxlength]="(audit || observer) ? 1500 : null"
                             class="instructions-textarea" placeholder="Правила и системный промпт роли..."></textarea>
                           <div class="instructions-actions">
                             <button pButton severity="secondary" size="small" type="button" (click)="resetSystemInstructions(agent)">Вставить базовую инструкцию</button>

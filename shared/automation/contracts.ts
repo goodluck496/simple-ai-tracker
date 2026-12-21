@@ -129,6 +129,7 @@ export interface AutomationSettings {
   doctorModel?: string;
   doctorAgent?: AgentProfile;
   auditAgent?: Pick<AgentProfile, 'id' | 'runner' | 'connectionId' | 'model' | 'instructions' | 'nativeProfile' | 'command' | 'args'> & { role: 'stage-audit'; enabled?: boolean };
+  observerAgent?: import('./observer.js').ObserverAgentProfile;
   /** Automatically resume a Waiting run when all open questions on its task are answered. */
   autoResumeOnAnswer?: boolean;
   /** Target feature ID for automatic improvement cards in this workspace. */
@@ -284,6 +285,8 @@ export interface AgentRun {
   summary: string;
   /** Number of automatic watchdog recoveries applied to this run. */
   watchdogRecoveries?: number;
+  /** Latest status from the parallel development observer (green/yellow/red). */
+  observerState?: import('./observer.js').ObserverRunState;
 }
 export interface IntegrationInfo {
   state: 'preparing' | 'resolving' | 'checking' | 'ready' | 'publishing' | 'merged' | 'blocked';

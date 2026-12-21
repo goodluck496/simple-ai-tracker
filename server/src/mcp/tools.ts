@@ -8,6 +8,7 @@ import { dispatchTaskDiscussionTool, taskDiscussionToolDefinitions } from './tas
 import { dispatchTaskTool, taskCoreToolDefinitions, taskMetaToolDefinitions } from './task-tools.js';
 import { asString, text, type Args, type McpTextResult, type McpToolDefinition } from './tool-values.js';
 import { dispatchWorkspaceTool, workspaceToolDefinitions } from './workspace-tools.js';
+import { dispatchRoadmapTool, roadmapToolDefinitions } from './roadmap-tools.js';
 
 export type { McpTextResult, McpToolDefinition };
 
@@ -28,6 +29,7 @@ export class TrackerToolRegistry {
       ...automationToolDefinitions(),
       ...workspaceToolDefinitions(),
       ...knowledgeToolDefinitions(),
+      ...roadmapToolDefinitions(),
       ...taskCoreToolDefinitions(),
       ...taskDiscussionToolDefinitions(),
       ...taskMetaToolDefinitions(),
@@ -69,6 +71,7 @@ export class TrackerToolRegistry {
     return (
       dispatchWorkspaceTool(this.app, name, this.workspace)
       ?? dispatchKnowledgeTool(this.app, name, args, workspace)
+      ?? (await dispatchRoadmapTool(this.app, name, args, workspace))
       ?? (await dispatchTaskTool(this.app, name, args))
       ?? (await dispatchTaskDiscussionTool(this.app, name, args))
       ?? text(`Неизвестный инструмент: ${name}`, true)

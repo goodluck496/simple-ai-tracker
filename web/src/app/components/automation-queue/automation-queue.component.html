@@ -731,6 +731,22 @@
               }
 
               @if (detail()?.run?.id === item.id) {
+                @if (detail()?.run?.observerState; as obs) {
+                  <div class="inspector-card observer-status-card" role="status" aria-label="Параллельный наблюдатель">
+                    <h4>
+                      Параллельный наблюдатель:
+                      @if (obs.status === 'red') { 🔴 RED }
+                      @else if (obs.status === 'yellow') { 🟡 YELLOW }
+                      @else { 🟢 GREEN }
+                      @if (obs.stepId) { · {{ obs.stepId }} }
+                    </h4>
+                    <p>{{ obs.reason }}</p>
+                    @if (obs.correction) {
+                      <p class="muted">Корректировка: {{ obs.correction }}</p>
+                    }
+                    <p class="muted">Проверок: {{ obs.checks }} · RED-прерываний: {{ obs.redInterrupts }}</p>
+                  </div>
+                }
                 @let attempts = detail()?.run?.usageAttempts || [];
                 @let total = tokenMeter.summary(attempts, detail()?.run?.usageIncomplete);
                 <div class="inspector-card token-meter">

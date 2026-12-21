@@ -33,6 +33,9 @@ test('custom pipelines run only selected roles; readonly results do not merge or
     assert.equal((await service.detail(review.id)).run.stage, 0); assert.equal((await service.detail(review.id)).run.status, 'review');
     assert.equal((await app.taskService.getTaskCard(reviewTask.id)).status, 'backlog');
     assert.equal(PipelinePolicy.checkAt({ ...settings, pipeline: ['developer', 'reviewer'] }, 0), true);
+    assert.equal(PipelinePolicy.checkAt({ ...settings, pipeline: ['developer', 'reviewer'] }, 0, undefined, false, 'read-only'), false);
+    assert.equal(PipelinePolicy.checkAt({ ...settings, pipeline: ['developer', 'reviewer'] }, 0, undefined, false, 'write'), true);
+    assert.equal(PipelinePolicy.checkAt({ ...settings, pipeline: ['developer', 'tester'] }, 1, undefined, false, 'read-only'), true);
     assert.equal(PipelinePolicy.checkAt({ ...settings, pipeline: ['developer', 'tester', 'developer'] }, 2), true);
     assert.equal(PipelinePolicy.canDecompose({ ...settings, pipeline: ['analyst'] }), false);
     const smallerTeam = { ...settings, pipeline: ['analyst', 'developer', 'reviewer'] };

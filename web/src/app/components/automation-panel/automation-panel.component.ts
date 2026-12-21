@@ -494,8 +494,9 @@ export class AutomationPanelComponent implements OnInit {
   private readonly systemRoles = [
     { value: 'doctorAgent', label: 'Pipeline Doctor' },
     { value: 'auditAgent', label: 'Аудитор этапов' },
+    { value: 'observerAgent', label: 'Параллельный наблюдатель' },
   ] as const;
-  public selectedSystemRole: 'doctorAgent' | 'auditAgent' | null = null;
+  public selectedSystemRole: 'doctorAgent' | 'auditAgent' | 'observerAgent' | null = null;
   public readonly connectionPresets = CONNECTION_PRESETS;
   public readonly nativeRunnerOptions = RUNNER_OPTIONS.filter(option => option.value !== RunnerId.ModelApi);
   public readonly apiRunnerOptions = RUNNER_OPTIONS.filter(option => option.value === RunnerId.ModelApi);
@@ -518,6 +519,12 @@ export class AutomationPanelComponent implements OnInit {
       audit.runner = stageAuditRunner(connection);
       audit.model = '';
       audit.enabled = false;
+    }
+    const observer = this.settings.observerAgent;
+    if (observer?.connectionId === connection.id) {
+      observer.runner = stageAuditRunner(connection);
+      observer.model = '';
+      observer.enabled = false;
     }
   }
   private scriptProject: PackageManagerInfo = { packageManager: 'npm', hasLockfile: false };
@@ -961,6 +968,13 @@ export class AutomationPanelComponent implements OnInit {
         model: this.settings.doctorModel || '',
         instructions: DEFAULT_ROLE_INSTRUCTIONS[AgentRole.Doctor] ?? '',
       };
+    } else if (role === 'observerAgent') {
+      this.settings.observerAgent = {
+        id: 'stage-observer', role: 'stage-observer', runner: RunnerId.ModelApi,
+        connectionId: '', model: '', instructions: '', enabled: false,
+        fallbackIntervalMs: 45_000, maxChecksPerStage: 8, maxRedInterrupts: 1, autoEscalateYellow: true,
+      };
+      this.manualModels.add(this.settings.observerAgent.id);
     } else {
       this.settings.auditAgent = { id: 'stage-audit', role: 'stage-audit', runner: RunnerId.ModelApi,
         connectionId: '', model: '', instructions: '', enabled: false };
@@ -968,12 +982,29 @@ export class AutomationPanelComponent implements OnInit {
     }
     this.selectedSystemRole = null;
   }
-  public removeSystemRole(role: 'doctorAgent' | 'auditAgent'): void {
+  public removeSystemRole(role: 'doctorAgent' | 'auditAgent' | 'observerAgent'): void {
     delete this.settings[role];
     if (role === 'doctorAgent') {
       delete this.settings.doctorConnectionId;
       delete this.settings.doctorModel;
     }
+  }
+  public get observerReady(): boolean {
+    const observer = this.settings.observerAgent;
+    const connection = this.settings.connections.find(entry => entry.id === observer?.connectionId);
+    if (!observer?.model.trim() || !connection) return false;
+    if (connection.kind !== ProviderKind.Native) return !!connection.baseUrl?.trim();
+    if (observer.runner === RunnerId.DeepSeekHarness) return !!observer.nativeProfile?.trim();
+    if (observer.runner === RunnerId.Custom) return !!observer.command?.trim() && Array.isArray(observer.args);
+    return true;
+  }
+  public get observerIntervalSeconds(): number {
+    return Math.round((this.settings.observerAgent?.fallbackIntervalMs ?? 45_000) / 1000);
+  }
+  public set observerIntervalSeconds(seconds: number) {
+    if (!this.settings.observerAgent) return;
+    const clamped = Math.max(15, Math.min(300, Math.round(Number(seconds) || 45)));
+    this.settings.observerAgent.fallbackIntervalMs = clamped * 1000;
   }
   public get auditReady(): boolean {
     const audit = this.settings.auditAgent;
@@ -984,8 +1015,8 @@ export class AutomationPanelComponent implements OnInit {
     if (audit.runner === RunnerId.Custom) return !!audit.command?.trim() && Array.isArray(audit.args);
     return true;
   }
-  public changeSystemConnection(agent: AgentProfile | NonNullable<AutomationSettings['auditAgent']>, connectionId: string): void {
-    if (agent.role !== 'stage-audit') {
+  public changeSystemConnection(agent: AgentProfile | NonNullable<AutomationSettings['auditAgent']> | NonNullable<AutomationSettings['observerAgent']>, connectionId: string): void {
+    if (agent.role !== 'stage-audit' && agent.role !== 'stage-observer') {
       agent.connectionId = connectionId;
       this.selectConnection(agent);
       return;
@@ -997,8 +1028,9 @@ export class AutomationPanelComponent implements OnInit {
     agent.runner = stageAuditRunner(this.settings.connections.find(entry => entry.id === agent.connectionId));
     agent.enabled = false;
   }
-  public resetSystemInstructions(agent: AgentProfile | NonNullable<AutomationSettings['auditAgent']>): void {
+  public resetSystemInstructions(agent: AgentProfile | NonNullable<AutomationSettings['auditAgent']> | NonNullable<AutomationSettings['observerAgent']>): void {
     if (agent.role === 'stage-audit') agent.instructions = this.baseTeam?.team?.auditAgent?.instructions ?? '';
+    else if (agent.role === 'stage-observer') agent.instructions = '';
     else this.resetInstructions(agent);
   }
   public setSystemArgs(agent: Pick<AgentProfile, 'args'>, value: string): void {
@@ -1020,6 +1052,8 @@ export class AutomationPanelComponent implements OnInit {
     this.settings.connections = this.settings.connections.filter(connection => connection.id !== id);
     const audit = this.settings.auditAgent;
     if (audit?.connectionId === id) this.changeSystemConnection(audit, '');
+    const observer = this.settings.observerAgent;
+    if (observer?.connectionId === id) this.changeSystemConnection(observer, '');
     if (this.connectionDraft?.id === id) this.closeConnectionDialog();
   }
   private insertConnection(connection: ModelConnection): void {

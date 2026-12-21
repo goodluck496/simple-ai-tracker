@@ -276,7 +276,7 @@ export async function finalizeStageAndComplete(input: FinalizeStageInput): Promi
   if (runsChecks && outcome.verdict === AgentVerdict.Pass && !saved.checksComplete) {
     const checkProject = await readProjectPackageManager(cwd);
     await assertProjectCheckScripts(cwd, run.settings.checks);
-    if (checkProject.packageManager === 'pnpm' && writes) await prepareStage();
+    if (checkProject.packageManager === 'pnpm' && (writes || !needsPreparation)) await prepareStage();
     const journal = new CheckJournal(path.join(cwd, '.sat', 'checks'), deliverCheck, beginCheck);
     let failedCommand = '';
     try {

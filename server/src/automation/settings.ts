@@ -6,6 +6,7 @@ import { validMcp } from '../../../shared/automation/project-mcp.js';
 import { AGENT_PROFILE_NAME_LIMIT } from '../../../shared/automation/team-profiles.js';
 import { PROVIDER_PRESET_LIMITS, ProviderPresets, type ProviderPreset } from '../../../shared/automation/provider-presets.js';
 import { stageAuditRunner } from '../../../shared/automation/stage-audit.js';
+import { OBSERVER_LIMITS } from '../../../shared/automation/observer.js';
 import { WORKFLOW_LIBRARY_LIMITS } from '../../../shared/automation/workflow-graph.js';
 import { DshCli } from './runners/dsh-cli.js';
 const PROVIDER_URL_PROTOCOLS = new Set(['http:', 'https:']);
@@ -229,6 +230,34 @@ export class AutomationSettingsValidator {
       }
       if (auditRunner === RunnerId.Custom && (!auditCommand || !auditArgs)) return fail('Укажите исполняемый файл и аргументы CLI аудитора.');
     }
+    const observer = settings.observerAgent;
+    const observerConnection = settings.connections.find(connection => connection.id === observer?.connectionId);
+    const observerRunner = stageAuditRunner(observerConnection);
+    const observerProfile = typeof observer?.nativeProfile === 'string' ? observer.nativeProfile.trim() : '';
+    const observerCommand = typeof observer?.command === 'string' ? observer.command.trim() : '';
+    const observerArgs = Array.isArray(observer?.args) && observer.args.every(text) ? observer.args : undefined;
+    const observerModel = typeof observer?.model === 'string' ? observer.model.trim() : '';
+    if (observer?.enabled !== undefined && typeof observer.enabled !== 'boolean') return fail('Некорректное состояние параллельного наблюдателя.');
+    if (observer?.autoEscalateYellow !== undefined && typeof observer.autoEscalateYellow !== 'boolean') return fail('Некорректный флаг эскалации наблюдателя.');
+    if (observer?.fallbackIntervalMs !== undefined && !integer(observer.fallbackIntervalMs, OBSERVER_LIMITS.fallbackIntervalMs.min, OBSERVER_LIMITS.fallbackIntervalMs.max)) {
+      return fail(`Интервал наблюдателя должен быть от ${OBSERVER_LIMITS.fallbackIntervalMs.min / 1000} до ${OBSERVER_LIMITS.fallbackIntervalMs.max / 1000} сек.`);
+    }
+    if (observer?.maxChecksPerStage !== undefined && !integer(observer.maxChecksPerStage, OBSERVER_LIMITS.maxChecksPerStage.min, OBSERVER_LIMITS.maxChecksPerStage.max)) {
+      return fail(`Лимит проверок наблюдателя за этап: от ${OBSERVER_LIMITS.maxChecksPerStage.min} до ${OBSERVER_LIMITS.maxChecksPerStage.max}.`);
+    }
+    if (observer?.maxRedInterrupts !== undefined && !integer(observer.maxRedInterrupts, OBSERVER_LIMITS.maxRedInterrupts.min, OBSERVER_LIMITS.maxRedInterrupts.max)) {
+      return fail(`Лимит red-прерываний наблюдателя: от ${OBSERVER_LIMITS.maxRedInterrupts.min} до ${OBSERVER_LIMITS.maxRedInterrupts.max}.`);
+    }
+    if (observer?.diffLimitChars !== undefined && !integer(observer.diffLimitChars, OBSERVER_LIMITS.diffLimitChars.min, OBSERVER_LIMITS.diffLimitChars.max)) {
+      return fail(`Лимит diff наблюдателя: от ${OBSERVER_LIMITS.diffLimitChars.min} до ${OBSERVER_LIMITS.diffLimitChars.max} символов.`);
+    }
+    if (observer?.enabled) {
+      if (!observerConnection || !observerModel) return fail('Чтобы включить параллельного наблюдателя, выберите подключение и модель.');
+      if (observerRunner === RunnerId.DeepSeekHarness && !DshCli.isProfileName(observerProfile)) {
+        return fail('Укажите имя профиля dsh на worker для наблюдателя (латиница, цифры, «.», «_», «-»).');
+      }
+      if (observerRunner === RunnerId.Custom && (!observerCommand || !observerArgs)) return fail('Укажите исполняемый файл и аргументы CLI наблюдателя.');
+    }
     // Reconstruct persisted objects so unknown fields cannot carry credentials.
     return {
       repositoryPath: settings.repositoryPath, baseBranch: settings.baseBranch,
@@ -260,6 +289,17 @@ export class AutomationSettingsValidator {
         ...(auditRunner === RunnerId.Custom ? { command: auditCommand, args: auditArgs } : {}),
         ...(audit.enabled !== undefined ? { enabled: audit.enabled } : {}),
         instructions: typeof audit.instructions === 'string' ? audit.instructions.trim().slice(0, 1500) : '' } } : {}),
+      ...(observer ? { observerAgent: { id: 'stage-observer', role: 'stage-observer', runner: observerRunner,
+        connectionId: observerConnection?.id ?? '', model: observerModel,
+        ...(observerRunner === RunnerId.DeepSeekHarness && observerProfile ? { nativeProfile: observerProfile } : {}),
+        ...(observerRunner === RunnerId.Custom ? { command: observerCommand, args: observerArgs } : {}),
+        ...(observer.enabled !== undefined ? { enabled: observer.enabled } : {}),
+        ...(observer.fallbackIntervalMs !== undefined ? { fallbackIntervalMs: observer.fallbackIntervalMs } : {}),
+        ...(observer.maxChecksPerStage !== undefined ? { maxChecksPerStage: observer.maxChecksPerStage } : {}),
+        ...(observer.maxRedInterrupts !== undefined ? { maxRedInterrupts: observer.maxRedInterrupts } : {}),
+        ...(observer.diffLimitChars !== undefined ? { diffLimitChars: observer.diffLimitChars } : {}),
+        ...(observer.autoEscalateYellow !== undefined ? { autoEscalateYellow: observer.autoEscalateYellow } : {}),
+        instructions: typeof observer.instructions === 'string' ? observer.instructions.trim().slice(0, 1500) : '' } } : {}),
       ...(typeof settings.doctorConnectionId === 'string' ? { doctorConnectionId: settings.doctorConnectionId } : {}),
       ...(typeof settings.doctorModel === 'string' ? { doctorModel: settings.doctorModel } : {}),
       ...(typeof settings.autoResumeOnAnswer === 'boolean' ? { autoResumeOnAnswer: settings.autoResumeOnAnswer } : {}),

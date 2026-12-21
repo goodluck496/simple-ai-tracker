@@ -21,7 +21,7 @@ export function automationToolDefinitions(): McpToolDefinition[] {
         leaseToken: { type: 'string' }, text: { type: 'string' }, branch: { type: 'string' }, commitSha: { type: 'string' },
         attemptId: { type: 'string' }, usage: { type: 'object', additionalProperties: true }, finished: { type: 'boolean' },
         settings: { type: 'object', additionalProperties: true }, outcome: { type: 'object', additionalProperties: true },
-        result: { type: 'object', additionalProperties: true }, error: { type: 'string' }, platform: { type: 'string' }, phase: { type: 'string' },
+        result: { type: 'object', additionalProperties: true }, record: { type: 'object', additionalProperties: true }, error: { type: 'string' }, platform: { type: 'string' }, phase: { type: 'string' },
       },
     },
   }));
@@ -72,6 +72,7 @@ export async function dispatchAutomationTool(app: AppContainer, name: string, ar
     case AutomationTool.ReviewEvidence: return json((await service.reviewEvidence(id(), token())));
     case AutomationTool.StageSkills: return json((await service.stageSkills(id(), token())));
     case AutomationTool.StageAudit: await service.recordStageAudit(args['record'] as StageAuditRecord); return json({ ok: true });
+    case AutomationTool.StageObserver: return json(await service.recordStageObserver(id(), token(), args['record']));
     case AutomationTool.Integration: await service.integration(id(), token(), args['result']); return json({ ok: true });
     case AutomationTool.CheckExecution: return json((await service.checkExecution(id(), token(), args['result'], args['phase'] === 'begin')));
     case AutomationTool.Usage: await service.usage(id(), token(), requireString(args, 'attemptId'), args['usage'], args['finished'] === true); return json({ ok: true });

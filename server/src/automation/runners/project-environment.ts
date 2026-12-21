@@ -166,6 +166,7 @@ export class ProjectEnvironment {
     const abort = () => { void client.close(); };
     signal.addEventListener('abort', abort, { once: true });
     try {
+      const timeoutMs = server.url !== undefined ? 30000 : 60000;
       const available = await Promise.race([(async () => {
         await client.connect(transport);
         const tools = new Set((await listProjectMcpTools(client, signal)).map(tool => tool.name));
@@ -175,10 +176,13 @@ export class ProjectEnvironment {
           catch { throw new Error('Configured MCP resource is not readable.'); }
         }
         return [...tools].sort();
-      })(), new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error('MCP preflight timed out.')), 15000); })]);
+      })(), new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error(`MCP preflight timed out after ${Math.round(timeoutMs / 1000)}s.`)), timeoutMs); })]);
       signal.throwIfAborted();
       return available;
-    } catch { throw new Error('Project MCP preflight failed: ' + server.name + '. Check transport, credentials and required tool names; no model was called.'); }
+    } catch (error) {
+      const detail = error instanceof Error && error.message ? ` (${error.message.slice(0, 200)})` : '';
+      throw new Error('Project MCP preflight failed: ' + server.name + detail + '. Check transport, credentials and required tool names; no model was called.');
+    }
     finally { clearTimeout(timer); signal.removeEventListener('abort', abort); await client.close(); await transport.close(); }
   }
 }

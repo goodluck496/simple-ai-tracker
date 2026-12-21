@@ -549,3 +549,54 @@ test('plan gate: minimum approvals cannot be skipped by routing directly to a wr
     assert.equal((await app.taskService.getTaskCard(task.id)).plan?.content, 'Requirements');
   } finally { await app.close(); }
 });
+
+test('checkExecution tolerates PostgreSQL JSONB key reordering on intent and replay', async () => {
+  const app = await createContainer({ config: { dbPath: ':memory:' }, logger: new SilentLogger() });
+  try {
+    const service = app.automationService;
+    const settings = {
+      ...exampleSettings(),
+      pipeline: ['developer'],
+      agents: [{ id: 'developer', role: 'developer' as const, runner: 'codex' as const, connectionId: 'native', model: 'm', instructions: '' }],
+      checks: [{ command: 'npm', args: ['run', 'build'] }],
+    };
+    await service.configure(settings);
+    const task = await app.taskService.createTask({ title: 'JSONB key order check' });
+    await app.taskService.attachPlan({ id: task.id, planContent: '# Plan\n1. Build.' });
+    await service.enqueue(task.id);
+    const run = (await service.claim('fixture'))!;
+    await service.beginStage(run.id, run.leaseToken!);
+
+    const checkId = randomUUID();
+    const sha = 'a'.repeat(40);
+    const fp = checkFingerprint(settings.checks);
+    const at = '2026-12-20T12:49:11.010Z';
+    const beginPayload = {
+      runId: run.id, phase: 'stage' as const, revision: 0, sha, id: checkId, stage: 0, attempt: 1,
+      fingerprint: fp, position: 0, args: ['run', 'build'], command: 'npm',
+      outcome: { kind: 'unknown' as const }, at,
+    };
+    await service.checkExecution(run.id, run.leaseToken!, beginPayload, true);
+
+    // Simulate PostgreSQL JSONB reordering keys (shorter keys first, then lexicographical)
+    const reorderedIntent = JSON.stringify({
+      id: checkId, at, sha, args: ['run', 'build'], phase: 'stage', runId: run.id, stage: 0,
+      attempt: 1, command: 'npm', outcome: { kind: 'unknown' }, position: 0, revision: 0, fingerprint: fp,
+    });
+    await app.db.prepare('UPDATE automation_check_intents SET payload = ? WHERE id = ?').run([reorderedIntent, checkId]);
+
+    const donePayload = { ...beginPayload, outcome: { kind: 'exit' as const, code: 0 } };
+    const recorded = await service.checkExecution(run.id, run.leaseToken!, donePayload, false);
+    assert.equal('id' in recorded ? recorded.id : undefined, checkId);
+
+    // Simulate PostgreSQL JSONB key reordering on stored check execution for idempotent replay
+    const reorderedStored = JSON.stringify({
+      id: checkId, at, sha, args: ['run', 'build'], phase: 'stage', runId: run.id, stage: 0,
+      attempt: 1, command: 'npm', outcome: { code: 0, kind: 'exit' }, position: 0, revision: 0, fingerprint: fp,
+    });
+    await app.db.prepare('UPDATE automation_check_executions SET payload = ? WHERE id = ?').run([reorderedStored, checkId]);
+
+    const replayed = await service.checkExecution(run.id, run.leaseToken!, donePayload, false);
+    assert.equal('id' in replayed ? replayed.id : undefined, checkId);
+  } finally { await app.close(); }
+});

@@ -11,6 +11,7 @@ import { TagModule } from 'primeng/tag';
 import { TooltipModule } from 'primeng/tooltip';
 import { SelectModule } from 'primeng/select';
 import { MultiSelectModule } from 'primeng/multiselect';
+import { CheckboxModule } from 'primeng/checkbox';
 import { TaskDialogComponent } from '../task-dialog/task-dialog.component';
 import { PyramidApiService } from '../../services/pyramid.service';
 import { WorkspaceService } from '../../services/workspace.service';
@@ -27,11 +28,14 @@ import {
   type BlockTaskChip,
   type BlockTaskOption,
 } from './pyramid-block-editor';
-import type {
-  PyramidBlock,
-  PyramidBlockComputedStatus,
-  PyramidBlockStatus,
-  PyramidLayer,
+import {
+  buildPyramidGenerationPrompt,
+  type PyramidBlock,
+  type PyramidBlockComputedStatus,
+  type PyramidBlockStatus,
+  type PyramidGenerationBrief,
+  type PyramidGenerationDepth,
+  type PyramidLayer,
 } from '../../../../../shared/roadmap-pyramid';
 
 const LAYER_COLORS = [
@@ -65,6 +69,7 @@ const LAYER_COLORS = [
     TooltipModule,
     SelectModule,
     MultiSelectModule,
+    CheckboxModule,
     TaskDialogComponent,
   ],
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -92,6 +97,35 @@ export class RoadmapPyramidComponent {
   public readonly metaDialogVisible = signal(false);
   public readonly layerDialogVisible = signal(false);
   public readonly blockEditDialogVisible = signal(false);
+  public readonly generateDialogVisible = signal(false);
+
+  // Agent generation wizard form (наводящие вопросы)
+  public readonly briefGoal = signal('');
+  public readonly briefAudience = signal('');
+  public readonly briefStage = signal('');
+  public readonly briefConstraints = signal('');
+  public readonly briefDepth = signal<PyramidGenerationDepth>('compact');
+  public readonly briefAskQuestionsFirst = signal(true);
+  public readonly briefNotes = signal('');
+  public readonly generateError = signal<string | null>(null);
+  public readonly promptCopied = signal(false);
+  public readonly questionAnswers = signal<Record<number, string>>({});
+
+  public readonly depthOptions: Array<{ label: string; value: PyramidGenerationDepth }> = [
+    { label: 'Компактная (4–6 слоёв — ключевые опоры и цель)', value: 'compact' },
+    { label: 'Подробная (6–10 слоёв — полная карта архитектуры)', value: 'detailed' },
+  ];
+
+  public readonly generation = this.api.generation;
+  public readonly openGenerationQuestions = computed(() =>
+    (this.generation()?.questions ?? []).filter((q) => !q.answer),
+  );
+  public readonly canSubmitAnswers = computed(() => {
+    const open = this.openGenerationQuestions();
+    if (open.length === 0) return false;
+    const answers = this.questionAnswers();
+    return open.every((q) => (answers[q.id] ?? '').trim().length > 0);
+  });
 
   // Meta form
   public readonly metaTitle = signal('');
@@ -272,7 +306,21 @@ export class RoadmapPyramidComponent {
     effect(() => {
       this.ws.current();
       this.selectedBlockId.set(null);
+      this.questionAnswers.set({});
       void this.api.load();
+    });
+
+    effect((onCleanup) => {
+      const state = this.generation()?.state;
+      if (state !== 'queued' && state !== 'running') return;
+      const timer = setInterval(() => {
+        void this.api.loadGeneration().then((next) => {
+          if (next && (next.state === 'applied' || next.state === 'ready_to_apply')) {
+            void this.api.load();
+          }
+        });
+      }, 4000);
+      onCleanup(() => clearInterval(timer));
     });
   }
 
@@ -590,13 +638,86 @@ export class RoadmapPyramidComponent {
     }
   }
 
-  public async loadSatTemplate(): Promise<void> {
-    if ((this.roadmap()?.layers.length ?? 0) > 0) {
-      if (!confirm('Перезаписать текущую пирамиду полным 12-слойным шаблоном Simple AI Tracker (Dev + 3D)?')) return;
+  public openGenerateDialog(): void {
+    this.generateError.set(null);
+    this.promptCopied.set(false);
+    const currentVision = this.roadmap()?.vision?.trim() ?? '';
+    if (!this.briefGoal().trim() && currentVision) {
+      this.briefGoal.set(currentVision);
     }
+    this.generateDialogVisible.set(true);
+  }
+
+  private currentBrief(): PyramidGenerationBrief {
+    return {
+      goal: this.briefGoal().trim() || undefined,
+      audience: this.briefAudience().trim() || undefined,
+      stage: this.briefStage().trim() || undefined,
+      constraints: this.briefConstraints().trim() || undefined,
+      depth: this.briefDepth(),
+      askQuestionsFirst: this.briefAskQuestionsFirst(),
+      notes: this.briefNotes().trim() || undefined,
+    };
+  }
+
+  public async startAgentGeneration(): Promise<void> {
+    this.generateError.set(null);
+    try {
+      await this.api.startGeneration(this.currentBrief());
+      this.generateDialogVisible.set(false);
+      await this.store.refresh();
+    } catch (err) {
+      this.generateError.set(err instanceof Error ? err.message : 'Не удалось запустить агентов.');
+    }
+  }
+
+  public async copyExternalAgentPrompt(): Promise<void> {
+    const prompt = buildPyramidGenerationPrompt(this.ws.current(), this.currentBrief());
+    try {
+      await navigator.clipboard.writeText(prompt);
+      this.promptCopied.set(true);
+      setTimeout(() => this.promptCopied.set(false), 2500);
+    } catch {
+      this.generateError.set('Не удалось скопировать промпт в буфер обмена.');
+    }
+  }
+
+  public setQuestionAnswer(questionId: number, value: string): void {
+    this.questionAnswers.update((current) => ({ ...current, [questionId]: value }));
+  }
+
+  public async submitGenerationAnswers(): Promise<void> {
+    const gen = this.generation();
+    if (!gen?.taskId) return;
+    const open = this.openGenerationQuestions();
+    const map = this.questionAnswers();
+    const answers = open
+      .map((q) => ({ questionId: q.id, answer: (map[q.id] ?? '').trim() }))
+      .filter((item) => item.answer.length > 0);
+    if (answers.length === 0) return;
+    try {
+      await this.api.answerGenerationQuestions({ taskId: gen.taskId, answers });
+      this.questionAnswers.set({});
+    } catch {
+      // Ошибка отображается через api.error()
+    }
+  }
+
+  public async applyGeneratedPyramid(): Promise<void> {
+    const gen = this.generation();
+    try {
+      await this.api.applyGeneration(gen?.taskId ?? undefined);
+      this.selectedBlockId.set(null);
+    } catch {
+      // Ошибка отображается через api.error()
+    }
+  }
+
+  public async resetPyramid(): Promise<void> {
+    if (!confirm('Очистить текущую пирамиду этого пространства? Задачи трекера затронуты не будут.')) return;
     this.saving.set(true);
     try {
-      await this.api.seed('sat');
+      await this.api.reset();
       this.selectedBlockId.set(null);
     } finally {
       this.saving.set(false);

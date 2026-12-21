@@ -180,7 +180,7 @@ export async function processStageOutcome(deps: StageOutcomeDeps, input: StageOu
   }
 
   if (checkIds !== undefined) {
-    if (!Array.isArray(checkIds) || !PipelinePolicy.checkAt(run.settings, run.stage, run.feature, Boolean(run.dag))
+    if (!Array.isArray(checkIds) || !PipelinePolicy.checkAt(run.settings, run.stage, run.feature, Boolean(run.dag), node?.accessMode)
       || !verifyRefs((await deps.runs.checks(id)), checkIds, run, 'stage', commitSha, run.stage)) {
       throw new TrackerError('VALIDATION_FAILED', 'Stage check evidence does not match the verified SHA and command set.');
     }
@@ -313,7 +313,7 @@ export async function processStageOutcome(deps: StageOutcomeDeps, input: StageOu
     updated.planGate = { ...run.planGate, reviews: [...run.planGate.reviews, node!.id], nextReviewer: nextCritic };
   }
 
-  if (EVIDENCE_AGENT_ROLES.includes(profile.role) || PipelinePolicy.checkAt(run.settings, run.stage, run.feature, Boolean(run.dag))) {
+  if (EVIDENCE_AGENT_ROLES.includes(profile.role) || PipelinePolicy.checkAt(run.settings, run.stage, run.feature, Boolean(run.dag), node?.accessMode)) {
     await deps.tasks.addAttachment(taskId, {
       kind: 'report',
       name: `${profile.role}-${run.id}-${run.revision}.md`,
@@ -322,7 +322,7 @@ export async function processStageOutcome(deps: StageOutcomeDeps, input: StageOu
   }
 
   const budgetReason = RunBudget.reason(run, Date.parse(now));
-  const retryWriterCheck = (checkFailed || writerAcceptanceFailed) && WRITABLE_AGENT_ROLES.includes(profile.role) && PipelinePolicy.checkAt(run.settings, run.stage, run.feature, Boolean(run.dag));
+  const retryWriterCheck = (checkFailed || writerAcceptanceFailed) && WRITABLE_AGENT_ROLES.includes(profile.role) && PipelinePolicy.checkAt(run.settings, run.stage, run.feature, Boolean(run.dag), node?.accessMode);
   const doctorRepair = run.doctorRepair?.revision === run.revision ? run.doctorRepair : undefined;
   if (doctorRepair && (outcome.verdict !== AgentVerdict.Pass || run.stage >= doctorRepair.failedStage)) updated.doctorRepair = undefined;
 

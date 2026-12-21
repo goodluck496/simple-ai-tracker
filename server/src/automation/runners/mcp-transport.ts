@@ -1,3 +1,4 @@
+import path from 'node:path';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import type { Client } from '@modelcontextprotocol/sdk/client/index.js';
@@ -53,6 +54,11 @@ export function projectMcpTransport(server: ProjectMcp, cwd: string) {
   const env: Record<string, string> = {};
   for (const [key, value] of Object.entries(TaskEnvironment.extend(base, additions))) {
     if (value !== undefined) env[key] = value;
+  }
+  // Let npx/pnpx MCP launchers reuse the host's npm cache instead of redownloading packages
+  // into a fresh empty worktree cache on every run.
+  if (/^(?:npx|pnpx)(?:\.cmd|\.exe)?$/i.test(path.basename(server.command)) && additions.npm_config_cache === undefined) {
+    delete env.npm_config_cache;
   }
   return new StdioClientTransport({ command: server.command, args: server.args, cwd, env, stderr: 'ignore' });
 }

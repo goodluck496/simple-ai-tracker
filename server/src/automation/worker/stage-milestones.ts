@@ -8,6 +8,32 @@ import { STAGE_NOTE_LIMITS, StageNotes } from '../../../../shared/automation/sta
 const PLACEHOLDER = /^(?:ok|okay|done|yes|ready|passed|all good|готово|выполнено|сделано|норм)[.!]?$/i;
 /** Repository paths an evidence line may reference. */
 const EVIDENCE_PATH = /[\w./@-]+\.(?:ts|tsx|js|mjs|cjs|json|md|scss|css|html|sql|yml|yaml|png|txt)\b/g;
+const IGNORED_DIRS = new Set(['node_modules', '.git', '.sat', '.codegraph', 'dist', 'coverage', '.angular', '.nx', '.cache']);
+
+async function hasWorktreeSuffixMatch(cwd: string, suffixes: readonly string[]): Promise<boolean> {
+  if (!suffixes.length) return false;
+  const normalized = suffixes.map(entry => entry.replace(/\\/g, '/').replace(/^\.?\//, '').toLowerCase());
+  const queue: { dir: string; prefix: string }[] = [{ dir: cwd, prefix: '' }];
+  let visitedDirs = 0;
+  while (queue.length && visitedDirs < 4000) {
+    const current = queue.shift()!;
+    visitedDirs++;
+    let entries;
+    try { entries = await fs.readdir(current.dir, { withFileTypes: true }); } catch { continue; }
+    for (const entry of entries) {
+      if (entry.isDirectory()) {
+        if (!IGNORED_DIRS.has(entry.name)) {
+          queue.push({ dir: path.join(current.dir, entry.name), prefix: current.prefix ? `${current.prefix}/${entry.name}` : entry.name });
+        }
+        continue;
+      }
+      if (!entry.isFile()) continue;
+      const rel = (current.prefix ? `${current.prefix}/${entry.name}` : entry.name).toLowerCase();
+      if (normalized.some(candidate => rel === candidate || rel.endsWith(`/${candidate}`))) return true;
+    }
+  }
+  return false;
+}
 
 /**
  * Reads the agent's traffic-light marks from the worktree. The file is a mailbox like stage-note.json:
@@ -78,7 +104,7 @@ export class StageMilestones {
         return true;
       } catch { /* try the next referenced path */ }
     }
-    return false;
+    return await hasWorktreeSuffixMatch(cwd, referenced);
   }
 
   /** Verification with evidence checked against the worktree and the configured checks. */

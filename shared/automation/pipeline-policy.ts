@@ -68,11 +68,18 @@ export class PipelinePolicy {
       ?? feature?.finalDeveloperStage
       ?? settings.pipeline.findIndex(id => settings.agents.some(agent => agent.id === id && WRITABLE_AGENT_ROLES.includes(agent.role)));
   }
-  public static checkAt(settings: AutomationSettings, stage: number, feature?: FeatureExecution, hasDag = false): boolean {
+  public static checkAt(
+    settings: AutomationSettings,
+    stage: number,
+    feature?: FeatureExecution,
+    hasDag = false,
+    accessMode?: 'read-only' | 'test-write' | 'write',
+  ): boolean {
     const roles = this.roles(settings);
     // The aggregate developer is reserved for repairs and skipped on the initial delivery.
     if ((feature || hasDag) && !roles.includes(AgentRole.Tester)) return stage === roles.length - 1 && roles[stage] === AgentRole.Reviewer;
     if (roles[stage] === AgentRole.Tester) return true;
+    if (accessMode === 'read-only') return false;
     return WRITABLE_AGENT_ROLES.includes(roles[stage]) && !roles.slice(stage + 1).some(role => WRITABLE_AGENT_ROLES.includes(role) || role === AgentRole.Tester);
   }
   public static reportsAcceptance(settings: AutomationSettings, stage: number, feature?: FeatureExecution, hasDag = false): boolean {

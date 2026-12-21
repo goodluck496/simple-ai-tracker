@@ -13,6 +13,7 @@ import {
   type SaboteurRunState,
 } from '../../../shared/automation/contracts.js';
 import { AgentPlaybooks } from '../../../shared/automation/agent-playbooks.js';
+import { OBSERVER_VERDICTS, OBSERVER_SIGNALS, ObserverProtocol, ObserverVerdict, type ObserverCheckRecord, type ObserverRunState, type ObserverSignal } from '../../../shared/automation/observer.js';
 import { Milestones } from '../../../shared/automation/milestones.js';
 import { RunBudget } from '../../../shared/automation/budget.js';
 import { Decomposition, type TaskDagNode } from '../../../shared/automation/decomposition.js';
@@ -25,6 +26,8 @@ import { WorkflowEngine } from '../../../shared/automation/workflow-engine.js';
 import type { WorkflowNodeReceipt, WorkflowNodeRequest } from '../../../shared/automation/workflow-execution.js';
 import { WorkflowNodeKind, WorkflowNodeStatus } from '../../../shared/automation/workflow-graph.js';
 import { TaskStatus } from '../../../shared/tasks/status.js';
+import { PYRAMID_GENERATION_TAG, parsePyramidSpec } from '../../../shared/roadmap-pyramid.js';
+import { PyramidService } from '../services/pyramid-service.js';
 import { TrackerError } from '../core/errors.js';
 import type { Clock, TaskService } from '../services/task-service.js';
 import { hasActiveWorkflowGate, ownedRun, requireRun, WorkflowNodePending } from './automation-shared.js';
@@ -44,6 +47,7 @@ export interface WorkflowStageExecutionDeps {
   readonly runs: AgentRunRepository;
   readonly tasks: TaskService;
   readonly clock: Clock;
+  readonly workspace?: string;
   readonly projects: () => ProjectRequests;
   readonly receipts: WorkflowReceiptHandler;
   readonly dagFinalStage: (settings: AutomationSettings, analystStage: number) => number;
@@ -210,6 +214,64 @@ export class WorkflowStageExecutionService {
     });
   }
 
+  public async recordStageObserver(id: string, token: string, value: unknown): Promise<ObserverRunState> {
+    return await this.deps.runs.db.transaction(async () => {
+      const now = this.deps.clock.now();
+      const run = await ownedRun(this.deps.runs, this.deps.projects(), this.deps.tasks, now, id, token);
+      if (!value || typeof value !== 'object' || Array.isArray(value)) {
+        throw new TrackerError('VALIDATION_FAILED', 'Invalid observer record.');
+      }
+      const raw = value as Record<string, unknown>;
+      const status = typeof raw.status === 'string' ? raw.status : '';
+      if (!OBSERVER_VERDICTS.includes(status as ObserverVerdict)) {
+        throw new TrackerError('VALIDATION_FAILED', 'Invalid observer status.');
+      }
+      const reason = typeof raw.reason === 'string' ? raw.reason.trim().slice(0, 400) : '';
+      const signal = typeof raw.signal === 'string' && OBSERVER_SIGNALS.includes(raw.signal as ObserverSignal)
+        ? raw.signal as ObserverSignal : undefined;
+      const stepId = typeof raw.stepId === 'string' && /^S\d{1,2}$/.test(raw.stepId) ? raw.stepId : undefined;
+      const correction = typeof raw.correction === 'string' ? raw.correction.trim().slice(0, 400) : undefined;
+      const trigger = raw.trigger === 'milestone' || raw.trigger === 'checkpoint' || raw.trigger === 'interval'
+        ? raw.trigger : 'interval';
+      const record: ObserverCheckRecord = {
+        status: status as ObserverVerdict,
+        ...(signal ? { signal } : {}),
+        ...(stepId ? { stepId } : {}),
+        reason: reason || (status === ObserverVerdict.Green ? 'Разработка идёт по плану.' : 'Обнаружено отклонение.'),
+        ...(correction ? { correction } : {}),
+        at: typeof raw.at === 'string' ? raw.at : now,
+        trigger,
+        snapshotHash: typeof raw.snapshotHash === 'string' ? raw.snapshotHash.slice(0, 64) : '',
+        elapsedMs: typeof raw.elapsedMs === 'number' && Number.isFinite(raw.elapsedMs) ? Math.max(0, Math.round(raw.elapsedMs)) : 0,
+        ...(raw.escalated === true ? { escalated: true } : {}),
+      };
+      const prev = run.observerState;
+      const nextState: ObserverRunState = {
+        status: record.status,
+        updatedAt: now,
+        reason: record.reason,
+        ...(record.signal ? { signal: record.signal } : {}),
+        ...(record.stepId ? { stepId: record.stepId } : {}),
+        ...(record.correction ? { correction: record.correction } : {}),
+        checks: (prev?.checks ?? 0) + 1,
+        redInterrupts: (prev?.redInterrupts ?? 0) + (record.status === ObserverVerdict.Red ? 1 : 0),
+      };
+      await this.deps.runs.save({ ...run, observerState: nextState, updatedAt: now });
+      const eventText = ObserverProtocol.formatEventText(record);
+      await this.deps.runs.event(id, 'observer', eventText, now);
+      if (record.status === ObserverVerdict.Red) {
+        const taskId = Decomposition.child(run)?.taskId ?? run.taskId;
+        await this.deps.tasks.addComment({
+          id: taskId,
+          text: `[OBSERVER RED · ${id.slice(0, 8)} · этап ${run.stage + 1}]\n${eventText}`,
+          kind: 'note',
+          actor: 'agent',
+        });
+      }
+      return nextState;
+    });
+  }
+
   public async usage(id: string, token: string, attemptId: string, usage: unknown, finished: boolean): Promise<void> {
     await this.deps.runs.db.transaction(async () => {
       const now = this.deps.clock.now();
@@ -335,6 +397,30 @@ export class WorkflowStageExecutionService {
       }
       await this.deps.tasks.addComment({ id: processed.taskId, text: `[AGENT ${processed.profile.role}] ${processed.outcome.summary}\nBranch: ${branch}\nCommit: ${commitSha}`, kind: 'note', actor: 'agent' });
       if (screenshots !== undefined) await this.deps.receipts.attachStageScreenshots(processed.taskId, screenshots, now);
+      if (
+        processed.outcome.verdict === AgentVerdict.Pass
+        && processed.outcome.plan?.trim()
+        && updated.stage >= updated.settings.pipeline.length
+      ) {
+        const card = await this.deps.tasks.getTaskCard(processed.taskId);
+        if (card.tags.some((tag) => tag.name === PYRAMID_GENERATION_TAG)) {
+          const spec = parsePyramidSpec(processed.outcome.plan);
+          if (spec) {
+            const pyramid = await new PyramidService(this.deps.runs.db).replacePyramid(this.deps.workspace ?? 'default', spec);
+            await this.deps.tasks.addComment({
+              id: processed.taskId,
+              text: `Архитектурная пирамида автоматически построена и применена: слоёв — ${pyramid.layers.length}, блоков — ${pyramid.stats.totalBlocks}.`,
+              kind: 'note',
+              actor: 'agent',
+            });
+            try {
+              await this.deps.tasks.setStatus({ id: processed.taskId, status: TaskStatus.Done, actor: 'user' });
+            } catch {
+              // Игнорируем, если прямой переход в done недоступен.
+            }
+          }
+        }
+      }
       return updated;
     });
   }

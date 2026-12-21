@@ -25,6 +25,7 @@ import type { TokenUsage } from '../../../../shared/automation/token-usage.js';
 import type { StageEvidence } from '../../../../shared/automation/work-order.js';
 import { WorkflowNodeContext } from '../../../../shared/automation/workflow-prompt.js';
 import { assertProjectCheckScripts, MissingCheckScriptsError, readProjectPackageManager } from '../package-manager.js';
+import { isPlanner } from '../plan-gate.js';
 import { projectInCheckout } from '../project-location.js';
 import { ExecutionScope } from '../runners/execution-scope.js';
 import { ProcessExecutor } from '../runners/process-executor.js';
@@ -139,7 +140,7 @@ export class PipelineWorker {
         controller.abort();
       }, timing.hardMs);
     };
-    let recovery: { stage: string; error: string } | undefined;
+    let recovery: { stage: string; error: string; observerRedInterrupts: number } | undefined;
     const pending = new ProgressBuffer();
     let channelError: unknown;
     let heartbeatBusy = false;
@@ -290,7 +291,7 @@ export class PipelineWorker {
               throw new TerminalAgentError(`Предполётная проверка Диверсанта не пройдена: ${saboteurProblems.join(' ')}`);
             }
           }
-          const runsChecks = PipelinePolicy.checkAt(run.settings, run.stage, run.feature, Boolean(run.dag));
+          const runsChecks = PipelinePolicy.checkAt(run.settings, run.stage, run.feature, Boolean(run.dag), effectiveAccessMode);
           if (!writes && runsChecks) await assertProjectCheckScripts(cwd, run.settings.checks);
           const needsPreparation = writes || (profile.role === AgentRole.Reviewer && runsChecks) || (project.packageManager === 'pnpm'
             && (profile.role === AgentRole.Tester || (profile.role === AgentRole.Reviewer && run.settings.checks.length > 0)));
@@ -351,10 +352,11 @@ export class PipelineWorker {
             : (wfNode?.maxToolCalls ?? run.settings.maxStageToolCalls ?? 60);
           const activeGraphNode = run.settings.workflowGraph?.nodes.find(node => node.id === run.workflowState?.activeNodeId);
           const contextMode = activeGraphNode && activeGraphNode.kind === 'agent' ? activeGraphNode.contextMode : undefined;
-          // The planning role gets the decomposition hint: the analyst when it leads the route,
-          // otherwise the developer that writes the executable plan itself.
-          const developerPlans = profile.role === AgentRole.Developer
-            && !PipelinePolicy.roles(run.settings).slice(0, run.stage).includes(AgentRole.Analyst);
+          const isPlannerNode = activeGraphNode?.kind === 'agent' && isPlanner(activeGraphNode);
+          // The planning role gets the decomposition hint: the analyst, any explicit read-only
+          // developer planner node (e.g. rp-dev-plan), or the developer leading a route without analyst.
+          const developerPlans = isPlannerNode || (profile.role === AgentRole.Developer
+            && !PipelinePolicy.roles(run.settings).slice(0, run.stage).includes(AgentRole.Analyst));
           const decompPolicy = profile.role === AgentRole.Analyst || developerPlans
             ? PipelinePolicy.decompositionMode({ settings: run.settings, taskType: ((pack as { type?: string }).type ?? 'task') as 'feature' | 'task' | 'bug', routing: run.routing, isChildRun: Boolean(run.dagParentRunId),
               size: TaskSize.estimate({ title: (pack as { title?: string }).title, description: (pack as { description?: string }).description, plan: (pack as { plan?: unknown }).plan }) })
@@ -397,13 +399,18 @@ export class PipelineWorker {
               worktree, cwd, prompt, packet, requirementsKey, baseline, key, sessionKey, memory, priorSha, priorStatus,
               priorFingerprint, checkpoint, needsPreparation, overlapPreparation, writerReportsAcceptance, effectiveMaxToolCalls,
               reviewImageData, visualArtifactData: visualArtifacts?.map(image => image.url), isReadOnlyStage,
-              hasDoctorRepair: Boolean(doctorRepair), hasRecovery: Boolean(recovery), hasChannelError: () => Boolean(channelError),
+              hasDoctorRepair: Boolean(doctorRepair), hasRecovery: Boolean(recovery),
+              observerRedInterrupts: recovery?.observerRedInterrupts ?? 0, hasChannelError: () => Boolean(channelError),
               controller, phase, progress, redact, armBudget, clearBudget, setBudgetError: msg => { budgetError = msg; },
               setPreparationError: err => { preparationError = err; }, setRun: next => { run = next; },
               setMetering: sample => { metering = sample; }, getMetering: () => metering, reportUsage, prepareStage, guardGit, git,
             });
             if (attempt.recovered) {
-              recovery = { stage: stageIdentity, error: attempt.recoveryError };
+              recovery = {
+                stage: stageIdentity,
+                error: attempt.recoveryError,
+                observerRedInterrupts: (recovery?.observerRedInterrupts ?? 0) + (attempt.observerRedInterrupt ? 1 : 0),
+              };
               continue;
             }
             outcome = attempt.outcome;

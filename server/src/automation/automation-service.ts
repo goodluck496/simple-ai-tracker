@@ -115,7 +115,7 @@ export class AutomationService {
       evaluateSelfImprovement: async (sourceTaskId) => await this.doctorRepair.evaluateSelfImprovement(sourceTaskId),
     });
     this.stageExecution = new WorkflowStageExecutionService({
-      runs, tasks, clock, projects, receipts: this.receipts,
+      runs, tasks, clock, workspace, projects, receipts: this.receipts,
       dagFinalStage: (settings, analystStage) => this.dag.dagFinalStage(settings, analystStage),
       syncDagNodeState: async (parentRunId, nodeKey, patch, now) => await this.dag.syncDagNodeState(parentRunId, nodeKey, patch, now),
       completeDagNodeDelivery: async (parentRunId, nodeKey, sourceSha, mergedSha, now) =>
@@ -326,6 +326,7 @@ export class AutomationService {
   }
   public async beginStage(id: string, token: string, resolver = false): Promise<string> { return await this.stageExecution.beginStage(id, token, resolver); }
   public async checkpoint(id: string, token: string, attemptId: string, value: unknown): Promise<StageMemory> { return await this.stageExecution.checkpoint(id, token, attemptId, value); }
+  public async recordStageObserver(id: string, token: string, value: unknown) { return await this.stageExecution.recordStageObserver(id, token, value); }
   public async usage(id: string, token: string, attemptId: string, usage: unknown, finished: boolean): Promise<void> { await this.stageExecution.usage(id, token, attemptId, usage, finished); }
   public async completeWorkflowNode(id: string, token: string, branch: string, sha: string, value: unknown): Promise<AgentRun> {
     return await this.stageExecution.completeWorkflowNode(id, token, branch, sha, value);

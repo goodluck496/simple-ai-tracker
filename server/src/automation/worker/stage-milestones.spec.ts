@@ -107,6 +107,7 @@ test('evidence must name a real artifact or a configured check', async () => {
     await fs.writeFile(path.join(cwd, 'src', 'panel.ts'), 'export const panel = 1;\n', 'utf8');
     const checks = [{ command: 'npm', args: ['run', 'build:web'] }];
     assert.equal(await StageMilestones.proven(cwd, 'src/panel.ts', checks), true, 'an existing file proves the step');
+    assert.equal(await StageMilestones.proven(cwd, 'jest panel.ts: exit 0 (5 passed)', checks), true, 'an existing nested file referenced by basename proves the step');
     assert.equal(await StageMilestones.proven(cwd, 'npm run build:web: exit 0', checks), true, 'a configured check proves the step');
     assert.equal(await StageMilestones.proven(cwd, 'src/missing.ts', checks), false, 'a missing file is not proof');
     assert.equal(await StageMilestones.proven(cwd, 'ok', checks), false, 'a bare claim is not proof');

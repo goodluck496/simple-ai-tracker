@@ -61,6 +61,18 @@ export function validateWorkflowReceipt(node: ExecutableWorkflowNode, value: unk
   return receipt;
 }
 
+function canonicalJson(value: unknown): string | undefined {
+  if (value === undefined) return undefined;
+  if (Array.isArray(value)) return `[${value.map(item => (item === undefined ? 'null' : canonicalJson(item))).join(',')}]`;
+  if (value && typeof value === 'object') {
+    const entries = Object.entries(value as Record<string, unknown>)
+      .filter(([, item]) => item !== undefined)
+      .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+    return `{${entries.map(([key, item]) => `${JSON.stringify(key)}:${canonicalJson(item)}`).join(',')}}`;
+  }
+  return JSON.stringify(value);
+}
+
 export class WorkflowReceiptHandler {
   public constructor(private readonly deps: WorkflowReceiptDeps) {}
 
@@ -120,7 +132,7 @@ export class WorkflowReceiptHandler {
       const leaseHash = createHash('sha256').update(token).digest('hex');
       const identity = (check: CheckExecution) => {
         const { outcome: _, browserResults: __, at: ___, ...context } = check;
-        return JSON.stringify(context);
+        return canonicalJson(context);
       };
       if (intent && identity(JSON.parse(intent.payload) as CheckExecution) !== identity(value)) {
         throw new TrackerError('CONFLICT', 'Check execution identity changed.');
@@ -132,8 +144,8 @@ export class WorkflowReceiptHandler {
         const { eventId: _, ...prior } = existing;
         if (
           identity(prior) !== identity(value) || prior.at !== value.at
-          || ((!cancelled || prior.outcome.kind !== 'cancelled') && JSON.stringify(prior.outcome) !== JSON.stringify(value.outcome))
-          || JSON.stringify(prior.browserResults) !== JSON.stringify(value.browserResults)
+          || ((!cancelled || prior.outcome.kind !== 'cancelled') && canonicalJson(prior.outcome) !== canonicalJson(value.outcome))
+          || canonicalJson(prior.browserResults) !== canonicalJson(value.browserResults)
         ) {
           throw new TrackerError('CONFLICT', 'Check execution identity changed.');
         }
@@ -142,7 +154,7 @@ export class WorkflowReceiptHandler {
       if (
         value.phase === 'candidate'
           ? run.status !== RunStatus.Integrating || run.integration?.candidateSha !== value.sha || run.integration.attempt !== value.attempt
-          : value.phase !== 'stage' || run.status !== RunStatus.Running || !PipelinePolicy.checkAt(run.settings, run.stage, run.feature, Boolean(run.dag))
+          : value.phase !== 'stage' || run.status !== RunStatus.Running || !PipelinePolicy.checkAt(run.settings, run.stage, run.feature, Boolean(run.dag), WorkflowNodeContext.resolveForStage(run)?.accessMode)
       ) {
         if (!cancelled) throw new TrackerError('CONFLICT', 'Execution belongs to a different stage or integration candidate.');
       }
@@ -172,7 +184,7 @@ export class WorkflowReceiptHandler {
         throw new TrackerError('CONFLICT', 'Workflow node requires the original run checkout and an active lease.');
       }
       const completion = value as { edgeTraversals?: unknown; receipt?: unknown } | undefined;
-      if (JSON.stringify(completion?.edgeTraversals) !== JSON.stringify(state.edgeTraversals)) {
+      if (canonicalJson(completion?.edgeTraversals) !== canonicalJson(state.edgeTraversals)) {
         throw new TrackerError('CONFLICT', 'Workflow route changed before receipt submission.');
       }
       if (isTerminalPlanGate(graph, node) && completion?.receipt === undefined) {
