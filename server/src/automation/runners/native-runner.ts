@@ -16,7 +16,7 @@ import { WorktreePermissions } from './worktree-permissions.js';
 import { AntigravityStream } from './antigravity-stream.js';
 import { StageNotes } from '../../../../shared/automation/stage-note.js';
 import { openCodeOutcome } from './opencode-outcome.js';
-import { usesStoredMcpToken } from '../mcp-worker-secrets.js';
+import { needsMcpBridge } from '../../../../shared/automation/project-mcp.js';
 import { openNativeProjectMcp } from './native-project-mcp.js';
 import { bridgedMcpRunners, configureNativeProjectMcp } from './native-project-mcp-config.js';
 import { mcpCredential } from './mcp-transport.js';
@@ -136,10 +136,10 @@ export class NativeAgentRunner implements AgentRunner {
         if (server.url !== undefined) {
           if (inherited) throw new Error('Use a distinct project MCP name to avoid inheriting account credentials: ' + server.name);
           const key = 'mcp_servers.' + server.name;
-          if (!server.queryToken && !usesStoredMcpToken(server)) args.push('-c', key + '.url=' + JSON.stringify(server.url));
+          if (!needsMcpBridge(server)) args.push('-c', key + '.url=' + JSON.stringify(server.url));
           args.push('-c', key + '.enabled_tools=' + JSON.stringify(server.tools),
             '-c', key + '.default_tools_approval_mode="auto"', '-c', key + '.enabled=true');
-          if (!server.queryToken && !usesStoredMcpToken(server) && server.bearerTokenEnvVar) args.push('-c', key + '.bearer_token_env_var=' + JSON.stringify(server.bearerTokenEnvVar));
+          if (!needsMcpBridge(server) && server.bearerTokenEnvVar) args.push('-c', key + '.bearer_token_env_var=' + JSON.stringify(server.bearerTokenEnvVar));
           continue;
         }
         if (inherited && inherited.transport?.type !== 'stdio') throw new Error('Project MCP name conflicts with a non-stdio account server: ' + server.name);
@@ -245,9 +245,9 @@ export class NativeAgentRunner implements AgentRunner {
         mcpConfig = await configureNativeProjectMcp(this.id, job, bridge.urls, args, this.executor);
       }
       if (!audit && this.id === RunnerId.Codex) {
-        const queryServers = job.projectMcp?.filter(server => server.url !== undefined && (server.queryToken || usesStoredMcpToken(server)));
-        if (queryServers?.length) {
-          bridge = await openNativeProjectMcp({ ...job, projectMcp: queryServers });
+        const bridgedServers = job.projectMcp?.filter(server => needsMcpBridge(server));
+        if (bridgedServers?.length) {
+          bridge = await openNativeProjectMcp({ ...job, projectMcp: bridgedServers });
           for (const [name, url] of Object.entries(bridge.urls)) {
             args.push('-c', 'mcp_servers.' + name + '.url=' + JSON.stringify(url));
           }
@@ -272,7 +272,7 @@ export class NativeAgentRunner implements AgentRunner {
       if (!audit && this.id === RunnerId.Codex && job.projectMcp?.length) {
         for (const server of job.projectMcp) {
           if (server.url !== undefined) {
-            if (!server.queryToken && !usesStoredMcpToken(server) && server.bearerTokenEnvVar) {
+            if (!needsMcpBridge(server) && server.bearerTokenEnvVar) {
               const token = mcpCredential(server, server.bearerTokenEnvVar);
               if (token !== undefined) cliExtras[server.bearerTokenEnvVar] = token;
             }

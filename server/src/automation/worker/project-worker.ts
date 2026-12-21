@@ -18,8 +18,7 @@ import { ProjectEnvironment } from '../runners/project-environment.js';
 import { bindProjectMcp } from '../runners/mcp-transport.js';
 import { TaskEnvironment } from '../runners/task-environment.js';
 
-import { MCP_WORKER_TOKEN_ENV } from '../../../../shared/automation/project-mcp.js';
-import { mcpSecretPublicKey, verifyAndSaveMcpToken } from '../mcp-worker-secrets.js';
+import { mcpSecretPublicKey, verifyAndSaveMcpSecrets } from '../mcp-worker-secrets.js';
 import { ExecutionScope } from '../runners/execution-scope.js';
 
 export class ProjectWorker {
@@ -69,8 +68,8 @@ export class ProjectWorker {
       const mcp = input.mcp;
       const probe = () => ProjectEnvironment.probe(bindProjectMcp(mcp, directory), directory, AbortSignal.timeout(PROJECT_LIMITS.commandMs));
       const mcpTools = input.mcpSecretEnvelope
-        ? await verifyAndSaveMcpToken(mcp, input.mcpSecretEnvelope, token =>
-          ExecutionScope.run({ mcpCredentials: { [MCP_WORKER_TOKEN_ENV]: token } }, probe))
+        ? await verifyAndSaveMcpSecrets(mcp, input.mcpSecretEnvelope, secrets =>
+          ExecutionScope.run({ mcpCredentials: secrets }, probe))
         : await probe();
       return { path: directory, mcpTools };
     }

@@ -2,7 +2,7 @@ import { mcpCredential } from './runners/mcp-transport.js';
 import { existsSync } from 'node:fs';
 import path from 'node:path';
 import type { AgentProfile, AgentRole, CheckCommand } from '../../../shared/automation/contracts.js';
-import type { ProjectMcp } from '../../../shared/automation/project-mcp.js';
+import { MCP_WORKER_TOKEN_ENV, mcpHeaderEnvNames, type ProjectMcp } from '../../../shared/automation/project-mcp.js';
 
 export interface PreflightIssue {
   severity: 'error' | 'warning';
@@ -127,13 +127,22 @@ export class PreflightChecker {
           });
           continue;
         }
-        for (const name of [server.bearerTokenEnvVar, server.queryToken?.envVar]) {
-          if (!name || mcpCredential(server, name, env)) continue;
+        const requiredEnvNames = [...new Set([
+          server.bearerTokenEnvVar,
+          server.queryToken?.envVar,
+          ...mcpHeaderEnvNames(server),
+          ...(server.storedSecrets ?? []),
+        ].filter((name): name is string => Boolean(name)))];
+        for (const name of requiredEnvNames) {
+          if (mcpCredential(server, name, env)) continue;
+          const isStored = name === MCP_WORKER_TOKEN_ENV || Boolean(server.storedSecrets?.includes(name));
           issues.push({
             severity: 'warning',
             code: 'MCP_ENV_MISSING',
             target: server.name,
-            message: `MCP «${server.name}»: не задана переменная окружения ${name}.`,
+            message: isStored
+              ? `MCP «${server.name}»: не задан секрет воркера ${name}.`
+              : `MCP «${server.name}»: не задана переменная окружения ${name}.`,
           });
         }
         if (options.probeHttp !== false) {

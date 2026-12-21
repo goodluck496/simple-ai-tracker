@@ -61,7 +61,7 @@ export class ProjectRequests {
     return await this.db.transaction(async () => {
       const state = await this.read();
       const envelope = input.action === ProjectAction.ProbeMcp ? input.mcpSecretEnvelope : undefined;
-      if (envelope !== undefined && (typeof envelope !== 'string' || envelope.length > 25000 ||
+      if (envelope !== undefined && (typeof envelope !== 'string' || envelope.length > 200000 ||
         !/^[A-Za-z0-9+/=]+\.[A-Za-z0-9+/=]+\.[A-Za-z0-9+/=]+$/.test(envelope) ||
         !state.workerId || !state.mcpSecretPublicKey || this.now() - (state.lastSeen ?? 0) >= PROJECT_LIMITS.requestMs)) {
         throw new TrackerError('VALIDATION_FAILED', 'Обновите подключение воркера и повторите ввод токена.');

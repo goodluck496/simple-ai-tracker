@@ -112,21 +112,49 @@ export class AutomationPanelComponent implements OnInit {
   private assignedRoles(roles: AgentRole[], role: AgentRole, enabled: boolean): AgentRole[] {
     return enabled ? [...new Set([...roles,role])] : roles.filter(item => item !== role);
   }
-  public readonly probeMcp = async (mcp: ProjectMcp, token?: string) => {
+  private bytesToBase64(buffer: ArrayBuffer | Uint8Array): string {
+    const bytes = buffer instanceof Uint8Array ? buffer : new Uint8Array(buffer);
+    let binary = '';
+    for (let i = 0; i < bytes.length; i += 8192) {
+      binary += String.fromCharCode(...bytes.subarray(i, i + 8192));
+    }
+    return btoa(binary);
+  }
+  public readonly probeMcp = async (mcp: ProjectMcp, secrets?: string | Record<string, string>) => {
     if (this.projectBusy) throw new Error('Воркер обрабатывает другой запрос. Повторите получение инструментов.');
+    let plaintext: string | undefined;
+    if (typeof secrets === 'string') {
+      if (secrets) {
+        if (secrets.length > 4096) throw new Error('Токен MCP слишком длинный.');
+        plaintext = secrets;
+      }
+    } else if (secrets && typeof secrets === 'object') {
+      const entries: Record<string, string> = {};
+      for (const [name, value] of Object.entries(secrets)) {
+        if (!value) continue;
+        if (!value.trim() || value.length > 4096 || /[\r\n]/.test(value)) {
+          throw new Error(`Некорректное значение секрета MCP для переменной ${name}.`);
+        }
+        entries[name] = value;
+      }
+      if (Object.keys(entries).length > 0) {
+        plaintext = 'SATSECRETS1:' + JSON.stringify(entries);
+      }
+    }
     let mcpSecretEnvelope: string | undefined;
-    if (token) {
+    if (plaintext) {
       const publicKey = this.host.mcpSecretPublicKey;
       if (!publicKey || !globalThis.crypto?.subtle) throw new Error('Нужны обновлённый воркер и подключение к трекеру через HTTPS.');
-      if (token.length > 4096) throw new Error('Токен MCP слишком длинный.');
+      const encoder = new TextEncoder();
+      const payload = encoder.encode(plaintext);
+      if (payload.byteLength > 65536) throw new Error('Суммарный размер секретов MCP превышает допустимый лимит.');
       const rsa = await crypto.subtle.importKey('spki', Uint8Array.from(atob(publicKey), c => c.charCodeAt(0)),
         { name: 'RSA-OAEP', hash: 'SHA-256' }, false, ['wrapKey']);
       const aes = await crypto.subtle.generateKey({ name: 'AES-GCM', length: 256 }, true, ['encrypt']);
       const iv = crypto.getRandomValues(new Uint8Array(12));
-      const encoder = new TextEncoder();
       const wrapped = await crypto.subtle.wrapKey('raw', aes, rsa, 'RSA-OAEP');
-      const encrypted = await crypto.subtle.encrypt({ name: 'AES-GCM', iv, additionalData: encoder.encode(mcpSecretBinding(mcp)) }, aes, encoder.encode(token));
-      mcpSecretEnvelope = [wrapped, iv.buffer, encrypted].map(bytes => btoa(String.fromCharCode(...new Uint8Array(bytes)))).join('.');
+      const encrypted = await crypto.subtle.encrypt({ name: 'AES-GCM', iv, additionalData: encoder.encode(mcpSecretBinding(mcp)) }, aes, payload);
+      mcpSecretEnvelope = [wrapped, iv, encrypted].map(bytes => this.bytesToBase64(bytes)).join('.');
     }
     const result = await this.project({action:ProjectAction.ProbeMcp,path:mcp.url ? '' : this.settings.repositoryPath,mcp,mcpSecretEnvelope}, () => {});
     if (!result?.mcpTools) throw new Error(this.error || 'Воркер не вернул список инструментов.');

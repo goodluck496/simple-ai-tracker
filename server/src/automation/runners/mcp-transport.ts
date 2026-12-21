@@ -3,24 +3,35 @@ import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import type { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import type { Tool } from '@modelcontextprotocol/sdk/types.js';
-import { MCP_WORKER_TOKEN_ENV, type ProjectMcp } from '../../../../shared/automation/project-mcp.js';
+import { MCP_WORKER_TOKEN_ENV, mcpHeaderEnvNames, resolveMcpHeaders, type ProjectMcp } from '../../../../shared/automation/project-mcp.js';
+import { ExecutionScope } from './execution-scope.js';
 import { TaskEnvironment } from './task-environment.js';
-import { readMcpToken } from '../mcp-worker-secrets.js';
+import { readMcpSecret } from '../mcp-worker-secrets.js';
 
 export function mcpCredential(server: ProjectMcp, name: string, source?: NodeJS.ProcessEnv): string | undefined {
+  if (!name || TaskEnvironment.isHostReserved(name)) return undefined;
+  if (source === undefined) {
+    const scoped = ExecutionScope.current?.mcpCredentials?.[name];
+    if (scoped !== undefined) return scoped;
+  }
   const value = TaskEnvironment.readCredential(name, source);
-  return server.url !== undefined && name === MCP_WORKER_TOKEN_ENV ? value ?? readMcpToken(server) : value;
+  const isStored = server.url !== undefined
+    && (name === MCP_WORKER_TOKEN_ENV || Boolean(server.storedSecrets?.includes(name)));
+  if (!isStored) return value;
+  return readMcpSecret(server, name) ?? value;
 }
 
 export function bindProjectMcp(server: ProjectMcp, cwd: string): ProjectMcp {
   const names = server.url !== undefined
-    ? [server.bearerTokenEnvVar, server.queryToken?.envVar].filter((name): name is string => name !== undefined)
+    ? [...new Set([server.bearerTokenEnvVar, server.queryToken?.envVar, ...mcpHeaderEnvNames(server)].filter((name): name is string => name !== undefined))]
     : server.envVars;
   for (const key of names) {
     if (!mcpCredential(server, key)) {
       throw new Error(key === MCP_WORKER_TOKEN_ENV
         ? 'Введите токен для этого воркера в настройках MCP.'
-        : 'Missing or host-reserved project MCP environment variable: ' + key);
+        : server.url !== undefined && server.storedSecrets?.includes(key)
+          ? 'Введите секрет ' + key + ' для этого воркера в настройках MCP.'
+          : 'Missing or host-reserved project MCP environment variable: ' + key);
     }
   }
   if (server.url !== undefined) return server;
@@ -30,7 +41,7 @@ export function bindProjectMcp(server: ProjectMcp, cwd: string): ProjectMcp {
 
 export function projectMcpTransport(server: ProjectMcp, cwd: string) {
   if (server.url !== undefined) {
-    const token = server.bearerTokenEnvVar ? mcpCredential(server, server.bearerTokenEnvVar) : undefined;
+    const headers = resolveMcpHeaders(server, name => mcpCredential(server, name));
     const url = new URL(server.url);
     if (server.queryToken) {
       const { parameter, envVar } = server.queryToken;
@@ -41,7 +52,7 @@ export function projectMcpTransport(server: ProjectMcp, cwd: string) {
     return new StreamableHTTPClientTransport(url, {
       requestInit: {
         redirect: 'error',
-        ...(token ? { headers: { Authorization: 'Bearer ' + token } } : {}),
+        ...(Object.keys(headers).length ? { headers } : {}),
       },
     });
   }
