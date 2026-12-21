@@ -4,6 +4,7 @@ import { createContainer } from '../bootstrap/container.js';
 import { SilentLogger } from '../core/logger.js';
 import { AUTOMATION_TIMING, DEFAULT_AUTOMATION_SETTINGS } from '../../../shared/automation/contracts.js';
 import { RunPhase } from '../../../shared/automation/queue.js';
+import { AgentRunRepository } from './run-repository.js';
 
 async function fixture() {
   let time = Date.parse('2026-10-27T00:00:00Z');
@@ -30,6 +31,47 @@ async function fixture() {
     }
   };
   return { app, service, task, run, get token() { return token; }, finish, advance: (ms: number) => { time += ms; } };
+}
+
+for (const acceptBeforeMerge of [true, false]) {
+  test(`parent publication accepts delivered DAG children (accept before merge: ${acceptBeforeMerge})`, async () => {
+    const f = await fixture();
+    try {
+      await f.finish();
+      const runs = new AgentRunRepository(f.app.db);
+      const parent = (await runs.get(f.run.id))!;
+      const children = [];
+      for (const kind of ['delivered', 'unfinished', 'foreign', 'newer']) {
+        const task = await f.app.taskService.createTask({ title: kind, parentId: f.task.id });
+        await f.app.taskService.attachPlan({ id: task.id, planContent: '1. Implement', actor: 'agent' });
+        for (const status of ['in_progress', 'testing', 'review'] as const) {
+          await f.app.taskService.setStatus({ id: task.id, status, actor: 'agent' });
+        }
+        const child = { ...parent, id: `child-${kind}`, taskId: task.id, status: 'merged' as const,
+          dagParentRunId: kind === 'foreign' ? 'other-parent' : parent.id, dagNodeKey: kind, dag: undefined };
+        await runs.save(child);
+        if (kind === 'newer') await runs.save({ ...child, id: 'newer-attempt', createdAt: '2026-10-28T00:00:00Z' });
+        children.push({ task, child, kind });
+      }
+      await runs.save({ ...parent, acceptedSha: acceptBeforeMerge ? parent.acceptedSha : undefined,
+        dag: { version: 2, phase: 'completed', revision: 1, requirementsKey: 'fixture', planContentHash: 'fixture', edges: [],
+          nodes: children.map(({ task, child, kind }, order) => ({ key: kind, title: kind, description: kind,
+            plan: '1. Implement', dependsOn: [], layer: 0, order, taskId: task.id, childRunId: child.id,
+            status: kind === 'unfinished' ? 'review' : 'merged', sourceSha: child.commitSha!, mergedSha: 'd'.repeat(40) })) } });
+      assert.equal((await f.app.taskService.getTaskCard(children[0].task.id)).status, 'review');
+      await f.service.integration(parent.id, f.token, { state: 'publishing', sourceSha: parent.commitSha!, baseSha: 'b'.repeat(40),
+        candidateSha: 'c'.repeat(40), targetBranch: 'master', worktreePath: '/fixture-integration', attempt: 1 });
+      assert.equal((await f.app.taskService.getTaskCard(children[0].task.id)).status, 'review');
+      await f.service.merged(parent.id, f.token);
+      if (!acceptBeforeMerge) {
+        assert.equal((await f.app.taskService.getTaskCard(children[0].task.id)).status, 'review');
+        await f.service.reviewTask(f.task.id, 'accept');
+      }
+      assert.equal((await f.app.taskService.getTaskCard(children[0].task.id)).status, 'done');
+      for (const { task } of children.slice(1)) assert.equal((await f.app.taskService.getTaskCard(task.id)).status, 'review');
+      assert.equal((await f.app.taskService.getTaskCard(f.task.id)).status, 'done');
+    } finally { await f.app.close(); }
+  });
 }
 
 test('human rework keeps the branch, run history and prior agent usage', async () => {

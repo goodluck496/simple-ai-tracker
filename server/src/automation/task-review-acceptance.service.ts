@@ -216,6 +216,7 @@ export class TaskReviewAcceptanceService {
       }
       if (task.status === TaskStatus.Review && run?.status === RunStatus.Merged && !task.openQuestionsCount && !(await this.deps.runs.hasActive(taskId))) {
         if (decision === 'accept') {
+          await this.acceptMergedDagChildren(run);
           await this.deps.tasks.setStatus({ id: taskId, status: TaskStatus.Done, actor: 'user' });
           return publicRun(run);
         }
@@ -292,6 +293,7 @@ export class TaskReviewAcceptanceService {
       if (run.mergeReviewRequired) await this.deps.tasks.setStatus({ id: run.taskId, status: TaskStatus.Review, actor: 'agent' });
       const accepted = run.acceptedSha === run.commitSha && !!run.acceptedSha;
       if (accepted && (await this.deps.tasks.getTaskCard(run.taskId)).status === TaskStatus.Review) {
+        await this.acceptMergedDagChildren(run);
         await this.deps.tasks.setStatus({ id: run.taskId, status: TaskStatus.Done, actor: 'user' });
       }
       const evidence = `${run.branch}@${run.commitSha} -> ${run.integration.targetBranch}@${run.integration.candidateSha}`;
@@ -315,6 +317,26 @@ export class TaskReviewAcceptanceService {
     } catch (error) {
       const run = await requireRun(this.deps.runs, this.deps.projects(), id);
       await this.deps.runs.save({ ...run, cleanup: { state: 'failed', error: String(error) } });
+    }
+  }
+
+  /** User acceptance of a published parent also accepts the exact results delivered into it. */
+  private async acceptMergedDagChildren(parent: AgentRun, visited = new Set<string>()): Promise<void> {
+    if (visited.has(parent.id) || parent.dag?.phase !== 'completed') return;
+    visited.add(parent.id);
+    for (const node of parent.dag.nodes) {
+      if (node.status !== 'merged' || !node.taskId || !node.childRunId || !node.sourceSha || !node.mergedSha) continue;
+      const child = await this.deps.runs.get(node.childRunId);
+      if (!child || child.taskId !== node.taskId || child.dagParentRunId !== parent.id
+        || child.dagNodeKey !== node.key || child.status !== RunStatus.Merged || child.commitSha !== node.sourceSha) continue;
+      const task = await this.deps.tasks.getTaskCard(node.taskId);
+      if (task.parentId !== parent.taskId || task.openQuestionsCount || (await this.deps.runs.hasActive(task.id))
+        || (await this.deps.runs.taskHistory(task.id)).some(run => run.id !== child.id && run.createdAt > child.createdAt)) continue;
+      if (task.status !== TaskStatus.Review && task.status !== TaskStatus.Done) continue;
+      await this.acceptMergedDagChildren(child, visited);
+      if (task.status === TaskStatus.Done) continue;
+      await this.deps.tasks.setStatus({ id: task.id, status: TaskStatus.Done, actor: 'user',
+        comment: `Принято в составе родительской задачи ${parent.taskId}: результат ${node.sourceSha} включён в ${node.mergedSha}.` });
     }
   }
 
